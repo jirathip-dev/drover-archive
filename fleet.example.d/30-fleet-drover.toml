@@ -6,6 +6,9 @@ integration = "staging"
 # Each lane builds in its own `<root>/.build/<agent>`, cloned at spawn from an idle CI slot (#2506);
 # a fleet-wide CARGO_TARGET_DIR is refused at load (docs/lanes.md).
 
+# #2164: security-sensitive globs (empty by default); PRs touching one get rev's security section.
+# sensitive_paths = ["crates/core/src/hook.rs", "crates/core/src/hook/**", "crates/api/src/serve/**", "crates/server/src/**"]
+
 [fleet.drover.role.impl]
 harness = "claude"
 profile = "lane-impl"
@@ -14,4 +17,8 @@ model = "opus"
 [fleet.drover.role.rev]
 harness = "claude"
 profile = "lane-rev"
+
+# #2164: scheduled deep-scan job (off by default; private trackers only).
+# [fleet.drover.job.security]
+# every = "7d"
 

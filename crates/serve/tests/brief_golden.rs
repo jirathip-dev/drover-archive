@@ -19,15 +19,23 @@ fn fake() -> Fake {
         .reply("which shed", "/opt/shed/bin/shed\n")
 }
 
-fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> String {
+fn brief_with(
+    name: &str,
+    issue: &str,
+    role: &str,
+    fail: bool,
+    update: bool,
+    extra_cfg: &str,
+    diff_files: Option<&str>,
+) -> String {
     let d = tmpdir(&format!("brief-{name}"));
-    let c = ctx(
-        &d,
-        &(CONFIG
-            .replace("jirathip-dev/sendmeter", "acme/api")
-            .replace("sendmeter", "api")
-            + DESIGN),
-    );
+    let mut base = CONFIG
+        .replace("jirathip-dev/sendmeter", "acme/api")
+        .replace("sendmeter", "api");
+    if !extra_cfg.is_empty() {
+        base = base.replacen("[fleet.api]\n", &format!("[fleet.api]\n{extra_cfg}"), 1);
+    }
+    let c = ctx(&d, &(base + DESIGN));
     let sh = FakeShed::new();
     sh.attach(&c);
     std::fs::write(c.config.with_file_name("policy.md"), "OWNER-POLICY-LINE\n").unwrap();
@@ -44,6 +52,10 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
         assert_eq!(run(&c, &fake(), &["queue", "api", "add", issue, "--repro"]).0, 0);
     }
     let mut r = fake();
+    if let Some(files) = diff_files {
+        let wt = c.worktrees.join(format!("api/{role}-12-r1"));
+        r = r.once(&format!("git -C {} diff --name-only", wt.display()), 0, files);
+    }
     if name.ends_with("recipes") {
         let wt = c.worktrees.join("api/issue-12");
         std::fs::create_dir_all(wt.join(".drover")).unwrap();
@@ -82,6 +94,21 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
         .replace(d.to_str().unwrap(), "<TMP>")
 }
 
+fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> String {
+    if name == "rev-security" {
+        return brief_with(
+            name,
+            issue,
+            role,
+            fail,
+            update,
+            "sensitive_paths = [\"crates/core/src/hook.rs\", \"crates/server/src/**\"]\n",
+            Some("crates/core/src/hook.rs\ncrates/server/src/serve/v1.rs\nREADME.md\n"),
+        );
+    }
+    brief_with(name, issue, role, fail, update, "", None)
+}
+
 #[test]
 fn lane_briefs_match_staging() {
     let cases = [
@@ -93,6 +120,7 @@ fn lane_briefs_match_staging() {
         ("design", "12", "design", false, false),
         ("impl-repro", "12", "impl", false, false),
         ("rev-repro", "12", "rev", false, false),
+        ("rev-security", "12", "rev", false, false),
         ("impl-design", "12", "impl", false, false),
         ("rev-design", "12", "rev", false, false),
         ("verify-design", "12", "verify", false, false),
@@ -169,6 +197,53 @@ fn only_a_repro_issues_briefs_carry_the_repro_steps() {
     ] {
         assert!(!b.contains("--repro") && !b.contains("Repro:"), "{b}");
     }
+}
+
+#[test]
+fn rev_brief_carries_security_section_only_when_diff_touches_sensitive_paths() {
+    let cfg = "sensitive_paths = [\"crates/core/src/hook.rs\", \"crates/server/src/**\"]\n";
+    let touching = brief_with(
+        "sec-touch",
+        "12",
+        "rev",
+        false,
+        false,
+        cfg,
+        Some("crates/core/src/hook.rs\ncrates/server/src/serve/v1.rs\ndocs/other.md\n"),
+    );
+    assert!(touching.contains("\n## Security check\n"), "{touching}");
+    assert!(
+        touching
+            .contains("This PR changes sensitive files: `crates/core/src/hook.rs`, `crates/server/src/serve/v1.rs`."),
+        "{touching}"
+    );
+    assert!(!touching.contains("`docs/other.md`"), "{touching}");
+
+    let non_touching = brief_with("sec-miss", "12", "rev", false, false, cfg, Some("docs/other.md\n"));
+    assert!(
+        !non_touching.contains("\n## Security check\n") && !non_touching.contains("This PR changes sensitive files:"),
+        "{non_touching}"
+    );
+
+    let plain = brief("sec-none", "12", "rev", false, false);
+    assert!(
+        !plain.contains("\n## Security check\n") && !plain.contains("This PR changes sensitive files:"),
+        "{plain}"
+    );
+
+    let verify = brief_with(
+        "sec-verify",
+        "12",
+        "verify",
+        false,
+        false,
+        cfg,
+        Some("crates/core/src/hook.rs\n"),
+    );
+    assert!(
+        !verify.contains("\n## Security check\n") && !verify.contains("This PR changes sensitive files:"),
+        "{verify}"
+    );
 }
 
 #[test]

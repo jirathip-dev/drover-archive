@@ -26,6 +26,7 @@ generated = [
     "crates/serve/tests/golden/briefs/impl-update.md",
     "crates/serve/tests/golden/briefs/rev.md",
     "crates/serve/tests/golden/briefs/rev-repro.md",
+    "crates/serve/tests/golden/briefs/rev-security.md",
     "crates/serve/tests/golden/briefs/orchestrator.md",
     "crates/serve/tests/golden/briefs/orchestrator-all.md",
     "docs/config/limits.md",

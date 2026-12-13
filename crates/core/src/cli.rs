@@ -406,6 +406,8 @@ enum Cmd {
     Lesson(LessonCmd),
     #[command(about = "#1100: a triage lane's verbs")]
     Triage(crate::triage::Args),
+    #[command(about = "#2164: a security scan lane's verbs")]
+    Security(crate::security::Args),
     #[command(
         about = "A fleet's issues through its tracker (`tracker = \"local\"`: rows in state.db); `import` copies GitHub's"
     )]
@@ -1837,6 +1839,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::lesson::apply(ctx, &cfg, r, out, &fleet, &rules)?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
+                Cmd::Security(a) => return crate::security::cli(ctx, &cfg, r, out, a),
                 Cmd::Issue(a) => return crate::issue::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
@@ -1865,15 +1868,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     issue: Some(issue),
                     json,
                 } => return crate::forge::cmd::pr_show(ctx, &cfg, r, out, (&fleet, issue), json),
-                Cmd::Hotspots { fleet } => {
-                    let mut hot = false;
-                    for name in fleet.map_or_else(|| cfg.fleet.keys().cloned().collect(), |f| vec![f]) {
-                        hot |= crate::hotspots::run(ctx, &cfg, r, out, &name)?;
-                    }
-                    if hot {
-                        return Ok(1);
-                    }
-                }
+                Cmd::Hotspots { fleet } => return crate::hotspots::cli(ctx, &cfg, r, out, fleet),
                 Cmd::Wait {
                     fleet,
                     issue,

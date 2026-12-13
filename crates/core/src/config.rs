@@ -508,6 +508,9 @@ pub struct Fleet {
     /// Globs of UI files: a PR touching one goes through the verify stage.
     #[serde(default)]
     pub ui_paths: Vec<String>,
+    /// Globs of security-sensitive files: a PR touching one gets rev's security section.
+    #[serde(default)]
+    pub sensitive_paths: crate::security::SensitivePaths,
     /// The orchestrator thread (`t6`) lane asks go to first; unset = the repo's most recently active thread.
     pub ask_thread: Option<String>,
     /// `[fleet.<n>.runtime]`, this fleet's new lanes' runtime over the global `[runtime]` (a pilot on one fleet).

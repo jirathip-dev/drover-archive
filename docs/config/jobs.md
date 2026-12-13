@@ -33,6 +33,18 @@ issue removed, retired keys' branches and items with no caller (`roles/prune.md`
 every = "30d"
 ```
 
+`security` (#2164), off by default: files `security scan: <fleet> <date>` and starts a read-only `security` lane
+(`roles/security.md`, on impl's harness unless `[fleet.<n>.role.security]` sets one) to deep-scan the integration head
+starting from `sensitive_paths` ([sensitive-paths.md](sensitive-paths.md)). The lane files each proven finding with
+`drover security file` (queued on top with `--repro`, skipping any class+path whose issue is still open, and refusing
+`NO_PROOF` without a run proof). The job is for **private trackers** (or `tracker = "local"`): on a public tracker,
+`drover security file` refuses `PUBLIC_FINDING` so it never publishes a working exploit before a fix exists. Weekly:
+
+```toml
+[fleet.drover.job.security]
+every = "7d"
+```
+
 `integration` (#1785), off by default: `drover integration <fleet>` asks for the fleet's `premerge` parts on the
 integration head, once per head (#2458): a part that passed on that tree, as a merge's did, is reused, so the head a
 merge just made runs nothing. An infrastructure error checks the head again next time. A red head files

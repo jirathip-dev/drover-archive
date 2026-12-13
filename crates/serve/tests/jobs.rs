@@ -875,6 +875,38 @@ fn a_behind_pin_files_one_issue_per_version_and_a_lookup_error_files_nothing_but
 }
 
 #[test]
+fn security_job_is_built_in_off_and_runs_by_hand() {
+    let cfg = CONFIG.replacen(
+        "[fleet.sendmeter]\n",
+        "[fleet.sendmeter]\nsensitive_paths = [\"crates/core/src/hook.rs\"]\n",
+        1,
+    );
+    let c = ctx(&tmpdir("jobs-security"), &cfg);
+    let _sh = FakeShed::attached(&c);
+    let r = fake().reply("gh issue create", &format!("{CREATED}98\n"));
+    let (code, list) = run(&c, &r, &["job", "sendmeter"]);
+    assert_eq!(code, 0, "{list}");
+    assert!(list.contains("security") && list.contains("off"), "{list}");
+
+    let (code, out) = run(&c, &r, &["job", "sendmeter", "security"]);
+    assert!(code == 0 || code == 4, "{code} {out}");
+    assert!(
+        out.contains("filed sendmeter#98: security scan: sendmeter 1970-01-12"),
+        "{out}"
+    );
+    let events = read(&c.state).unwrap();
+    let spawn = events
+        .iter()
+        .find(|e| e.is("spawn", "sendmeter", 98))
+        .expect("security lane");
+    assert_eq!(spawn.str("role"), Some("security"));
+    let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-98/.brief.md")).unwrap();
+    assert!(brief.contains("# ROLE: SECURITY"), "{brief}");
+    assert!(brief.contains("`crates/core/src/hook.rs`"), "{brief}");
+    assert!(brief.contains("drover security file sendmeter"), "{brief}");
+}
+
+#[test]
 fn a_job_check_past_its_limit_files_nothing_and_its_failure_names_the_limits_key() {
     let c = ctx(&tmpdir("jobs-timeout"), &config(""));
     let _sh = FakeShed::attached(&c);

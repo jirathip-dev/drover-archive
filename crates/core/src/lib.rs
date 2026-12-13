@@ -96,6 +96,7 @@ pub mod schedule;
 mod schedule_laws;
 pub mod search;
 pub mod secret;
+pub mod security;
 pub mod service;
 pub mod session;
 pub mod setup;

@@ -86,6 +86,26 @@ fn an_invalid_config_shows_a_banner_and_alerts_once_until_it_is_fixed() {
 }
 
 #[test]
+fn invalid_sensitive_paths_shows_in_banner() {
+    let c = ctx(&tmpdir("config-invalid-sensitive"), GOOD);
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some(HOST.into()));
+    for bad_glob in ["", "/etc/passwd", "a/../b", r"a\b", "bad\x07path"] {
+        let toml = format!(
+            "{GOOD}sensitive_paths = [{}]\n",
+            serde_json::to_string(bad_glob).unwrap()
+        );
+        std::fs::write(&c.config, toml).unwrap();
+        let needs: Value = serde_json::from_str(&api(&s, HOST, "", c.now, "needs")).unwrap();
+        let banner = needs["config"].as_str().unwrap_or_default();
+        assert!(
+            banner.contains("config invalid:") && banner.contains("repo-relative glob"),
+            "{bad_glob:?}: {banner}"
+        );
+    }
+}
+
+#[test]
 fn a_cargo_target_dir_in_a_fleets_env_or_shared_cache_does_not_load_and_names_the_key() {
     for k in ["env", "shared_cache"] {
         let cfg = format!("{GOOD}{k} = {{ CARGO_TARGET_DIR = \"/c/target\" }}\n");

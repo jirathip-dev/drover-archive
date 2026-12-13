@@ -65,6 +65,8 @@ mod report;
 mod retention;
 #[path = "scratch.rs"]
 mod scratch;
+#[path = "security.rs"]
+mod security;
 #[path = "settled_snapshot.rs"]
 mod settled_snapshot;
 #[path = "state_db.rs"]

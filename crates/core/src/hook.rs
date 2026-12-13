@@ -87,8 +87,8 @@ impl Rules {
             branches,
             deny,
             groups: cfg.orchestrator.groups().into_iter().map(String::from).collect(),
-            reviewer: family == Some("rev") || role == "triage",
-            builds: !matches!(role, "lesson" | "triage") && family == Some("impl"),
+            reviewer: family == Some("rev") || matches!(role, "triage" | "security"),
+            builds: !matches!(role, "lesson" | "triage" | "security") && family == Some("impl"),
             hygiene: None,
             local_forge: local.forge,
             local_tracker: local.tracker,
@@ -1099,6 +1099,13 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
         return Some(
             "REFUSED ORCHESTRATOR_ONLY: only a triage lane, an orchestrator or the owner closes, folds, labels, files \
              docs, bundles or works the follow-up digest; only an orchestrator or the owner gathers (#1100, #1992, #2715)"
+                .into(),
+        );
+    }
+    let security = lane.split(':').nth(2) == Some("security");
+    if !orchestrator && r.first() == Some(&"security") && !security {
+        return Some(
+            "REFUSED ORCHESTRATOR_ONLY: only a security lane, an orchestrator or the owner runs `drover security` (#2164)"
                 .into(),
         );
     }

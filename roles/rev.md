@@ -49,21 +49,29 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
   verdict` records such a PASS as a FAIL.
 - Blocking scope (#1809): a finding blocks only when it is a miss of the issue's acceptance criteria or its
   `## Amendments`, or breaks a hard rule: `.drover/rules.md`, parity, an inaccurate `## For humans`, an AI
-  co-author line or trailer, a dead control. Tag it `blocking [ac]`, `[amendment]`, `[rules]`, `[parity]`, `[for-humans]`,
-  `[trailer]` or `[dead-control]` (or a form category the brief lists); `drover verdict` refuses any other blocker (`OUT_OF_SCOPE`).
+  co-author line or trailer, a dead control, or a proven reachable security flaw (#2164). Tag it `blocking [ac]`,
+  `[amendment]`, `[rules]`, `[parity]`, `[for-humans]`, `[trailer]`, `[dead-control]` or `[security]` (or a form
+  category the brief lists); `drover verdict` refuses any other blocker (`OUT_OF_SCOPE`).
+- Security check (#2164): when the brief carries `## Security check` (the diff touches the fleet's
+  `sensitive_paths`), check the changed code for reachable, exploitable flaws (injection, auth bypass, secret leak,
+  path traversal, unsafe shell, missing guard). Before reporting a candidate, answer: can outside input reach it,
+  can that input exploit it, what does the attacker gain; drop what cannot be reached. A `[security]` finding
+  blocks on any PR only with a `Proof: run` (fenced command and fenced output showing the exploit at this head;
+  `Proof: spec` and screenshots are refused `NO_PROOF`). Anything without that proof is `- follow-up [security]`.
 - Every other finding (bugs outside the AC, cleanups, bloat, test gaps the AC does not ask for) is a
   `- follow-up [<category>] file:line: what` line: never blocking. A PASS lands the PR with its follow-ups
   open; on the merge drover appends each one to the fleet's `follow-ups: <fleet>` digest issue, not the queue
-  (#1992). Tag a bug a user could hit `[safety]`, `[robustness]` or `[correctness]`: only those get promoted.
+  (#1992). Tag a bug a user could hit `[safety]`, `[robustness]`, `[correctness]` or `[security]`: only those get promoted.
 - Label every finding `blocking`, `non-blocking` or `follow-up` with `file:line`.
 - A finding blocks only with proof; anything else is a `non-blocking` note. Right under each
   `- blocking [<category>] file:line: what` line goes a `Proof:` block, one of:
   - `Proof: run`, then the exact command in a fenced block, then its output pasted from a run at
     the reviewed head, showing the wrong behaviour next to what the acceptance criteria require.
-    Verify-stage screenshots listed by path count as run proof.
+    Verify-stage screenshots listed by path count as run proof (except for `[security]`, which requires a fenced
+    command and fenced output).
   - `Proof: spec`, then a `>` quoted line from the issue's acceptance criteria, its `## Amendments`,
     or a named rule in `roles/rev.md` or `docs/ui.md`, plus the `file:line` that breaks it (the PR
-    body as `PR#<n>:<line>`). Form categories (e.g. `trailer`) use this form.
+    body as `PR#<n>:<line>`). Form categories (e.g. `trailer`) use this form. Never valid for `[security]`.
   `drover verdict` refuses a FAIL with `NO_PROOF` when a blocker's proof is missing or malformed.
 - Verdict is PASS or FAIL. `FAIL (form-only)` only if every blocker is in a form category (the
   brief lists them; e.g. `trailer`); one substantive blocker makes it a

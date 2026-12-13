@@ -40,6 +40,7 @@ pub fn role_prompt(role: &str) -> &'static str {
             "\n",
             include_str!("../roles/prune.md")
         ),
+        "security" => include_str!("../roles/security.md"),
         "verify" => include_str!("../roles/verify.md"),
         _ => include_str!("../roles/rev.md"),
     }
@@ -55,7 +56,8 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
 }
 
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
-    let own = matches!(role, "lesson" | "triage" | "deps" | "prune") || role == "verify" && f.family(role) == "rev";
+    let own = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security")
+        || role == "verify" && f.family(role) == "rev";
     if own {
         role
     } else {
@@ -485,6 +487,13 @@ fn brief(
             fleet = p.lane.split(':').next().unwrap_or_default(),
             integration = integration,
             issue = issue
+        ),
+        _ if p.role == "security" => format!(
+            include_str!("../roles/brief-security.md"),
+            fleet = p.lane.split(':').next().unwrap_or_default(),
+            integration = integration,
+            issue = issue,
+            paths = crate::security::paths_list(&f.sensitive_paths)
         ),
         _ => format!(
             include_str!("../roles/brief-impl.md"),
@@ -1016,7 +1025,28 @@ fn integration_view(
             names.join(", ")
         )
     });
-    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), changed))
+    let sec = (!f.sensitive_paths.is_empty() && p.stage != "verify" && p.role != "verify")
+        .then(|| {
+            let out = ok(
+                r,
+                "git",
+                &["-C", &wt, "diff", "--name-only", &format!("origin/{int}...HEAD")],
+            )
+            .unwrap_or_default();
+            let files: Vec<String> = out
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect();
+            crate::security::section(&f.sensitive_paths, &files)
+        })
+        .flatten();
+    let note = match (changed, sec) {
+        (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+        (a, b) => a.or(b),
+    };
+    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), note))
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {
