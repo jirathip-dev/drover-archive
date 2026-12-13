@@ -11,8 +11,9 @@ use std::rc::Rc;
 /// The one read-only program a host runs a pass: its terminals with only the fields drover reads, and each exited lane's last ACP event.
 pub const PROGRAM: &str = r"
 const quiet = ['usage', 'session', 'resources']
+const ended = ['exited', 'gone']
 const kept = (t) => ({
-  name: t.name, labels: t.labels, cwd: t.cwd, cmd: [], keep: t.keep, state: t.state,
+  name: t.name, labels: t.labels, cwd: t.cwd, cmd: [], keep: t.keep, state: 'running', flow: t.flow,
   exit: t.exit, pid: t.pid, reported: t.reported, resources: t.resources, acp: t.acp, account: t.account,
 })
 const last = async (t) => {
@@ -21,7 +22,7 @@ const last = async (t) => {
   return [t.name, {event: said.at(-1) ?? null}]
 }
 const terms = await shed.ls({})
-const gone = terms.filter((t) => t.state === 'exited' && t.labels.fleet != null)
+const gone = terms.filter((t) => ended.includes(t.flow?.state) && t.labels.fleet != null)
 return {terms: terms.map(kept), words: Object.fromEntries(await Promise.all(gone.map(last)))}
 ";
 

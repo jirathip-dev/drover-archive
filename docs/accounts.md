@@ -78,7 +78,7 @@ window, and the board's Hosts sheet lists each login's usage (`5h 40% · 7d 12% 
 as shed names them) with an `extra usage` flag whose [Allow] (owner only) logs `usage-allowed` with who and until
 when: new lanes may start on that login until its fullest window resets. Not allowing it is the hold.
 
-#2376: the service follows the main host's shed `changes` stream: subscribed, then `account.ls` and `machine.links` read once, each account or link change applied as it comes (an account change reads `account.ls` again for its usage), kept in `shed-changes.json` beside the state. Spawn's `LOGIN_NEEDED`, `check`'s account alerts and the Hosts sheet read that state while the stream spoke within `link_stale_secs`; with no live stream (no service, or it dropped and is dialled again, 1 s doubling to `link_retry_max_secs`) they read shed once, as before.
+#2376: the service follows the main host's shed `changes` stream: subscribed, then `account.ls` read once, each account change re-reading `account.ls` for its flow and usage, kept in `shed-changes.json` beside the state. Spawn's `LOGIN_NEEDED`, `check`'s account alerts and the Hosts sheet read that state while the stream spoke within `link_stale_secs`; with no live stream (no service, or it dropped and is dialled again, 1 s doubling to `link_retry_max_secs`) they read shed once, as before.
 
 #2378: what lanes spend comes from shed's daily cost rollups (`account.usage`), never from drover's own sums:
 `drover spend [--days N] [--json]` prints, per day, each account's and each ACP agent's cost as shed rolls it up,

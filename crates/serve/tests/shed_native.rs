@@ -135,7 +135,9 @@ fn a_shed_session_goes_running_idle_exited_on_every_surface() {
     assert_eq!(row(&c2, &sh, LANE)["state"], "done");
     assert_eq!(kinds(&check(&c2)), Vec::<&str>::new(), "a turn-end is never a stall");
 
-    sh.set(LANE, |t| (t["state"], t["exit"]) = (json!("exited"), json!(1)));
+    sh.set(LANE, |t| {
+        (t["state"], t["flow"], t["exit"]) = (json!("exited"), common::fake_shed::flow("exited"), json!(1));
+    });
     let got = check(&c2);
     assert_eq!(kinds(&got), ["lane-dead"]);
     assert_eq!(got[0].str("cause"), Some("adapter crash"), "{got:?}");
@@ -178,5 +180,42 @@ fn a_session_no_spawn_names_is_an_orphan() {
     assert_eq!(
         got[0].str("reason"),
         Some("session sendmeter-impl-99 has no spawn event")
+    );
+}
+
+#[test]
+fn a_lanes_life_reads_terminals_flow_never_the_old_state_field() {
+    let (c, sh) = setup("shed-flow-only", CONFIG);
+    sh.lane(LANE, "working", "/x");
+    sh.set(LANE, |t| {
+        t["events"] = json!([{"seq": 1, "event": "text", "text": "last line"}]);
+    });
+    for life in ["starting", "running", "asleep", "done"] {
+        sh.set(LANE, |t| {
+            (t["state"], t["flow"]) = (json!("exited"), common::fake_shed::flow(life));
+        });
+        assert_ne!(
+            herd(&at(&c, NOW), &sh, LANE)["state"],
+            "dead",
+            "flow={life} stays live even when old state is exited"
+        );
+    }
+    for life in ["exited", "gone"] {
+        sh.set(LANE, |t| {
+            (t["state"], t["flow"], t["exit"]) = (json!("running"), common::fake_shed::flow(life), json!(1));
+        });
+        assert_eq!(
+            herd(&at(&c, NOW), &sh, LANE)["state"],
+            "dead",
+            "flow={life} is dead even when old state is running"
+        );
+    }
+    let got = check(&at(&c, NOW));
+    assert_eq!(kinds(&got), ["lane-dead"], "{got:?}");
+    assert!(
+        got[0]
+            .str("reason")
+            .is_some_and(|r| r.contains("last output: text last line")),
+        "{got:?}"
     );
 }

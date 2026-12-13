@@ -239,7 +239,7 @@ mod tests {
                 let result = match req["method"].as_str().unwrap_or_default() {
                     "hello" => json!(crate::shed::ours()),
                     "get" => {
-                        json!({"name": "orchestrator-t1", "cwd": "/x/f", "cmd": ["sh"], "keep": true, "state": "running", "exit": null, "pid": 7, "reported": {"state": "idle"}, "labels": {}})
+                        json!({"name": "orchestrator-t1", "cwd": "/x/f", "cmd": ["sh"], "keep": true, "state": "running", "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": 7, "reported": {"state": "idle"}, "labels": {}})
                     }
                     _ => json!({"ok": true}),
                 };

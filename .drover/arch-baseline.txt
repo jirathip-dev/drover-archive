@@ -13,6 +13,6 @@ crates/core/src/spawn.rs:start 420
 crates/core/src/waiting.rs:scan_where 306
 crates/core/src/waiting.rs:waits 282
 crates/serve/tests/drive.rs 2502
-crates/serve/tests/shed.rs 2154
+crates/serve/tests/shed.rs 2152
 crates/server/src/theme.rs:validate 151
 web/src/blocks.ts:composer 119

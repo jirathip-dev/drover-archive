@@ -241,7 +241,7 @@ fn acp_ctx(name: &str, cfg: &str) -> drover::Ctx {
 fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_first_prompt() {
     let b = FakeShed::new();
     b.add("sendmeter-impl-12", lane_labels());
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-12", "exited");
     let c = acp_ctx("acp-spawn", &acp_config(&b.sock, "claude"));
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     let cli = b.cli(&f);
@@ -814,7 +814,7 @@ fn the_build_trim_keeps_a_running_shed_lanes_scratch() {
     let mut gone = lane_labels();
     gone["issue"] = json!("13");
     b.add("sendmeter-impl-13", gone);
-    b.lock().terms.get_mut("sendmeter-impl-13").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-13", "exited");
     let d = tmpdir("shed-trim");
     let cfg = CONFIG.replace(
         "build_root = \"\"",
@@ -932,7 +932,7 @@ fn acp_lane_on(name: &str, accounts: &[Value]) -> (drover::Ctx, FakeShed, Fake, 
 }
 
 fn exits(b: &FakeShed, kinds: &[Value]) {
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-12", "exited");
     let mut st = b.lock();
     let ev = &mut st.events;
     let start = u64::try_from(ev.len()).unwrap() * 10;
@@ -1762,7 +1762,7 @@ fn a_skipped_fix_round_spawn_shows_its_refusal_in_waiting() {
     );
     let d = json!({"verdict": "FAIL", "sha": head, "stage": "rev", "loop": "rev", "body": "FAIL"});
     ev(c.now + 30, "verdict", d);
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-12", "exited");
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
         "mergeable": "MERGEABLE", "statusCheckRollup": []});
     f = f.reply("gh pr view issue-12", &pr.to_string());
@@ -1832,12 +1832,10 @@ fn verify_round_one(name: &str) -> (drover::Ctx, FakeShed) {
 }
 
 fn carrying(b: &FakeShed, role: &str) -> Vec<String> {
-    let st = b.lock();
-    let live = st
-        .terms
-        .values()
-        .filter(|t| t["state"] == "running" && t["name"].as_str().unwrap().contains(&format!("-{role}-")));
-    live.map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    let (needle, st) = (format!("-{role}-"), b.lock());
+    let live = st.terms.values().filter(|t| FakeShed::is_live(t));
+    live.filter_map(|t| t["name"].as_str().filter(|n| n.contains(&needle)).map(str::to_string))
+        .collect()
 }
 
 struct Starts<'a>(&'a Fake, &'a FakeShed);

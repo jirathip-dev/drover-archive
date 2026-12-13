@@ -668,11 +668,6 @@ pub fn changes(w: &Wire, beat: Duration) -> Result<shed_client::Stream<proto::Ch
     Ok(stream.tick(beat))
 }
 
-/// Each machine's held link on `w`'s server (`machine.links`).
-pub fn links(r: &dyn Runner, w: &Wire) -> Result<std::collections::BTreeMap<String, proto::Link>> {
-    Ok(serde_json::from_value(call(r, w, Method::MachineLinks, json!({}))?)?)
-}
-
 /// The last shed `seq` taken in (`shed.seq` beside the log).
 pub fn seen(ctx: &Ctx) -> u64 {
     std::fs::read_to_string(ctx.state.with_file_name("shed.seq"))

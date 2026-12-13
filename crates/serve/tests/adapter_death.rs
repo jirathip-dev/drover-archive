@@ -44,7 +44,9 @@ fn dying_adapter(name: &str) -> (drover::Ctx, FakeShed) {
         {"seq": 2, "event": "tool_call", "id": "t1", "title": "cargo test", "status": "in_progress"}
     ]);
     sh.set(LANE, |t| (t["acp"], t["events"]) = (json!("claude-acp"), said));
-    sh.set(LANE, |t| (t["state"], t["exit"]) = (json!("exited"), json!(137)));
+    sh.set(LANE, |t| {
+        (t["state"], t["flow"], t["exit"]) = (json!("exited"), common::fake_shed::flow("exited"), json!(137));
+    });
     (c, sh)
 }
 

@@ -37,7 +37,7 @@ fn log(c: &drover::Ctx) -> String {
 fn ready(b: &FakeShed) {
     b.lock()
         .accounts
-        .push(json!({"provider": "fake", "name": "work", "state": "ready"}));
+        .push(common::fake_shed::account("fake", "work", "signed_in"));
 }
 
 fn stamp(c: &drover::Ctx, verdict: &str) {

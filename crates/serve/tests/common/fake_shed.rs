@@ -77,8 +77,6 @@ pub struct State {
     pub usage: Value,
     /// The changes a `changes` stream sends after its answer, then it ends.
     pub changes: Vec<Value>,
-    /// What `machine.links` answers (null: `{}`).
-    pub links: Value,
     /// The files `upload` saved, by handle (`<n>-<file>`), as shed keeps them in each terminal's own folder.
     pub uploads: BTreeMap<String, Vec<u8>>,
     /// `$SHED_UPLOAD_MAX`: a file past it is `LIMIT` and deleted (none: no cap).
@@ -152,7 +150,7 @@ impl FakeShed {
                 version: version.into(),
                 ..Hello::ours()
             }),
-            accounts: vec![json!({"provider": "claude", "name": "work", "state": "ready"})],
+            accounts: vec![account("claude", "work", "signed_in")],
             ..State::default()
         }));
         SHEDS.with(|s| {
@@ -292,7 +290,7 @@ impl FakeShed {
     /// A running terminal `name` with `labels`, its reported state `working`, in `/w/issue-12`.
     pub fn add(&self, name: &str, labels: Value) {
         let mut t = json!({"name": name, "cwd": "/w/issue-12", "cmd": ["sh"], "keep": true,
-            "state": "running", "exit": null, "pid": 7, "reported": {"state": "working"}});
+            "state": "running", "flow": flow("running"), "exit": null, "pid": 7, "reported": {"state": "working"}});
         t["labels"] = labels;
         self.lock().terms.insert(name.into(), t);
     }
@@ -322,8 +320,25 @@ impl FakeShed {
     /// Terminal `name` ended normally: `exited`, code 0, its last report `done` (`ls` and `get` still list it).
     pub fn exit(&self, name: &str) {
         self.set(name, |t| {
-            (t["state"], t["exit"], t["reported"]) = (json!("exited"), json!(0), json!({"state": "done"}));
+            (t["state"], t["flow"], t["exit"], t["reported"]) =
+                (json!("exited"), flow("exited"), json!(0), json!({"state": "done"}));
         });
+    }
+    /// Set terminal `name`'s flow state (and matching legacy `state`).
+    pub fn set_flow(&self, name: &str, state: &str) {
+        let old = if matches!(state, "starting" | "running" | "asleep" | "done") {
+            "running"
+        } else {
+            "exited"
+        };
+        self.set(name, |t| (t["state"], t["flow"]) = (json!(old), flow(state)));
+    }
+    /// Whether fake terminal `t` has a live flow state.
+    pub fn is_live(t: &Value) -> bool {
+        matches!(
+            t["flow"]["state"].as_str(),
+            Some("starting" | "running" | "asleep" | "done")
+        )
     }
     /// A `wait` on terminal `name` ends `outcome` (`timeout`, `exited`) instead of `matched`.
     pub fn wait_ends(&self, name: &str, outcome: &str) {
@@ -344,6 +359,27 @@ impl FakeShed {
             .map(|l| answer(&self.state, &serde_json::from_str(l).unwrap()));
         lines.map(|l| l + "\n").collect()
     }
+}
+
+/// One shed flow value in `state`.
+pub fn flow(state: &str) -> Value {
+    json!({"state": state, "since": 0, "row": ""})
+}
+
+/// One shed account row with its `flow` (and `drift` when `"drifted"`).
+pub fn account(provider: &str, name: &str, state: &str) -> Value {
+    let (fl, drift, old) = match state {
+        "signed_in" | "ready" => ("signed_in", None, "ready"),
+        "at_limit" | "limited" => ("at_limit", None, "limited"),
+        "switched" => ("switched", None, "limited"),
+        "drifted" => ("signed_out", Some("drifted"), "drifted"),
+        _ => ("signed_out", None, "signed-out"),
+    };
+    let mut a = json!({"provider": provider, "name": name, "state": old, "flow": flow(fl)});
+    if let Some(d) = drift {
+        a["drift"] = json!(d);
+    }
+    a
 }
 
 /// A 10-CPU host's `machine.stats` with `idle` percent of its CPUs idle by load, 32 GB of 64 free, pressure normal.
@@ -413,7 +449,7 @@ fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let mut words = serde_json::Map::new();
     for t in terms
         .iter()
-        .filter(|t| t["state"] == "exited" && !t["labels"]["fleet"].is_null())
+        .filter(|t| matches!(t["flow"]["state"].as_str(), Some("exited" | "gone")) && !t["labels"]["fleet"].is_null())
     {
         let (n, said) = last_words(t, st);
         calls += n;
@@ -443,7 +479,7 @@ fn kept_fields(t: &Value) -> Value {
         "labels",
         "cwd",
         "keep",
-        "state",
+        "flow",
         "exit",
         "pid",
         "reported",
@@ -453,6 +489,7 @@ fn kept_fields(t: &Value) -> Value {
     ];
     let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
     k.insert("cmd".into(), json!([]));
+    k.insert("state".into(), json!("running"));
     Value::Object(k)
 }
 
@@ -528,7 +565,7 @@ fn run(name: String, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         return Err(RpcError::new(ErrorCode::Io, why));
     }
     let t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
-        "state": "running", "exit": null, "pid": 9, "acp": p["acp"]});
+        "state": "running", "flow": flow("running"), "exit": null, "pid": 9, "acp": p["acp"]});
     st.terms.insert(name, t.clone());
     if st.adapters && p["acp"].is_string() && p["cmd"].as_array().is_some_and(|c| !c.is_empty()) {
         let out = adapter(p);
@@ -543,7 +580,7 @@ fn login(p: &Value, terms: &mut BTreeMap<String, Value>) -> Value {
         p["provider"].as_str().unwrap_or_default(),
         p["name"].as_str().unwrap_or_default()
     );
-    terms.insert(pane.clone(), json!({"name": pane, "labels": {}, "cwd": "/", "cmd": [], "keep": false, "state": "running", "exit": null, "pid": 9, "redacted": true}));
+    terms.insert(pane.clone(), json!({"name": pane, "labels": {}, "cwd": "/", "cmd": [], "keep": false, "state": "running", "flow": flow("running"), "exit": null, "pid": 9, "redacted": true}));
     json!({"terminal": pane})
 }
 
@@ -640,8 +677,6 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" | "changes" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),
-        "machine.links" if st.links.is_null() => Ok(json!({})),
-        "machine.links" => Ok(st.links.clone()),
         "account.usage" if st.usage.is_null() => Err(RpcError::new(ErrorCode::MethodNotFound, m)),
         "account.usage" => Ok(st.usage.clone()),
         "doctor" => match &st.doctor {
@@ -673,7 +708,8 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             Ok(json!({"outcome": outcome, "terminal": terms[&name]}))
         }
         "kill" => {
-            terms.get_mut(&name).unwrap()["state"] = json!("exited");
+            let t = terms.get_mut(&name).unwrap();
+            (t["state"], t["flow"]) = (json!("exited"), flow("exited"));
             Ok(terms[&name].clone())
         }
         "rm" => Ok(terms.remove(&name).unwrap()),

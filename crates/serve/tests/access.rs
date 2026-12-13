@@ -52,7 +52,7 @@ fn an_account_lanes_banner_holds_nothing_and_account_ls_holds_new_lanes() {
     }
     assert!(kinds(&c, "usage-limit").is_empty() && kinds(&c, "signed-out").is_empty());
     spawn(&c, &sh, 13);
-    sh.lock().accounts = vec![serde_json::json!({"provider": "claude", "name": "work", "state": "limited"})];
+    sh.lock().accounts = vec![common::fake_shed::account("claude", "work", "at_limit")];
     let (code, out) = spawn_run(&c, 14);
     assert_eq!(code, 3, "{out}");
     assert!(
@@ -61,7 +61,7 @@ fn an_account_lanes_banner_holds_nothing_and_account_ls_holds_new_lanes() {
     );
     check_shows(&c, &sh, ("rate-limited", ""));
     assert_eq!(kinds(&c, "usage-limit").len(), 1, "one alert, from account.ls");
-    sh.lock().accounts = vec![serde_json::json!({"provider": "claude", "name": "work", "state": "ready"})];
+    sh.lock().accounts = vec![common::fake_shed::account("claude", "work", "signed_in")];
     spawn(&c, &sh, 14);
 }
 

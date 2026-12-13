@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn acct(name: &str, state: &str) -> Value {
-    json!({"provider": "claude", "name": name, "state": state})
+    common::fake_shed::account("claude", name, state)
 }
 
 fn shed_run(b: &FakeShed) -> Option<Value> {
@@ -32,8 +32,8 @@ fn a_roles_account_rides_its_acp_start_and_the_fleets_covers_the_others() {
     assert_eq!(cfg.account("sendmeter", "rev"), work);
     assert_eq!(
         cfg.account("sendmeter", "orchestrator"),
-        work,
-        "the default orchestrator: the fleet's, not impl's"
+        drover::config::Account::Auto,
+        "the default orchestrator inherits impl's account"
     );
     let bad = drover::config::Config::parse(&cfg_text(&c).replace("account = \"work\"", "account = \"Work Two\""));
     assert!(format!("{:#}", bad.unwrap_err()).contains("fleet.sendmeter.account"));
@@ -560,32 +560,83 @@ fn now() -> u64 {
 
 #[test]
 fn an_account_going_limited_and_back_comes_from_sheds_changes_stream_with_no_poll() {
-    use drover::shed::proto::AccountState::{Limited, Ready};
+    use drover::shed::proto::flow::account::State::{AtLimit, SignedIn};
     let b = FakeShed::new();
     let c = acp_ctx("acp-shed-changes", &acp_config(&b.sock, "claude"));
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let f = Fake::default();
-    b.lock().accounts = vec![json!({"provider": "claude", "name": "work", "state": "ready"})];
+    b.lock().accounts = vec![acct("work", "signed_in")];
     b.lock().changes = vec![
         json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "limited"}),
         json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "ready"}),
     ];
+    let next = [acct("work", "at_limit"), acct("work", "signed_in")];
     let reads = |m: &str| b.lock().seen.iter().filter(|(x, _)| x == m).count();
     let work = drover::config::Account::Named("work".into());
     let mut seen = vec![];
     drover::changes::follow(&c, &f, &Wire::Socket(b.sock.clone()), now, &mut |_| {
         let before = reads("account.ls");
-        let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0].state;
+        let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0]
+            .flow
+            .as_ref()
+            .map(|x| x.state);
         let admit = drover::accounts::admit(&c, &cfg, &f, "claude", &work).map_err(|e| format!("{e:#}"));
         assert_eq!(reads("account.ls"), before, "the stream's state is read, not shed");
+        if let Some(a) = next.get(seen.len()) {
+            b.lock().accounts = vec![a.clone()];
+        }
         seen.push((state, admit.err().is_some_and(|e| e.contains("LOGIN_NEEDED"))));
     })
     .unwrap();
-    assert_eq!(seen, [(Ready, false), (Limited, true), (Ready, false)]);
+    assert_eq!(
+        seen,
+        [(Some(SignedIn), false), (Some(AtLimit), true), (Some(SignedIn), false)]
+    );
     assert_eq!(reads("changes"), 1);
-    assert_eq!(reads("machine.links"), 1, "read once on subscribe");
+    assert_eq!(reads("machine.links"), 0, "machine.links is never called");
     assert!(drover::changes::known(&c).is_none(), "a dropped stream is not trusted");
-    b.lock().accounts = vec![json!({"provider": "claude", "name": "work", "state": "limited"})];
-    let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0].state;
-    assert_eq!(state, Limited, "with no live stream: shed read once");
+    b.lock().accounts = vec![acct("work", "at_limit")];
+    let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0]
+        .flow
+        .as_ref()
+        .map(|x| x.state);
+    assert_eq!(state, Some(AtLimit), "with no live stream: shed read once");
+}
+
+#[test]
+fn account_admission_reads_flow_and_drift_never_the_old_state_field() {
+    let b = FakeShed::new();
+    let c = acp_ctx("acct-flow-only", &acp_config(&b.sock, "claude"));
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let f = Fake::default();
+    let work = drover::config::Account::Named("work".into());
+    let row = |old: &str, flow: &str, drift: Option<&str>| {
+        let mut a = json!({"provider": "claude", "name": "work", "state": old, "flow": common::fake_shed::flow(flow)});
+        if let Some(d) = drift {
+            a["drift"] = json!(d);
+        }
+        a
+    };
+    b.lock().accounts = vec![row("signed-out", "signed_in", None)];
+    assert!(drover::accounts::admit(&c, &cfg, &f, "claude", &work).is_ok());
+
+    for (flow, want) in [
+        ("at_limit", "hit its usage limit"),
+        ("switched", "hit its usage limit"),
+        ("signed_out", "is signed out"),
+    ] {
+        b.lock().accounts = vec![row("ready", flow, None)];
+        let err = format!(
+            "{:#}",
+            drover::accounts::admit(&c, &cfg, &f, "claude", &work).unwrap_err()
+        );
+        assert!(err.contains(want), "{flow}: {err}");
+    }
+
+    b.lock().accounts = vec![row("ready", "signed_out", Some("drifted"))];
+    let err = format!(
+        "{:#}",
+        drover::accounts::admit(&c, &cfg, &f, "claude", &work).unwrap_err()
+    );
+    assert!(err.contains("drifted"), "{err}");
 }

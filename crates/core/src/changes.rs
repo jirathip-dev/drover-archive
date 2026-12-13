@@ -1,19 +1,17 @@
 use crate::config::Config;
 use crate::runner::Runner;
-use crate::shed::proto::{Account, Change, Link};
+use crate::shed::proto::{Account, Change};
 use crate::shed::{Streamed, Wire};
 use crate::Ctx;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The main host's shed accounts and links as its `changes` stream left them, and when the stream last spoke (0: it dropped).
+/// The main host's shed accounts as its `changes` stream left them, and when the stream last spoke (0: it dropped).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Known {
     pub accounts: Vec<Account>,
-    pub links: BTreeMap<String, Link>,
     pub at: u64,
 }
 
@@ -36,50 +34,32 @@ fn save(ctx: &Ctx, k: &Known) -> Result<()> {
     Ok(std::fs::rename(tmp, file(ctx))?)
 }
 
-fn apply(r: &dyn Runner, w: &Wire, k: &mut Known, c: Change, now: u64) {
+fn apply(r: &dyn Runner, w: &Wire, k: &mut Known, c: Change) {
     match c {
-        Change::AccountAdded { provider, name, state } | Change::AccountState { provider, name, state } => {
+        Change::AccountAdded { .. } | Change::AccountState { .. } => {
             if let Ok(all) = crate::shed::accounts(r, w) {
                 k.accounts = all;
-            }
-            let at = k.accounts.iter().position(|a| a.provider == provider && a.name == name);
-            match at.and_then(|i| k.accounts.get_mut(i)) {
-                Some(a) => a.state = state,
-                None => k.accounts.push(Account {
-                    provider,
-                    name,
-                    state,
-                    ..Account::default()
-                }),
             }
         }
         Change::AccountRemoved { provider, name } => {
             k.accounts.retain(|a| a.provider != provider || a.name != name);
         }
-        Change::LinkAdded { machine, state } | Change::LinkState { machine, state } => {
-            let l = k.links.entry(machine).or_default();
-            (l.state, l.since) = (state, now);
-        }
-        Change::LinkRemoved { machine } => {
-            k.links.remove(&machine);
-        }
-        Change::SecretSet { .. } | Change::SecretRemoved { .. } => {}
+        _ => {}
     }
 }
 
-/// One subscription to `w`'s `changes`: subscribed first, then `account.ls` and `machine.links` read once, then each change applied and kept for `known` as it comes, `seen` after each; until the stream ends, when the kept state is marked dropped.
+/// One subscription to `w`'s `changes`: subscribed first, then `account.ls` read once, then each change applied and kept for `known` as it comes, `seen` after each; until the stream ends, when the kept state is marked dropped.
 pub fn follow(ctx: &Ctx, r: &dyn Runner, w: &Wire, clock: fn() -> u64, seen: &mut dyn FnMut(&Known)) -> Result<()> {
     let stream = crate::shed::changes(w, Duration::from_secs(ctx.limits().link_beat_secs))?;
     let mut k = Known {
         accounts: crate::shed::accounts(r, w)?,
-        links: crate::shed::links(r, w)?,
         at: clock(),
     };
     save(ctx, &k)?;
     seen(&k);
     for item in stream {
         if let Streamed::Item(c) = item {
-            apply(r, w, &mut k, c, clock());
+            apply(r, w, &mut k, c);
         }
         k.at = clock();
         save(ctx, &k)?;

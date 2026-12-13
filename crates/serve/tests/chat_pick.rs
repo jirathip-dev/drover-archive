@@ -420,7 +420,7 @@ fn the_new_thread_screen_lists_sheds_agents_and_a_thread_on_antigravity_runs_its
     let b = FakeShed::new();
     let c = acp_ctx("pick-agent", "", &b);
     b.lock().models = Some(seen_models());
-    (b.lock().accounts).push(json!({"provider": "antigravity", "name": "work", "state": "ready"}));
+    (b.lock().accounts).push(common::fake_shed::account("antigravity", "work", "signed_in"));
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
         {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}},
@@ -472,7 +472,7 @@ fn a_claude_acp_thread_on_a_fleet_whose_orchestrator_role_runs_a_judged_agent_st
     let mut c = ctx(&tmpdir("pick-t427"), &cfg);
     c.exe = crate::common::drover_bin().into();
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    (b.lock().accounts).push(json!({"provider": "antigravity", "name": "work", "state": "ready"}));
+    (b.lock().accounts).push(common::fake_shed::account("antigravity", "work", "signed_in"));
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
         {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}}
@@ -514,7 +514,7 @@ const AGY_ROLE: &str = "[fleet.sendmeter.role.design]\nharness = \"claude\"\npro
 fn two_agents(b: &FakeShed) -> Fake {
     b.lock().models = Some(seen_models());
     for n in ["work", "work-syn"] {
-        (b.lock().accounts).push(json!({"provider": "antigravity", "name": n, "state": "ready"}));
+        (b.lock().accounts).push(common::fake_shed::account("antigravity", n, "signed_in"));
     }
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},

@@ -16,7 +16,7 @@ fn spawned(name: &str) -> (drover::Ctx, FakeShed) {
 fn crashed(sh: &FakeShed) {
     sh.lane(LANE, "working", "/w/issue-12");
     sh.set(LANE, |t| {
-        (t["state"], t["exit"]) = (json!("exited"), json!(1));
+        (t["state"], t["flow"], t["exit"]) = (json!("exited"), common::fake_shed::flow("exited"), json!(1));
         t["reported"] = json!({"state": "working", "note": "acp: the agent closed its stdout"});
     });
 }

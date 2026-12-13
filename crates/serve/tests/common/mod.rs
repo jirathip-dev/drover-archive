@@ -857,9 +857,10 @@ pub fn herdr_setup(f: Fake) -> Fake {
 
 /// A shed session as `ls` lists it: `name`, `status` (shed's reported word; none: unreported), `cwd`, `labels`, `exited`.
 pub fn session(v: &serde_json::Value) -> drover::session::Session {
+    let life = if v["exited"] == true { "exited" } else { "running" };
     let t = serde_json::json!({"name": v["name"], "labels": v.get("labels").cloned().unwrap_or(serde_json::json!({})),
         "cwd": v["cwd"].as_str().unwrap_or("/"), "cmd": [], "keep": true,
-        "state": if v["exited"] == true { "exited" } else { "running" }, "exit": v.get("exit").cloned(), "pid": 7,
+        "state": life, "flow": fake_shed::flow(life), "exit": v.get("exit").cloned(), "pid": 7,
         "reported": v.get("status").map(|s| serde_json::json!({"state": s, "note": v.get("note")}))});
     let s: drover::session::Session = serde_json::from_value::<drover::shed::proto::TerminalInfo>(t)
         .unwrap()

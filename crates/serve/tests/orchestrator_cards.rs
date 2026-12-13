@@ -274,7 +274,7 @@ fn a_signed_out_orchestrator_account_gets_one_sign_in_card_for_account_login() {
         now: T + 60,
         ..c.clone()
     };
-    b.lock().accounts = vec![json!({"provider": "claude", "name": "work", "state": "signed-out"})];
+    b.lock().accounts = vec![common::fake_shed::account("claude", "work", "signed_out")];
     assert_eq!(run(&later, &Fake::default(), &["check"]).0, 0);
     assert!(b.called("kill", "orchestrator-t1"), "{:?}", b.methods());
     assert_eq!(kinds(&c, "orchestrator-start").len(), 1, "nothing to resume on");

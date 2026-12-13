@@ -1482,9 +1482,7 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
             let events = working(&ctx.state)?;
             let runs = |x: &crate::shed::proto::Account| x.provider == h && a.account.as_deref() == Some(&x.name);
             let marked = crate::accounts::marked(ls.to_vec(), &events);
-            let off = marked
-                .iter()
-                .any(|x| runs(x) && x.state != crate::shed::proto::AccountState::Ready);
+            let off = marked.iter().any(|x| runs(x) && !crate::accounts::ready(x));
             let held = crate::accounts::of(&marked, &h, &acct)
                 .filter(|h| matches!(h.why, crate::accounts::Why::SignedOut | crate::accounts::Why::Drifted));
             if seen || off || held.is_some() {

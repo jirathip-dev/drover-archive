@@ -517,7 +517,7 @@ fn a_fleet_with_no_orchestrator_role_preserves_its_impl_acp_agent_model_and_acco
     assert_eq!(role.profile.as_deref(), Some("lane-orchestrator"));
     assert_eq!(role.mcp.as_deref(), Some(&[][..]));
     assert!(role.default);
-    b.lock().accounts = vec![json!({"provider": "antigravity-acp", "name": "work-syn", "state": "ready"})];
+    b.lock().accounts = vec![common::fake_shed::account("antigravity-acp", "work-syn", "signed_in")];
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
         {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["env"]}
@@ -562,9 +562,9 @@ fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_
     c.exe = crate::common::drover_bin().into();
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     b.lock().accounts = vec![
-        json!({"provider": "claude", "name": "work", "state": "signed-out"}),
-        json!({"provider": "antigravity-acp", "name": "work", "state": "ready"}),
-        json!({"provider": "antigravity-acp", "name": "work-2", "state": "ready"}),
+        common::fake_shed::account("claude", "work", "signed_out"),
+        common::fake_shed::account("antigravity-acp", "work", "signed_in"),
+        common::fake_shed::account("antigravity-acp", "work-2", "signed_in"),
     ];
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
@@ -603,9 +603,9 @@ fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_
     assert!(kinds(&c, "orchestrator-sleep").is_empty());
     assert!(system_rows(&c).is_empty(), "{:?}", system_rows(&c));
     b.lock().accounts = vec![
-        json!({"provider": "claude", "name": "work", "state": "signed-out"}),
-        json!({"provider": "antigravity-acp", "name": "work", "state": "signed-out"}),
-        json!({"provider": "antigravity-acp", "name": "work-2", "state": "ready"}),
+        common::fake_shed::account("claude", "work", "signed_out"),
+        common::fake_shed::account("antigravity-acp", "work", "signed_out"),
+        common::fake_shed::account("antigravity-acp", "work-2", "signed_in"),
     ];
     let (code, out) = run(&at(&c, NOW + 120), &cli, &["check"]);
     assert_eq!(code, 0, "{out}");
