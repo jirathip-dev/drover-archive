@@ -219,11 +219,8 @@ fn a_tap_on_a_check_log_or_its_kept_file_opens_the_file_and_the_board_stays_the_
     std::fs::write(kept.join("home.png"), b"\x89PNG kept").unwrap();
     let (_, addr) = serve(c);
     let mut sw = Sw::new(&addr);
-    let board = sw.nav("desk");
-    assert!(
-        String::from_utf8_lossy(&board).contains("<main id=desk></main>"),
-        "the board"
-    );
+    let board = sw.nav("play");
+    assert!(String::from_utf8_lossy(&board).contains("<main></main>"), "the board");
     let at = format!("check/sendmeter/{sha}");
     assert_eq!(
         sw.nav(&format!("{at}/log.txt")),

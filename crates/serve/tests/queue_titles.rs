@@ -116,7 +116,7 @@ globalThis.caches = { open: async () => ({ put: async (k, v) => store.set(k, v),
     let run = r"
 const go = async (net) => {
   globalThis.fetch = net;
-  let p; on.fetch({ request: { url: 'http://h/desk', method: 'GET' }, respondWith: x => p = x, waitUntil: () => {} });
+  let p; on.fetch({ request: { url: 'http://h/', method: 'GET' }, respondWith: x => p = x, waitUntil: () => {} });
   const r = await p.then(r => r.status, e => 'DOWN');
   await new Promise(s => setTimeout(s, 10));
   return r;
@@ -125,7 +125,7 @@ const page = (status, body) => async () => ({ ok: status === 200, status, body, 
 (async () => {
   let w; on.install({ waitUntil: x => w = x }); await w;
   const out = [await go(page(502)), store.size, await go(async () => { throw new Error('down'); })];
-  out.push(await go(page(200, 'v1')), store.get('/desk').body, await go(page(502)), store.get('/desk').body, await go(page(200, 'v2')), store.get('/desk').body, pre.length);
+  out.push(await go(page(200, 'v1')), store.get('/').body, await go(page(502)), store.get('/').body, await go(page(200, 'v2')), store.get('/').body, pre.length);
   console.log(JSON.stringify(out));
 })();
 ";
@@ -167,7 +167,7 @@ const go = async (path, mode) => {
   const urls = ['/api/v1/needs', '/screens/queue', '/action', '/api/v1/lane/x', '/a/@V/nope.js'], out = [];
   for (const u of urls) out.push(await go(u, 'navigate'));
   out.push(asked.join(' '));
-  store.set('/desk', { body: 'cached-page' });
+  store.set('/play', { body: 'cached-page' });
   for (const u of urls) out.push(await go(u, 'navigate'));
   for (const u of urls.slice(0, 4)) out.push(await go(u, 'cors'));
   console.log(JSON.stringify(out));
@@ -176,7 +176,7 @@ const go = async (path, mode) => {
     let d = tmpdir("sw-nav");
     std::fs::write(d.join("t.js"), format!("{harness}\n{sw}\n{run}")).unwrap();
     let o = std::process::Command::new("node").arg(d.join("t.js")).output().unwrap();
-    let want = r#"["net:/desk","net:/desk","net:/desk","net:/desk","net:http://h/a/@V/nope.js","/desk /desk /desk /desk http://h/a/@V/nope.js","cached-page","cached-page","cached-page","cached-page","net:http://h/a/@V/nope.js","PASS","PASS","PASS","PASS"]"#;
+    let want = r#"["net:/play","net:/play","net:/play","net:/play","net:http://h/a/@V/nope.js","/play /play /play /play http://h/a/@V/nope.js","cached-page","cached-page","cached-page","cached-page","net:http://h/a/@V/nope.js","PASS","PASS","PASS","PASS"]"#;
     assert_eq!(
         String::from_utf8_lossy(&o.stdout).trim(),
         want,

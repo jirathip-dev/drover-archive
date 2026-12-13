@@ -1029,7 +1029,10 @@ fn turn_done_runs_all_failing_cheap_static_gates_and_refuses_once_with_findings_
     assert!(out.contains("fix: run cargo fmt --all"), "{out}");
     assert_eq!(ev.str("code"), Some("DONE_CHECK"));
     assert!(kinds(&c, "turn-end").is_empty());
-    assert!(drover::pipelines::runs::list(&c, "sendmeter", None).unwrap().is_empty());
+    assert_eq!(
+        drover::pipelines::runs::list(&c, "sendmeter", None).unwrap(),
+        Vec::<drover::pipelines::runs::Run>::new()
+    );
     let ran = std::fs::read_to_string(&log).unwrap();
     assert!(ran.contains("core/arch") && ran.contains("rust/fmt"), "{ran}");
 }

@@ -762,13 +762,17 @@ fn fetch_only_reads_redirect_navigations_to_the_board() {
         "no /lane"
     );
     assert!(
+        send("/", "Sec-Fetch-Mode: navigate\r\n").starts_with("HTTP/1.1 200 OK"),
+        "root serves the board"
+    );
+    assert!(
         send("/play", "Sec-Fetch-Mode: navigate\r\n").starts_with("HTTP/1.1 200 OK"),
         "the board itself"
     );
     let sw = send("/sw.js", "");
     assert!(
         sw.contains(
-            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P + 'desk').then(m => m || fetch(P + 'desk')))"
+            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P + 'play').then(m => m || fetch(P + 'play')))"
         ),
         "{sw}"
     );

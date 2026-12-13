@@ -188,18 +188,8 @@ impl Edge {
             ("GET", "/pair/status") if facts.busy() => {
                 res(("503 Service Unavailable", "text/plain", text("board busy, retrying\n")))
             }
-            ("GET", "/") => {
-                let to = if form(query).contains_key("scene") {
-                    "/play"
-                } else {
-                    "/desk"
-                };
-                let q = if query.is_empty() { "" } else { "?" };
-                extra = format!("Location: {to}{q}{query}\r\n");
-                res(("302 Found", "text/plain", text("moved to /desk\n")))
-            }
-            ("GET", "/play") => self
-                .page(facts, &form(query), facts.paired(), "/play", now)
+            ("GET", p @ ("/" | "/play")) => self
+                .page(facts, &form(query), facts.paired(), p, now)
                 .map_or_else(fail, |b| ("200 OK".into(), HTML, b.into_bytes())),
             ("GET", "/desk") => res(("200 OK", HTML, desk::page("/").into_bytes())),
             ("GET", "/pair/status") => res((
