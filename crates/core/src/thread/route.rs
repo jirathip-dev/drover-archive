@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::events::{emit, fold, of_kind, working, Event, Json};
-use crate::orchestrator::{archived, deliver, desk, find, log, of, role, say};
+use crate::orchestrator::{archived, covers_fleet, deliver, desk, find, log, of, role, say};
 use crate::runner::Runner;
 use crate::thread::{Registry, Target};
 use crate::Ctx;
@@ -16,13 +16,26 @@ pub fn home(events: &[Event], fleet: &str, issue: Option<u64>) -> Target {
 }
 
 pub(crate) fn first_hop(cfg: &Config, events: &[Event], (fleet, n): (&str, Option<u64>)) -> Option<String> {
-    let live = |id: &String| find(events, id).is_ok_and(|e| role(cfg, &e.fleet).is_ok());
+    let live = |id: &String| {
+        !archived(events, id)
+            && covers_fleet(events, id, fleet).unwrap_or(false)
+            && find(events, id).is_ok_and(|e| role(cfg, &e.fleet).is_ok())
+    };
     if let Target::Thread { id } = home(events, fleet, n) {
         if live(&id) {
             return Some(id);
         }
     }
-    route(cfg, events, fleet).map(String::from)
+    if let Some(id) = route(cfg, events, fleet) {
+        return Some(id.into());
+    }
+    if fleet != "all" && role(cfg, fleet).is_err() && role(cfg, "all").is_ok() {
+        return Registry::read(events)
+            .desk("all")
+            .filter(|id| !archived(events, id))
+            .map(String::from);
+    }
+    None
 }
 
 /// The thread a lane's ask on `fleet` goes to: `[fleet.<n>] ask_thread`, else the repo's most recently active live drover thread.
@@ -428,4 +441,81 @@ pub fn flow(ctx: &Ctx, cfg: &Config, id: &str, text: &str) -> Result<()> {
 /// A card's settle line into thread `id` as `system`, typed into its orchestrator.
 pub fn tell(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, line: &str) {
     say(ctx, cfg, r, (id, line, &[]), ("system", false)).ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> Config {
+        Config::parse(
+            "[fleet.drover]\nrepo = \"o/drover\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\
+             [fleet.drover.role.orchestrator]\nharness = \"fake\"\n\
+             [fleet.blocks]\nrepo = \"o/blocks\"\nlocal = \"/x/blocks\"\nintegration = \"staging\"\n\
+             [fleet.blocks.role.orchestrator]\nharness = \"fake\"\n\
+             [fleet.shed]\nrepo = \"o/shed\"\nlocal = \"/x/shed\"\nintegration = \"staging\"\n\
+             [fleet.shed.role.rev]\nharness = \"fake\"\n",
+        )
+        .unwrap()
+    }
+
+    fn ev(seq: u64, fleet: &str, issue: Option<u64>, kind: &str, data: Value) -> Event {
+        let mut e = Event::new(1_000 + seq, fleet, issue, kind, data);
+        e.seq = seq;
+        e
+    }
+
+    #[test]
+    fn first_hop_skips_cross_repo_and_archived_home_threads() {
+        let cfg = cfg();
+        let mut events = vec![
+            ev(1, "drover", None, "thread-new", json!({"thread": "t1"})),
+            ev(
+                2,
+                "blocks",
+                None,
+                "queue",
+                json!({"op": "add", "issues": [835], "thread": "t1"}),
+            ),
+            ev(3, "blocks", Some(836), "issue-filed", json!({"filed_in": "t1"})),
+            ev(
+                4,
+                "shed",
+                None,
+                "queue",
+                json!({"op": "add", "issues": [9], "thread": "t1"}),
+            ),
+        ];
+
+        assert_eq!(first_hop(&cfg, &events, ("blocks", Some(835))), None);
+        assert_eq!(first_hop(&cfg, &events, ("blocks", Some(836))), None);
+        assert_eq!(first_hop(&cfg, &events, ("shed", Some(9))), None);
+
+        events.push(ev(5, "blocks", None, "thread-new", json!({"thread": "t2"})));
+        events.push(ev(6, "blocks", None, "thread-new", json!({"thread": "t3"})));
+        events.push(ev(7, "blocks", Some(900), "issue-filed", json!({"filed_in": "t2"})));
+        events.push(ev(8, "all", None, "thread-new", json!({"thread": "t4"})));
+        events.push(ev(
+            9,
+            "all",
+            None,
+            "thread-facts",
+            json!({"thread": "t4", "profile": "all", "desk": true}),
+        ));
+
+        assert_eq!(first_hop(&cfg, &events, ("blocks", Some(835))).as_deref(), Some("t3"));
+        assert_eq!(first_hop(&cfg, &events, ("blocks", Some(836))).as_deref(), Some("t3"));
+        assert_eq!(first_hop(&cfg, &events, ("blocks", Some(900))).as_deref(), Some("t2"));
+        assert_eq!(first_hop(&cfg, &events, ("shed", Some(9))).as_deref(), Some("t4"));
+
+        events.push(ev(10, "blocks", None, "thread-archive", json!({"thread": "t2"})));
+        events.push(ev(
+            11,
+            "blocks",
+            None,
+            "thread-facts",
+            json!({"thread": "t2", "profile": "blocks"}),
+        ));
+        assert_eq!(first_hop(&cfg, &events, ("blocks", Some(900))).as_deref(), Some("t3"));
+    }
 }
