@@ -153,6 +153,12 @@
               "type": "row"
             },
             {
+              "id": "job-security",
+              "subtitle": "off",
+              "title": "security",
+              "type": "row"
+            },
+            {
               "id": "job-triage",
               "subtitle": "every 1d · last never · next 2026-10-31",
               "title": "triage",

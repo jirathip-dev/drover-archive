@@ -145,6 +145,7 @@ impl Server<'_> {
             ("GET", Some("config")) => settings(ctx, &self.r).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
             ("GET", Some("host")) => out("200 OK", &roots(ctx, self.host_tab(ctx))),
             ("GET", Some("queue")) => out("200 OK", &marked(ctx, self.queue_tab(ctx))),
+            (_, Some(x)) if x == "desk/views" || x.starts_with("desk/views/") => desk_views(ctx, method, x, body, auth),
             ("GET", Some(x)) if DESK.iter().any(|d| x.starts_with(d)) => self.desk_api(ctx, x, &f),
             ("GET", Some("lessons")) => out("200 OK", &lessons(ctx)),
             ("GET", Some(x)) if x.starts_with("lessons/") && x.ends_with("/digest") => {
@@ -725,8 +726,8 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
     }
 }
 
-const DESK: [&str; 8] = [
-    "issue/", "pr/", "commit/", "issues", "gates", "designs", "ops/", "code/",
+const DESK: [&str; 9] = [
+    "issue/", "pr/", "commit/", "issues", "gates", "designs", "ops/", "code/", "desk/",
 ];
 
 const KEPT: [&str; 3] = ["pipelines", "mirrors", "followups"];
@@ -831,6 +832,9 @@ impl Server<'_> {
     fn desk_api(&self, ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
         let cfg = Config::kept(ctx).ok();
         let fleet = |at| at_fleet(cfg.as_ref(), at);
+        if let Some(rest) = x.strip_prefix("desk/") {
+            return self.desk_layouts_api(ctx, cfg.as_ref(), rest, f);
+        }
         if let Some((fc, at)) = x.strip_prefix("code/").and_then(fleet) {
             return self.code_api(ctx, cfg.as_ref(), fc, at, f);
         }
@@ -869,6 +873,81 @@ impl Server<'_> {
             || reply("404 Not Found", "NOT_FOUND", format!("no {x}")),
             |v| out("200 OK", &v),
         )
+    }
+
+    fn desk_layouts_api(&self, ctx: &Ctx, cfg: Option<&Config>, rest: &str, f: &BTreeMap<String, String>) -> Res {
+        let Some(cfg) = cfg else {
+            return reply("500 Internal Server Error", "ERROR", "fleet.toml failed to load");
+        };
+        let ev = working(&ctx.state).unwrap_or_default();
+        let filter = super::screens::desk_model::Filter::from_q(f);
+        match rest {
+            "backlog" => {
+                let lanes = self.lane_list(ctx, cfg, &ev, &ev.states);
+                let items = super::screens::desk_model::collect(ctx, cfg, &ev, &lanes);
+                out("200 OK", &super::screens::desk_model::backlog_api(&items, &filter))
+            }
+            "board" => {
+                let lanes = self.lane_list(ctx, cfg, &ev, &ev.states);
+                let items = super::screens::desk_model::collect(ctx, cfg, &ev, &lanes);
+                out("200 OK", &super::screens::desk_model::board_api(&items, &filter))
+            }
+            "graph" => {
+                let lanes = self.lane_list(ctx, cfg, &ev, &ev.states);
+                let items = super::screens::desk_model::collect(ctx, cfg, &ev, &lanes);
+                out(
+                    "200 OK",
+                    &super::screens::desk_graph::queue_graph(ctx, cfg, &ev, &items, &filter),
+                )
+            }
+            p if p.starts_with("epics/") && p.ends_with("/graph") => {
+                let mid = p.trim_start_matches("epics/").trim_end_matches("/graph");
+                let Some((fl, n)) = mid
+                    .split_once('/')
+                    .and_then(|(fl, n)| Some((fl, n.parse::<u64>().ok()?)))
+                else {
+                    return reply("404 Not Found", "NOT_FOUND", "desk/epics/<fleet>/<parent>/graph");
+                };
+                if !cfg.fleet.contains_key(fl) {
+                    return reply("404 Not Found", "NOT_FOUND", format!("no fleet `{fl}`"));
+                }
+                let epics = crate::epic::open(ctx, &ev, &ev.states, fl);
+                let Some(epic) = epics.iter().find(|e| e.parent == n) else {
+                    return reply("404 Not Found", "NOT_FOUND", format!("no open epic #{n} in {fl}"));
+                };
+                out(
+                    "200 OK",
+                    &super::screens::desk_graph::epic_graph(ctx, cfg, &ev, fl, epic),
+                )
+            }
+            p if (p.starts_with("issues/") || p.starts_with("issue/")) && p.ends_with("/graph") => {
+                let mid = p
+                    .strip_prefix("issues/")
+                    .or_else(|| p.strip_prefix("issue/"))
+                    .unwrap_or_default()
+                    .trim_end_matches("/graph");
+                let Some((fl, n)) = mid
+                    .split_once('/')
+                    .and_then(|(fl, n)| Some((fl, n.parse::<u64>().ok()?)))
+                else {
+                    return reply("404 Not Found", "NOT_FOUND", "desk/issues/<fleet>/<n>/graph");
+                };
+                if !cfg.fleet.contains_key(fl) {
+                    return reply("404 Not Found", "NOT_FOUND", format!("no fleet `{fl}`"));
+                }
+                let graph = super::screens::desk_graph::issue_graph(ctx, cfg, &ev, fl, n).unwrap_or(
+                    super::screens::desk_graph::DepGraph {
+                        title: format!("Dependencies · #{n}"),
+                        selected: None,
+                        nodes: vec![],
+                        edges: vec![],
+                        cycles: vec![],
+                    },
+                );
+                out("200 OK", &graph)
+            }
+            _ => reply("404 Not Found", "NOT_FOUND", format!("no desk/{rest}")),
+        }
     }
 
     fn issue_api(&self, ctx: &Ctx, at: &str) -> Res {
@@ -922,6 +1001,42 @@ impl Server<'_> {
                 None => reply("404 Not Found", "NOT_FOUND", format!("no code/{}/{x}", fc.name)),
             },
         }
+    }
+}
+
+fn desk_views(ctx: &Ctx, method: &str, path: &str, body: &str, auth: &Auth) -> Res {
+    if auth.is_err() {
+        return reply("401 Unauthorized", "UNPAIRED", "pair this device first");
+    }
+    let owner = auth.as_ref().map_or("owner", |d| d.label.as_str());
+    if method == "GET" && path == "desk/views" {
+        return out(
+            "200 OK",
+            &json!({"owner": owner, "views": super::screens::desk_views::list(ctx, owner)}),
+        );
+    }
+    if method != "POST" {
+        return reply("405 Method Not Allowed", "BAD_METHOD", "GET or POST only");
+    }
+    let f = fields(body);
+    let g = |k: &str| f.get(k).map_or("", String::as_str);
+    match path {
+        "desk/views" | "desk/views/save" => {
+            let filter = super::screens::desk_model::Filter::from_q(&f);
+            match super::screens::desk_views::save(ctx, owner, g("name"), &filter, "web") {
+                Ok(v) => out("200 OK", &v),
+                Err(e) => done(Err(e)),
+            }
+        }
+        "desk/views/rename" => match super::screens::desk_views::rename(ctx, owner, g("id"), g("name"), "web") {
+            Ok(v) => out("200 OK", &v),
+            Err(e) => done(Err(e)),
+        },
+        "desk/views/delete" => match super::screens::desk_views::delete(ctx, owner, g("id"), "web") {
+            Ok(old) => reply("200 OK", "OK", format!("deleted view {old}")),
+            Err(e) => done(Err(e)),
+        },
+        _ => reply("404 Not Found", "NOT_FOUND", format!("no {path}")),
     }
 }
 

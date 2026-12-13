@@ -1,5 +1,11 @@
+use super::graph::{diagram_blocks, epic_graph};
+use super::layouts::{desk_row, filter_panel, grouped_sections, item_badges, save_view_act, view_switch};
+use super::model::{backlog_api, collect, options_of, path_with, DeskItem, Filter};
+use super::views;
 use crate::api::{Lane, QueueCard, QueueRow, QueueTab};
+use crate::config::Config;
 use crate::epic::{Epic, Member};
+use crate::events::Log;
 use crate::serve::kit::{act, fields, label, open, plain, sheet, text, titled, Kind};
 use crate::serve::screens::area::Call;
 use crate::serve::screens::parts::{chip, chips, chips_block, rows_list, since, Q};
@@ -41,93 +47,168 @@ fn opened(q: &Q, id: &str, hot: bool) -> bool {
     mine.map_or(hot, |v| v == "1")
 }
 
-fn rank_row(ctx: &Ctx, ev: &[Event], c: &QueueCard, (k, r): (usize, &QueueRow), lanes: &[Lane]) -> k::Block {
-    let f = c.name.as_str();
+fn rank_row(
+    ctx: &Ctx,
+    cfg: &Config,
+    ev: &[Event],
+    c: &QueueCard,
+    (k, r): (usize, &QueueRow),
+    lanes: &[Lane],
+    f: &Filter,
+    item: Option<&DeskItem>,
+) -> k::Block {
+    let fl = c.name.as_str();
     let lane = lanes.iter().find(|l| l.name == r.lane);
-    let to = |n: usize| fields([("fleet", f.into()), ("issue", r.issue.into()), ("to", n.into())]);
+    let to = |n: usize| fields([("fleet", fl.into()), ("issue", r.issue.into()), ("to", n.into())]);
     let menu = vec![
         act("Move to #1", "queue-to", to(1)),
         Act {
             label: "Move to N…".into(),
-            tap: Some(sheet(format!("{PATH}/move?fleet={f}&issue={}", r.issue))),
+            tap: Some(sheet(format!("{PATH}/move?fleet={fl}&issue={}", r.issue))),
             ..Act::default()
         },
     ];
-    let row = card::row(ctx, ev, c.paused.is_some(), f, r, Some(k), lane).menu(menu);
+    let mut row = card::row(ctx, ev, c.paused.is_some(), fl, r, Some(k), lane).menu(menu);
+    if let Some(it) = item {
+        let badges = item_badges(cfg, PATH, f, it);
+        if !badges.is_empty() {
+            row = row.badges(badges);
+        }
+    }
     if r.mv { row.handle(true) } else { row }.block()
 }
 
-pub(super) fn backlog(ctx: &Ctx, ev: &[Event], (tab, lanes): (&QueueTab, &[Lane]), q: &Q) -> k::Block {
-    let Some(c) = picked(tab, q) else {
-        return screen(
+pub(super) fn backlog(
+    ctx: &Ctx,
+    cfg: &Config,
+    ev: &Log,
+    (tab, lanes): (&QueueTab, &[Lane]),
+    q: &Q,
+    owner: Option<&str>,
+) -> k::Block {
+    if tab.fleets.is_empty() {
+        return backlog_screen(
             "desk-backlog",
-            "Backlog",
             vec![text("backlog-none", "No fleet yet.")],
             q,
-        );
-    };
-    let f = c.name.as_str();
-    let queued: Vec<&QueueRow> = c.rows.iter().filter(|r| r.state == "queued").collect();
-    let p = page(q);
-    let from = p.saturating_mul(PAGE).min(queued.len());
-    let window = queued.get(from..).unwrap_or_default();
-    let window = window.get(..PAGE).unwrap_or(window);
-    let rows: Vec<k::Block> = (window.iter().enumerate())
-        .map(|(i, r)| rank_row(ctx, ev, c, (from + i, r), lanes))
-        .collect();
-    let mut rank = k::List::new(rows).id("rank");
-    rank.reorder = Some(k::Gesture {
-        action: "queue-order".into(),
-        name: "order".into(),
-        enabled: None,
-    });
-    let header = format!(
-        "queued ({}) · #{}–#{} · drag to rank",
-        queued.len(),
-        from + 1,
-        from + window.len()
-    );
-    let mut tail = vec![];
-    if from + window.len() < queued.len() {
-        let left = queued.len() - from - window.len();
-        tail.push(
-            titled("rank-more", "Load more")
-                .subtitle(plain(format!("{left} more queued")))
-                .tap(open(format!("{PATH}?fleet={f}&page={}", p + 1)))
-                .block(),
+            &Filter::from_q(q),
         );
     }
-    if p > 0 {
-        tail.push(
-            titled("rank-top", "Back to #1")
-                .tap(open(format!("{PATH}?fleet={f}")))
-                .block(),
-        );
+    let mut f = Filter::from_q(q);
+    if f.fleets.is_empty() && !f.explicit_fleet && !f.has_narrowing() && f.group == "none" {
+        if let Some(first) = tab.fleets.first() {
+            f.fleets.push(first.name.clone());
+        }
     }
-    let n = c.backlog.as_ref().map_or(0, |b| b.issues.len());
-    tail.push(
-        titled("not-queued", "Not queued")
-            .subtitle(plain(format!("{n} open issues")))
-            .value(n.to_string())
-            .accessory(k::Accessory::Chevron)
-            .tap(open(format!("{PATH}/unqueued?fleet={f}")))
-            .block(),
-    );
-    let none = window.is_empty().then(|| text("rank-none", "Nothing queued."));
-    let rank = k::Section::new(
-        none.into_iter()
-            .chain([rank.block(), rows_list("rank-tail", tail)])
-            .collect::<Vec<_>>(),
-    )
-    .id("queued")
-    .header(header)
-    .footer("A drop sends the new order: drover runs one queue mv or refuses STALE.");
-    let mut blocks = vec![fleet_chips(tab, c), rank.block()];
-    blocks.extend(projects_of(ctx, ev, c, lanes, q));
-    screen(&format!("desk-backlog-{f}"), "Backlog", blocks, q)
+    let items = collect(ctx, cfg, ev, lanes);
+    let opts = options_of(cfg, &items, &f);
+    let saved = owner.map_or_else(Vec::new, |o| views::list(ctx, o));
+    let mut blocks = vec![view_switch("list", &f), filter_panel("list", &f, &saved, &opts, None)];
+
+    let single_card = (f.fleets.len() == 1)
+        .then(|| f.fleets.first())
+        .flatten()
+        .and_then(|fl| tab.fleets.iter().find(|c| &c.name == fl));
+
+    if f.group == "none" && !f.has_narrowing() {
+        if let Some(c) = single_card {
+            let fl = c.name.as_str();
+            let queued: Vec<&QueueRow> = c.rows.iter().filter(|r| r.state == "queued").collect();
+            let p = page(q);
+            let from = p.saturating_mul(PAGE).min(queued.len());
+            let window = queued.get(from..).unwrap_or_default();
+            let window = window.get(..PAGE).unwrap_or(window);
+            let rows: Vec<k::Block> = (window.iter().enumerate())
+                .map(|(i, r)| {
+                    let item = items.iter().find(|x| x.fleet == fl && x.issue == r.issue);
+                    rank_row(ctx, cfg, ev, c, (from + i, r), lanes, &f, item)
+                })
+                .collect();
+            let mut rank = k::List::new(rows).id("rank");
+            rank.reorder = Some(k::Gesture {
+                action: "queue-order".into(),
+                name: "order".into(),
+                enabled: None,
+            });
+            let header = format!(
+                "queued ({}) · #{}–#{} · drag to rank",
+                queued.len(),
+                from + 1,
+                from + window.len()
+            );
+            let mut tail = vec![];
+            if from + window.len() < queued.len() {
+                let left = queued.len() - from - window.len();
+                tail.push(
+                    titled("rank-more", "Load more")
+                        .subtitle(plain(format!("{left} more queued")))
+                        .tap(open(format!("{PATH}?fleet={fl}&page={}", p + 1)))
+                        .block(),
+                );
+            }
+            if p > 0 {
+                tail.push(
+                    titled("rank-top", "Back to #1")
+                        .tap(open(format!("{PATH}?fleet={fl}")))
+                        .block(),
+                );
+            }
+            let n = c.backlog.as_ref().map_or(0, |b| b.issues.len());
+            tail.push(
+                titled("not-queued", "Not queued")
+                    .subtitle(plain(format!("{n} open issues")))
+                    .value(n.to_string())
+                    .accessory(k::Accessory::Chevron)
+                    .tap(open(format!("{PATH}/unqueued?fleet={fl}")))
+                    .block(),
+            );
+            let none = window.is_empty().then(|| text("rank-none", "Nothing queued."));
+            let rank = k::Section::new(
+                none.into_iter()
+                    .chain([rank.block(), rows_list("rank-tail", tail)])
+                    .collect::<Vec<_>>(),
+            )
+            .id("queued")
+            .header(header)
+            .footer("A drop sends the new order: drover runs one queue mv or refuses STALE.");
+            blocks.push(rank.block());
+            blocks.extend(projects_of(ctx, cfg, ev, c, lanes, q, false));
+            return backlog_screen(&backlog_id(&f), blocks, q, &f);
+        }
+    }
+
+    let api = backlog_api(&items, &f);
+    let show_fleet = f.fleets.len() != 1;
+    if f.group == "none" {
+        let rows: Vec<k::Block> = api
+            .items
+            .iter()
+            .map(|i| desk_row(ctx.now, cfg, PATH, &f, i, show_fleet))
+            .collect();
+        let list = k::List::new(rows).id("rank").empty("No issues match these filters.");
+        let sec = k::Section::new(vec![list.block()])
+            .id("queued")
+            .header(format!("Backlog · {}", api.total));
+        blocks.push(sec.block());
+    } else {
+        blocks.extend(grouped_sections(ctx, owner, cfg, PATH, &f, &api.groups, show_fleet, q));
+    }
+    backlog_screen(&backlog_id(&f), blocks, q, &f)
 }
 
-pub(super) fn projects(ctx: &Ctx, ev: &[Event], (tab, lanes): (&QueueTab, &[Lane]), q: &Q) -> k::Block {
+fn backlog_id(f: &Filter) -> String {
+    let base = match f.fleets.first().filter(|_| f.fleets.len() == 1) {
+        Some(fl) => format!("desk-backlog-{fl}"),
+        None => "desk-backlog".into(),
+    };
+    if f.fleets.len() == 1 && !f.has_narrowing() && f.group == "none" && f.view.is_none() {
+        base
+    } else {
+        path_with(&base, &f.to_query(true))
+    }
+}
+
+pub(super) fn projects(ctx: &Ctx, cfg: &Config, ev: &Log, (tab, lanes): (&QueueTab, &[Lane]), q: &Q) -> k::Block {
     let Some(c) = picked(tab, q) else {
         return screen(
             "desk-projects",
@@ -137,7 +218,7 @@ pub(super) fn projects(ctx: &Ctx, ev: &[Event], (tab, lanes): (&QueueTab, &[Lane
         );
     };
     let mut blocks = vec![fleet_chips(tab, c)];
-    let epics = projects_of(ctx, ev, c, lanes, q);
+    let epics = projects_of(ctx, cfg, ev, c, lanes, q, true);
     if epics.is_empty() {
         blocks.push(text("projects-none", "No open epic."));
     }
@@ -183,7 +264,15 @@ fn kid(ctx: &Ctx, ev: &[Event], c: &QueueCard, lanes: &[Lane], x: &Member) -> k:
     row.tap(sheet(format!("/screens/issue?repo={f}&issue={n}"))).block()
 }
 
-fn projects_of(ctx: &Ctx, ev: &[Event], c: &QueueCard, lanes: &[Lane], q: &Q) -> Vec<k::Block> {
+fn projects_of(
+    ctx: &Ctx,
+    cfg: &Config,
+    ev: &Log,
+    c: &QueueCard,
+    lanes: &[Lane],
+    q: &Q,
+    with_graph: bool,
+) -> Vec<k::Block> {
     let f = &c.name;
     let queued: Vec<u64> = (c.rows.iter().filter(|r| r.state == "queued"))
         .map(|r| r.issue)
@@ -229,6 +318,10 @@ fn projects_of(ctx: &Ctx, ev: &[Event], c: &QueueCard, lanes: &[Lane], q: &Q) ->
                         })
                         .block(),
                 );
+            }
+            if with_graph && !e.children.is_empty() {
+                let g = epic_graph(ctx, cfg, ev, f, e);
+                blocks.extend(diagram_blocks(&format!("epic-graph-{f}-{}", e.parent), &g));
             }
             let id = format!("epic-{f}-{}", e.parent);
             let header = format!("#{} {} · {}/{} merged", e.parent, e.title, e.merged(), e.total());
@@ -332,13 +425,17 @@ fn new_issue() -> k::Act {
     }
 }
 
-fn screen(id: &str, title: &str, blocks: Vec<k::Block>, q: &Q) -> k::Block {
-    let path = if title == "Projects" { PROJECTS } else { PATH };
+fn stream_url(path: &str, q: &Q) -> String {
     let kept: Vec<String> = (q.iter())
-        .filter(|(_, v)| !v.is_empty())
+        .filter(|(k, v)| k.as_str() != "by" && !v.is_empty())
         .map(|(k, v)| format!("{k}={}", crate::serve::enc(v)))
         .collect();
-    let stream = format!("{path}/stream?{}", kept.join("&"));
+    let s = format!("{path}/stream?{}", kept.join("&"));
+    s.trim_end_matches('?').to_string()
+}
+
+fn screen(id: &str, title: &str, blocks: Vec<k::Block>, q: &Q) -> k::Block {
+    let path = if title == "Projects" { PROJECTS } else { PATH };
     let drive = act(
         "Drive now",
         "drive",
@@ -347,8 +444,23 @@ fn screen(id: &str, title: &str, blocks: Vec<k::Block>, q: &Q) -> k::Block {
     k::Screen::new()
         .id(id)
         .title(title)
-        .stream(stream.trim_end_matches('?'))
+        .stream(stream_url(path, q))
         .actions(vec![new_issue(), drive])
+        .blocks(blocks)
+        .block()
+}
+
+fn backlog_screen(id: &str, blocks: Vec<k::Block>, q: &Q, f: &Filter) -> k::Block {
+    let drive = act(
+        "Drive now",
+        "drive",
+        fields([("fleet", super::fleet_of(id).unwrap_or_default().into())]),
+    );
+    k::Screen::new()
+        .id(id)
+        .title("Backlog")
+        .stream(stream_url(PATH, q))
+        .actions(vec![save_view_act(f), new_issue(), drive])
         .blocks(blocks)
         .block()
 }

@@ -37,6 +37,8 @@ fn desk_views() -> Vec<String> {
         }
     }
     out.extend([
+        "/screens/desk/backlog/board".into(),
+        "/screens/desk/backlog/graph".into(),
         "/screens/desk/issues?view=queued".into(),
         "/screens/desk/issues?view=done".into(),
         "/screens/desk/commands?q=41".into(),

@@ -161,8 +161,14 @@ fn backlog_shows_one_fleet_remembered_per_device_and_pages_fifty_queued_rows() {
         "desk-backlog-acme",
         "another device keeps its own"
     );
-    let chips = by_id(&mine, "fleet").unwrap();
-    assert_eq!(chips["selected"], json!(["sendmeter"]));
+    let filters = by_id(&mine, "filters").unwrap();
+    let fleet = filters["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "fleet")
+        .unwrap();
+    assert_eq!(fleet["values"], json!(["sendmeter"]));
 
     let rank = by_id(&mine, "rank").unwrap();
     assert_eq!(row_ids(rank).len(), 50, "one page of 50");

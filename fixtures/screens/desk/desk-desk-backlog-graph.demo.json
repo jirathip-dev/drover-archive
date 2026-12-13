@@ -1,0 +1,195 @@
+{
+  "actions": [
+    {
+      "icon": "plus",
+      "label": "Save view",
+      "tap": {
+        "sheet": "/screens/desk/views/new"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "view-switch",
+      "id": "view",
+      "name": "view",
+      "options": [
+        {
+          "label": "☰ Backlog",
+          "value": "list"
+        },
+        {
+          "label": "▥ Board",
+          "value": "board"
+        },
+        {
+          "label": "⛓ Graph",
+          "value": "graph"
+        }
+      ],
+      "selected": "graph",
+      "type": "choice"
+    },
+    {
+      "blocks": [
+        {
+          "action": "filter",
+          "fields": [
+            {
+              "label": "Fleet",
+              "multi": true,
+              "name": "fleet",
+              "options": [
+                "acme-api",
+                "acme-ios",
+                "acme-web",
+                "docs"
+              ],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "label": "Label",
+              "multi": true,
+              "name": "label",
+              "options": [],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "label": "Stage",
+              "multi": true,
+              "name": "stage",
+              "options": [
+                "queued",
+                "design",
+                "impl",
+                "review",
+                "ready",
+                "merged",
+                "needs-human",
+                "parked"
+              ],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "clear": true,
+              "label": "Epic",
+              "name": "epic",
+              "options": [
+                "No epic"
+              ],
+              "type": "picker"
+            },
+            {
+              "label": "Blocked",
+              "name": "blocked",
+              "options": [
+                "any",
+                "yes",
+                "no"
+              ],
+              "type": "picker",
+              "value": "any"
+            }
+          ],
+          "id": "filters",
+          "live": true,
+          "type": "form"
+        }
+      ],
+      "drawer": "Filters",
+      "header": "Filters",
+      "id": "narrow",
+      "side": "end",
+      "type": "section"
+    },
+    {
+      "edges": [
+        {
+          "from": "acme-web#46",
+          "to": "acme-web#47"
+        },
+        {
+          "from": "acme-web#47",
+          "to": "acme-web#49"
+        },
+        {
+          "from": "acme-web#49",
+          "to": "acme-web#50"
+        }
+      ],
+      "id": "deps",
+      "layout": "layers",
+      "nodes": [
+        {
+          "id": "acme-web#46",
+          "label": "acme-web#46 Locale switcher in the header",
+          "state": "idle",
+          "tap": {
+            "sheet": "/screens/issue?repo=acme-web&issue=46"
+          }
+        },
+        {
+          "id": "acme-web#47",
+          "label": "acme-web#47 Translate the checkout flow",
+          "state": "idle",
+          "tap": {
+            "sheet": "/screens/issue?repo=acme-web&issue=47"
+          }
+        },
+        {
+          "id": "acme-web#49",
+          "label": "acme-web#49 หน้าตั้งค่า: แสดงชื่อทีมภาษาไทยให้คร…",
+          "state": "idle",
+          "tap": {
+            "sheet": "/screens/issue?repo=acme-web&issue=49"
+          }
+        },
+        {
+          "id": "acme-web#50",
+          "label": "acme-web#50 Settings: keep the team switcher in …",
+          "state": "idle",
+          "tap": {
+            "sheet": "/screens/issue?repo=acme-web&issue=50"
+          }
+        }
+      ],
+      "source": "",
+      "title": "Blocked-by links · 4 issues",
+      "type": "diagram"
+    },
+    {
+      "id": "legend",
+      "markdown": "A node's colour is its stage, as on the Board. Arrows run from a blocker down to what it blocks. Issues with no link are not drawn.",
+      "type": "text"
+    }
+  ],
+  "id": "desk-graph",
+  "stream": "/screens/desk/backlog/graph/stream",
+  "title": "Graph",
+  "type": "screen"
+}

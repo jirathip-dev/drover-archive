@@ -46,6 +46,14 @@ const READS: &[&str] = &[
     "/api/v1/search?q=word",
     "/screens/ops",
     "/screens/desk/search?q=word",
+    "/api/v1/desk/backlog",
+    "/api/v1/desk/board",
+    "/api/v1/desk/graph",
+    "/api/v1/desk/views",
+    "/screens/desk/backlog",
+    "/screens/desk/board",
+    "/screens/desk/graph",
+    "/screens/desk/projects",
 ];
 
 struct Guard(OnShed, Mutex<Vec<String>>);

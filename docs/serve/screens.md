@@ -139,6 +139,24 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   [Check] (`config-check`) draws the diff and errors and writes nothing; [Reset to default] checks the key removed;
   [Save as proposal] (`config-propose`) files the checked change as a proposal; `CONFIG_MOVED` draws a card with
   [Reload];
+- #2756 (#2369, #2372): /desk Backlog layouts, Board, dep graphs, filters and saved views. Backlog
+  (`/screens/desk/backlog`), Board (`/screens/desk/backlog/board`, alias `/screens/desk/board`) and Graph
+  (`/screens/desk/backlog/graph`, alias `/screens/desk/graph`) share a top view switch (`view-switch`) and a live
+  Filters panel (`fleet`, `label`, `stage`, `epic`, `blocked`, plus `group` on Backlog: `none`, `epic`, `stage`,
+  `fleet`) kept in the URL (`Reply.open`) across live filter picks, saved-view applies, view switches and reloads.
+  Multi-value fields OR within a field and AND across fields. Backlog rows and Board cards show open `queue block`
+  blocker chips (`#N`, `<fleet>#N`, `<owner/repo>#N`) linking to the blocker (none once merged/closed) and `#rrggbb`
+  label chips whose tap adds that label to the filter. Board is read-only across six columns (`queued`, `design`,
+  `impl`, `review`, `ready`, `merged` last 7 days paged), placing `needs-human` and `parked` issues in their stage
+  column with a badge and folding Filters into a reopenable rail. Graph draws only issues with a `queue block` link
+  under the current filters, with outside-filter/fleet blockers as ghost nodes and cycles drawn and flagged; Projects
+  (`/screens/desk/projects`) renders each epic's layered dependency graph (outside blockers as ghost nodes, cycles
+  flagged) and each issue page (`/screens/issues/<fleet>/<n>`, `/screens/issue`) renders a small blocks/blocked-by
+  graph (merged/closed blockers dimmed; omitted when an issue has no links). Saved views store the current filter and
+  `group` per owner in `desk-views.json` beside the log (`GET/POST /api/v1/desk/views`, `/screens/desk/views/new`,
+  `/screens/desk/views/<id>`), logging every save/rename/delete with `"via":"web"`.
+  `/api/v1/desk/{backlog,board,graph}`, `/api/v1/desk/epics/<fleet>/<parent>/graph` and
+  `/api/v1/desk/issues/<fleet>/<n>/graph` serve the filtered models and graphs;
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows

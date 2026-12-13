@@ -1,6 +1,13 @@
 {
   "actions": [
     {
+      "icon": "plus",
+      "label": "Save view",
+      "tap": {
+        "sheet": "/screens/desk/views/new?fleet=acme%2Dapi"
+      }
+    },
+    {
       "label": "+ New issue",
       "tap": {
         "open": "/screens/desk/new"
@@ -38,31 +45,118 @@
       "type": "section"
     },
     {
-      "action": "filter",
-      "id": "fleet",
-      "name": "fleet",
+      "action": "view-switch",
+      "id": "view",
+      "name": "view",
       "options": [
         {
-          "label": "acme-api 0",
-          "value": "acme-api"
+          "label": "☰ Backlog",
+          "value": "list"
         },
         {
-          "label": "acme-web 5",
-          "value": "acme-web"
+          "label": "▥ Board",
+          "value": "board"
         },
         {
-          "label": "acme-ios 0",
-          "value": "acme-ios"
-        },
-        {
-          "label": "docs 1",
-          "value": "docs"
+          "label": "⛓ Graph",
+          "value": "graph"
         }
       ],
-      "selected": [
-        "acme-api"
+      "selected": "list",
+      "type": "choice",
+      "values": {
+        "q": "fleet=acme%2Dapi"
+      }
+    },
+    {
+      "blocks": [
+        {
+          "action": "filter",
+          "fields": [
+            {
+              "label": "Fleet",
+              "multi": true,
+              "name": "fleet",
+              "options": [
+                "acme-api",
+                "acme-ios",
+                "acme-web",
+                "docs"
+              ],
+              "type": "picker",
+              "values": [
+                "acme-api"
+              ]
+            },
+            {
+              "label": "Label",
+              "multi": true,
+              "name": "label",
+              "options": [],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "label": "Stage",
+              "multi": true,
+              "name": "stage",
+              "options": [
+                "queued",
+                "design",
+                "impl",
+                "review",
+                "ready",
+                "merged",
+                "needs-human",
+                "parked"
+              ],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "clear": true,
+              "label": "Epic",
+              "name": "epic",
+              "options": [
+                "No epic"
+              ],
+              "type": "picker"
+            },
+            {
+              "label": "Blocked",
+              "name": "blocked",
+              "options": [
+                "any",
+                "yes",
+                "no"
+              ],
+              "type": "picker",
+              "value": "any"
+            },
+            {
+              "divider": true,
+              "label": "Group by",
+              "name": "group",
+              "options": [
+                "none",
+                "epic",
+                "stage",
+                "fleet"
+              ],
+              "type": "picker",
+              "value": "none"
+            }
+          ],
+          "id": "filters",
+          "live": true,
+          "type": "form"
+        }
       ],
-      "type": "chips"
+      "drawer": "Filters · 1",
+      "header": "Filters",
+      "id": "narrow",
+      "side": "end",
+      "type": "section"
     },
     {
       "blocks": [

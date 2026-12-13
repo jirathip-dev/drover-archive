@@ -29,7 +29,10 @@ mod threads;
 pub(super) use cards::{asked_here, needs_human_why, pending};
 pub(super) use code::Miss as CodeMiss;
 pub(super) use designs::is_folder as is_design_folder;
-pub(super) use desk::{events_page, fill, gate_path, gate_run, gates, issues, kept_file, opens, step};
+pub(super) use desk::{
+    events_page, fill, gate_path, gate_run, gates, graph as desk_graph, issues, kept_file, model as desk_model, opens,
+    step, views as desk_views,
+};
 pub(super) use lanes::{lane_usage, said};
 pub(super) use parts::{iso, line, state, ticking, Res};
 pub use places::page_places;
@@ -89,6 +92,8 @@ pub(super) struct Reply {
     toast: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     close: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open: Option<String>,
 }
 
 impl Reply {
@@ -98,6 +103,17 @@ impl Reply {
             ops,
             toast,
             close: None,
+            open: None,
+        })
+    }
+
+    fn open(s: Value, open: String, toast: Option<String>) -> Value {
+        let ops = Some(vec![k::Op::Screen { screen: typed(s) }]);
+        wire(&Self {
+            ops,
+            toast,
+            close: None,
+            open: Some(open),
         })
     }
 
@@ -106,6 +122,7 @@ impl Reply {
             ops: Some(ops),
             toast: Some(toast),
             close: Some(close),
+            open: None,
         })
     }
 }
@@ -167,7 +184,10 @@ impl Server<'_> {
                     return line("400 Bad Request", "bad request body");
                 };
                 match self.perform(ctx, &Who::Device(&d.label), &a) {
-                    Ok(v) => out("200 OK", &v),
+                    Ok(v) => {
+                        self.hub.kick();
+                        out("200 OK", &v)
+                    }
                     Err(e) => match e.downcast_ref::<Refusal>().map(|r| r.code) {
                         Some("NOT_PERMITTED") => line("403 Forbidden", &shown(&e)),
                         Some(_) => line("409 Conflict", &shown(&e)),

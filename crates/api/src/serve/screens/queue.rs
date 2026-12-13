@@ -39,10 +39,20 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
             let i = super::issue_data(ctx, fc, n)?;
             let at = Q::from([("repo".into(), f.into()), ("issue".into(), n.to_string())]);
             let row = s.on_row(ctx, &at, |c, r| issue::issue_sheet(ctx, &ev, c, r));
+            let has_row = row.is_some();
             let wave = crate::bundle::link(&crate::bundle::read(&ctx.state), &ev.states, f, n);
             let tags = super::desk::tag_acts(&cfg, f, crate::epic::parent_of(&ev, &ev.states, f, n), wave.as_ref());
             let mut b = super::sheets::issue_sheet(&i, fc.repo_name(), row, tags);
             if let k::Block::Sheet(m) = &mut b {
+                if !has_row {
+                    if let Some(g) = super::desk::graph::issue_graph(ctx, &cfg, &ev, f, n) {
+                        m.blocks.push(super::parts::section(
+                            "deps",
+                            "dependencies",
+                            super::desk::graph::diagram_blocks(&format!("issue-deps-{f}-{n}"), &g),
+                        ));
+                    }
+                }
                 m.blocks
                     .extend(super::desk::issue_parts(ctx, fc, &i, q.get("by").map(String::as_str)));
             }

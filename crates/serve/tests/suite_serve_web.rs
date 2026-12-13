@@ -29,6 +29,10 @@ mod demo_export;
 mod desk_code;
 #[path = "desk_issues.rs"]
 mod desk_issues;
+#[path = "desk_layouts.rs"]
+mod desk_layouts;
+#[path = "desk_layouts_actions.rs"]
+mod desk_layouts_actions;
 #[path = "desk_ops.rs"]
 mod desk_ops;
 #[path = "desk_play.rs"]

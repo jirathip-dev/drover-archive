@@ -10,10 +10,14 @@ mod activity;
 mod backlog;
 mod commands;
 mod gates;
+pub(in crate::serve) mod graph;
 mod issues;
+pub(in crate::serve) mod layouts;
+pub(in crate::serve) mod model;
 mod ops;
 mod settings;
 mod ui;
+pub(in crate::serve) mod views;
 mod write;
 pub(in crate::serve) use activity::{opens, page as events_page, step};
 pub(in crate::serve) use gates::{kept_file, read as gates, run as gate_run, run_path as gate_path};
@@ -47,12 +51,19 @@ pub(super) const AREA: Area = Area {
         "config-propose",
         "config-unset",
         "settings-reload",
+        "view-switch",
+        "view-apply",
+        "view-save",
+        "view-rename",
+        "view-delete",
     ],
 };
 
-const TODAY: [(&str, &str, &str); 8] = [
+const TODAY: [(&str, &str, &str); 10] = [
     ("Needs you", "#needs", "needs"),
     ("Backlog", "#queue", "queue"),
+    ("Board", "#queue/board", ""),
+    ("Graph", "#queue/graph", ""),
     ("Projects", "#projects", ""),
     ("Activity", "#events", ""),
     ("Lanes", "#lanes", "lanes"),
@@ -75,6 +86,11 @@ fn picks(ctx: &Ctx) -> Picks {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
+pub(super) fn pick_open(ctx: &Ctx, owner: Option<&str>, id: &str) -> Option<bool> {
+    let mine = picks(ctx).remove(owner?)?;
+    mine.get(&format!("open:{id}")).map(|v| v == "1")
+}
+
 fn keep(ctx: &Ctx, dev: &str, key: &str, v: &str) -> Result<()> {
     let mut all = picks(ctx);
     all.entry(dev.into()).or_default().insert(key.into(), v.into());
@@ -83,22 +99,39 @@ fn keep(ctx: &Ctx, dev: &str, key: &str, v: &str) -> Result<()> {
 }
 
 pub(in crate::serve) fn fill(ctx: &Ctx, dev: Option<&str>, path: &str, mut q: Q) -> Q {
-    if [write::NEW, "/screens/issues/", settings::PATH]
-        .iter()
-        .any(|p| path.starts_with(p))
+    if [
+        write::NEW,
+        "/screens/issues/",
+        settings::PATH,
+        backlog::PATH,
+        "/screens/desk/board",
+        "/screens/desk/graph",
+        views::PATH,
+    ]
+    .iter()
+    .any(|p| path.starts_with(p))
     {
         q.remove("by");
         q.extend(dev.map(|d| ("by".to_string(), d.to_string())));
     }
+    let is_desk_list =
+        path.starts_with(backlog::PATH) || path == "/screens/desk/board" || path == "/screens/desk/graph";
     let (Some(dev), true) = (
         dev,
-        path.starts_with(backlog::PATH) || path.starts_with(backlog::PROJECTS) || path.starts_with("/screens/lanes/"),
+        is_desk_list || path.starts_with(backlog::PROJECTS) || path.starts_with("/screens/lanes/"),
     ) else {
         return q;
     };
     let mine = picks(ctx).remove(dev).unwrap_or_default();
-    if let Some(f) = mine.get("fleet") {
-        q.entry("fleet".into()).or_insert_with(|| f.clone());
+    let f = model::Filter::from_q(&q);
+    let want_remembered = !f.explicit_fleet
+        && (path.starts_with(backlog::PROJECTS)
+            || path.starts_with("/screens/lanes/")
+            || (path == backlog::PATH && !f.has_narrowing() && f.group == "none"));
+    if want_remembered {
+        if let Some(fl) = mine.get("fleet") {
+            q.entry("fleet".into()).or_insert_with(|| fl.clone());
+        }
     }
     let open: Vec<String> = (mine.iter())
         .filter_map(|(k, v)| Some(format!("{}:{v}", k.strip_prefix("open:")?)))
@@ -120,9 +153,10 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
         let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
         (s.queue_tab(ctx), lanes, ev)
     };
+    let owner = r.q.get("by").map(String::as_str);
     let b = match r.path {
         "/screens/desk/side" => side(s, ctx),
-        write::NEW => write::new_screen(ctx, &cfg, r.q.get("by").map(String::as_str))?,
+        write::NEW => write::new_screen(ctx, &cfg, owner)?,
         settings::PATH => settings::screen(s, ctx, r.q),
         commands::PATH => commands::draw(ctx, &cfg, r.q),
         "/screens/desk/issues" => issues::draw(&issues(ctx, r.q), &cfg),
@@ -132,16 +166,32 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
         ops::SEARCH => ops::search(ctx, &cfg, r.q),
         "/screens/desk/backlog" => {
             let (tab, lanes, ev) = queue();
-            backlog::backlog(ctx, &ev, (&tab, &lanes), r.q)
+            backlog::backlog(ctx, &cfg, &ev, (&tab, &lanes), r.q, owner)
+        }
+        "/screens/desk/backlog/board" | "/screens/desk/board" => {
+            let ev = working(&ctx.state).unwrap_or_default();
+            let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
+            layouts::board_screen(ctx, &cfg, &ev, &lanes, r.q, owner)
+        }
+        "/screens/desk/backlog/graph" | "/screens/desk/graph" => {
+            let ev = working(&ctx.state).unwrap_or_default();
+            let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
+            layouts::graph_screen(ctx, &cfg, &ev, &lanes, r.q, owner)
         }
         "/screens/desk/projects" => {
             let (tab, lanes, ev) = queue();
-            backlog::projects(ctx, &ev, (&tab, &lanes), r.q)
+            backlog::projects(ctx, &cfg, &ev, (&tab, &lanes), r.q)
         }
         "/screens/desk/backlog/unqueued" => backlog::unqueued(backlog::picked(&s.queue_tab(ctx), r.q)?, r.q),
         "/screens/desk/backlog/move" => {
             let n = r.q.get("issue")?.parse().ok()?;
             backlog::move_sheet(backlog::picked(&s.queue_tab(ctx), r.q)?, n)?
+        }
+        views::NEW => views::new_sheet(r.q),
+        p if p.starts_with(views::PATH) => {
+            let id = p.strip_prefix(views::PATH)?;
+            let do_op = r.q.get("do").map_or("rename", String::as_str);
+            views::edit_sheet(ctx, owner?, id, do_op)?
         }
         p if p.starts_with("/screens/ops/") => {
             let (f, rest) = p.strip_prefix("/screens/ops/")?.split_once('/')?;
@@ -164,8 +214,11 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
 }
 
 fn mine(screen: &str) -> Option<&'static str> {
+    let base = screen.split_once('?').map_or(screen, |(b, _)| b);
     [
         ("backlog", backlog::PATH),
+        ("board", layouts::BOARD_PATH),
+        ("graph", layouts::GRAPH_PATH),
         ("projects", backlog::PROJECTS),
         ("unqueued", "/screens/desk/backlog/unqueued"),
         ("gates", "/screens/gates"),
@@ -174,14 +227,26 @@ fn mine(screen: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|(id, _)| {
-        let rest = screen.strip_prefix("desk-").and_then(|s| s.strip_prefix(id));
+        let rest = base.strip_prefix("desk-").and_then(|s| s.strip_prefix(id));
         rest.is_some_and(|r| r.is_empty() || r.starts_with('-'))
     })
     .map(|x| x.1)
 }
 
 pub(super) fn fleet_of(screen: &str) -> Option<String> {
-    Some(screen.strip_prefix("desk-")?.split_once('-')?.1.to_string())
+    let base = screen.split_once('?').map_or(screen, |(b, _)| b);
+    Some(base.strip_prefix("desk-")?.split_once('-')?.1.to_string())
+}
+
+fn screen_filter(screen: &str) -> model::Filter {
+    if let Some((_, qs)) = screen.split_once('?') {
+        return model::Filter::from_q(&crate::serve::form(qs));
+    }
+    let mut q = Q::new();
+    if let Some(fl) = fleet_of(screen) {
+        q.insert("fleet".into(), fl);
+    }
+    model::Filter::from_q(&q)
 }
 
 fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
@@ -207,12 +272,67 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
             s.form_op(ctx, "job-run", &kv).map(Answer::said)
         }
         "search" => searched(s, c),
+        "view-switch" => switch_view(s, c),
+        "view-apply" => apply_view(s, c),
+        "view-save" => {
+            let f = model::Filter::from_values(c.values);
+            views::save(ctx, c.who.by(), &c.s("name"), &f, c.who.via())
+                .map(|v| Answer::closing(format!("saved view {}", v.name)))
+        }
+        "view-rename" => views::rename(ctx, c.who.by(), &c.s("id"), &c.s("name"), c.who.via())
+            .map(|v| Answer::closing(format!("renamed view to {}", v.name))),
+        "view-delete" => views::delete(ctx, c.who.by(), &c.s("id"), c.who.via())
+            .map(|old| Answer::closing(format!("deleted view {old}"))),
         "fold" | "filter" => {
             let path = mine(c.screen)?;
             again(s, c, path)
         }
         _ => return None,
     })
+}
+
+fn switch_view(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
+    let target = match c.s("view").as_str() {
+        "list" => backlog::PATH,
+        "board" => layouts::BOARD_PATH,
+        "graph" => layouts::GRAPH_PATH,
+        other => return crate::gate::refused("BAD_VALUE", format!("unknown view `{other}`")),
+    };
+    let raw_q = c.s("q");
+    let f = if raw_q.is_empty() {
+        screen_filter(c.screen)
+    } else {
+        model::Filter::from_q(&crate::serve::form(&raw_q))
+    };
+    let open_url = model::path_with(target, &f.to_query(true));
+    let q = fill(c.ctx, Some(c.who.by()), target, f.to_q(true));
+    let built = s.paired_screen(c.ctx, target, &q).context("no such screen")?;
+    Ok(Answer::Whole(Reply::open(built, open_url, None)))
+}
+
+fn apply_view(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
+    let by = c.who.by();
+    let id = {
+        let a = c.s("saved");
+        if a.is_empty() {
+            c.s("id")
+        } else {
+            a
+        }
+    };
+    let Some(v) = views::get(c.ctx, by, &id) else {
+        return crate::gate::refused("NOT_FOUND", format!("no saved view `{id}`"));
+    };
+    let path = mine(c.screen).unwrap_or(backlog::PATH);
+    let f = views::filter_of(&v);
+    let open_url = model::path_with(path, &f.to_query(true));
+    let q = fill(c.ctx, Some(by), path, f.to_q(true));
+    let built = s.paired_screen(c.ctx, path, &q).context("no such screen")?;
+    Ok(Answer::Whole(Reply::open(
+        built,
+        open_url,
+        Some(format!("view: {}", v.name)),
+    )))
 }
 
 fn searched(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
@@ -227,12 +347,27 @@ fn searched(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
 
 pub(super) fn again(s: &Server<'_>, c: &Call<'_>, path: &str) -> Result<Answer> {
     let by = c.who.by();
+    let is_layout = [backlog::PATH, layouts::BOARD_PATH, layouts::GRAPH_PATH].contains(&path);
     let mut q = Q::new();
+    let mut open_url: Option<String> = None;
     let was = fleet_of(c.screen);
     if c.name == "fold" {
         let open = if c.values["open"] == true { "1" } else { "0" };
         keep(c.ctx, by, &format!("open:{}", c.block), open)?;
-        q.extend(was.map(|f| ("fleet".to_string(), f)));
+        if is_layout {
+            q = screen_filter(c.screen).to_q(true);
+        } else {
+            q.extend(was.map(|f| ("fleet".to_string(), f)));
+        }
+    } else if is_layout {
+        let f = screen_filter(c.screen).apply_values(c.values);
+        q = f.to_q(true);
+        open_url = Some(model::path_with(path, &f.to_query(true)));
+        if path == backlog::PATH && f.fleets.len() == 1 && !f.has_narrowing() && f.group == "none" {
+            if let Some(fl) = f.fleets.first() {
+                keep(c.ctx, by, "fleet", fl)?;
+            }
+        }
     } else {
         for k in ["fleet", "step"] {
             let v = list(&c.values[k]);
@@ -240,16 +375,17 @@ pub(super) fn again(s: &Server<'_>, c: &Call<'_>, path: &str) -> Result<Answer> 
                 q.insert(k.into(), v);
             }
         }
-        if let (Some(f), true) = (
-            q.get("fleet"),
-            path.starts_with(backlog::PATH) || path == backlog::PROJECTS,
-        ) {
+        if let (Some(f), true) = (q.get("fleet"), path == backlog::PROJECTS) {
             keep(c.ctx, by, "fleet", f)?;
         }
     }
     let q = fill(c.ctx, Some(by), path, q);
     let built = s.paired_screen(c.ctx, path, &q).context("no such screen")?;
-    Ok(Answer::Whole(Reply::screen(built, None)))
+    let reply = match open_url {
+        Some(url) => Reply::open(built, url, None),
+        None => Reply::screen(built, None),
+    };
+    Ok(Answer::Whole(reply))
 }
 
 fn count(s: &Server<'_>, ctx: &Ctx, what: &str) -> (u64, Option<k::Tone>) {

@@ -1,0 +1,581 @@
+{
+  "actions": [
+    {
+      "icon": "plus",
+      "label": "Save view",
+      "tap": {
+        "sheet": "/screens/desk/views/new"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "view-switch",
+      "id": "view",
+      "name": "view",
+      "options": [
+        {
+          "label": "☰ Backlog",
+          "value": "list"
+        },
+        {
+          "label": "▥ Board",
+          "value": "board"
+        },
+        {
+          "label": "⛓ Graph",
+          "value": "graph"
+        }
+      ],
+      "selected": "board",
+      "type": "choice"
+    },
+    {
+      "blocks": [
+        {
+          "action": "filter",
+          "fields": [
+            {
+              "label": "Fleet",
+              "multi": true,
+              "name": "fleet",
+              "options": [
+                "acme-api",
+                "acme-ios",
+                "acme-web",
+                "docs"
+              ],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "label": "Label",
+              "multi": true,
+              "name": "label",
+              "options": [],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "label": "Stage",
+              "multi": true,
+              "name": "stage",
+              "options": [
+                "queued",
+                "design",
+                "impl",
+                "review",
+                "ready",
+                "merged",
+                "needs-human",
+                "parked"
+              ],
+              "type": "picker",
+              "values": []
+            },
+            {
+              "clear": true,
+              "label": "Epic",
+              "name": "epic",
+              "options": [
+                "No epic"
+              ],
+              "type": "picker"
+            },
+            {
+              "label": "Blocked",
+              "name": "blocked",
+              "options": [
+                "any",
+                "yes",
+                "no"
+              ],
+              "type": "picker",
+              "value": "any"
+            }
+          ],
+          "id": "filters",
+          "live": true,
+          "type": "form"
+        }
+      ],
+      "drawer": "Filters",
+      "fold": {
+        "open": false
+      },
+      "header": "Filters",
+      "id": "narrow",
+      "side": "end",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "blocks": [
+            {
+              "empty": "None",
+              "id": "queued-cards",
+              "rows": [
+                {
+                  "badge": {
+                    "text": "queued",
+                    "tone": "idle"
+                  },
+                  "dot": "idle",
+                  "id": "c-acme-api-21",
+                  "subtitle": "acme-api · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-api&issue=21"
+                  },
+                  "title": "#21 Rate-limit the public search endpoint",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "queued",
+                    "tone": "idle"
+                  },
+                  "dot": "idle",
+                  "id": "c-acme-web-45",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=45"
+                  },
+                  "title": "#45 Image lazy-loading on the product grid",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "queued",
+                    "tone": "idle"
+                  },
+                  "dot": "idle",
+                  "id": "c-acme-web-46",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=46"
+                  },
+                  "title": "#46 Locale switcher in the header",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "blocked",
+                    "tone": "warn"
+                  },
+                  "badges": [
+                    {
+                      "tap": {
+                        "sheet": "/screens/issue?repo=acme-web&issue=46"
+                      },
+                      "text": "⛓ #46",
+                      "tone": "warn"
+                    }
+                  ],
+                  "dot": "idle",
+                  "id": "c-acme-web-47",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=47"
+                  },
+                  "title": "#47 Translate the checkout flow",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "blocked",
+                    "tone": "warn"
+                  },
+                  "badges": [
+                    {
+                      "tap": {
+                        "sheet": "/screens/issue?repo=acme-web&issue=47"
+                      },
+                      "text": "⛓ #47",
+                      "tone": "warn"
+                    }
+                  ],
+                  "dot": "idle",
+                  "id": "c-acme-web-49",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=49"
+                  },
+                  "title": "#49 หน้าตั้งค่า: แสดงชื่อทีมภาษาไทยให้ครบโดยไม่ต…",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "blocked",
+                    "tone": "warn"
+                  },
+                  "badges": [
+                    {
+                      "tap": {
+                        "sheet": "/screens/issue?repo=acme-web&issue=49"
+                      },
+                      "text": "⛓ #49",
+                      "tone": "warn"
+                    }
+                  ],
+                  "dot": "idle",
+                  "id": "c-acme-web-50",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=50"
+                  },
+                  "title": "#50 Settings: keep the team switcher in reach on…",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "queued",
+                    "tone": "idle"
+                  },
+                  "dot": "idle",
+                  "id": "c-docs-10",
+                  "subtitle": "docs · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=docs&issue=10"
+                  },
+                  "title": "#10 Search across all versions",
+                  "type": "card"
+                }
+              ],
+              "type": "list"
+            }
+          ],
+          "column": {
+            "min": 168
+          },
+          "header": "queued · 7",
+          "id": "queued",
+          "type": "section"
+        },
+        {
+          "blocks": [
+            {
+              "empty": "None",
+              "id": "design-cards",
+              "rows": [],
+              "type": "list"
+            }
+          ],
+          "column": {
+            "min": 168
+          },
+          "header": "design · 0",
+          "id": "design",
+          "type": "section"
+        },
+        {
+          "blocks": [
+            {
+              "empty": "None",
+              "id": "impl-cards",
+              "rows": [
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-acme-api-17",
+                  "subtitle": "acme-api · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-api&issue=17"
+                  },
+                  "title": "#17 Idempotency keys on POST /v1/payments",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-acme-api-19",
+                  "subtitle": "acme-api · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-api&issue=19"
+                  },
+                  "title": "#19 Webhook retries with backoff",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-acme-web-48",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=48"
+                  },
+                  "title": "#48 Settings: every pane passes a WCAG AA contra…",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-acme-web-44",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=44"
+                  },
+                  "title": "#44 Mobile e2e suite on every PR",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-acme-web-41",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=41"
+                  },
+                  "title": "#41 Dark-mode toggle persists across reloads",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-docs-9",
+                  "subtitle": "docs · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=docs&issue=9"
+                  },
+                  "title": "#9 Add a changelog page",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-docs-8",
+                  "subtitle": "docs · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=docs&issue=8"
+                  },
+                  "title": "#8 Document the orders pagination cursor",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "impl",
+                    "tone": "working"
+                  },
+                  "dot": "working",
+                  "id": "c-docs-7",
+                  "subtitle": "docs · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=docs&issue=7"
+                  },
+                  "title": "#7 Changelog page for the v2 API",
+                  "type": "card"
+                }
+              ],
+              "type": "list"
+            }
+          ],
+          "column": {
+            "min": 168
+          },
+          "header": "impl · 8",
+          "id": "impl",
+          "type": "section"
+        },
+        {
+          "blocks": [
+            {
+              "empty": "None",
+              "id": "review-cards",
+              "rows": [
+                {
+                  "badge": {
+                    "text": "review(1)",
+                    "tone": "info"
+                  },
+                  "dot": "info",
+                  "id": "c-acme-api-15",
+                  "subtitle": "acme-api · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-api&issue=15"
+                  },
+                  "title": "#15 Cursor pagination for /v1/orders",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "review(2)",
+                    "tone": "info"
+                  },
+                  "dot": "info",
+                  "id": "c-acme-web-38",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=38"
+                  },
+                  "title": "#38 Search page: debounce the query box",
+                  "type": "card"
+                }
+              ],
+              "type": "list"
+            }
+          ],
+          "column": {
+            "min": 168
+          },
+          "header": "review · 2",
+          "id": "review",
+          "type": "section"
+        },
+        {
+          "blocks": [
+            {
+              "empty": "None",
+              "id": "ready-cards",
+              "rows": [
+                {
+                  "badge": {
+                    "text": "needs-human",
+                    "tone": "bad"
+                  },
+                  "dot": "bad",
+                  "id": "c-acme-api-22",
+                  "subtitle": "acme-api · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-api&issue=22"
+                  },
+                  "title": "#22 OpenAPI spec served at /v1/openapi.json",
+                  "type": "card"
+                }
+              ],
+              "type": "list"
+            }
+          ],
+          "column": {
+            "min": 168
+          },
+          "header": "ready · 1",
+          "id": "ready",
+          "type": "section"
+        },
+        {
+          "blocks": [
+            {
+              "empty": "None",
+              "id": "merged-cards",
+              "rows": [
+                {
+                  "badge": {
+                    "text": "merged 109m",
+                    "tone": "done"
+                  },
+                  "dot": "done",
+                  "id": "c-docs-6",
+                  "subtitle": "docs · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=docs&issue=6"
+                  },
+                  "title": "#6 Fix broken links in the quickstart",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "merged 4h",
+                    "tone": "done"
+                  },
+                  "dot": "done",
+                  "id": "c-acme-web-39",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=39"
+                  },
+                  "title": "#39 Footer links open in the same tab",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "merged 5h",
+                    "tone": "done"
+                  },
+                  "dot": "done",
+                  "id": "c-acme-api-12",
+                  "subtitle": "acme-api · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-api&issue=12"
+                  },
+                  "title": "#12 Health endpoint reports the DB pool",
+                  "type": "card"
+                },
+                {
+                  "badge": {
+                    "text": "merged 6h",
+                    "tone": "done"
+                  },
+                  "dot": "done",
+                  "id": "c-acme-web-36",
+                  "subtitle": "acme-web · no epic",
+                  "tap": {
+                    "sheet": "/screens/issue?repo=acme-web&issue=36"
+                  },
+                  "title": "#36 Checkout: keep the cart across sign-in",
+                  "type": "card"
+                }
+              ],
+              "type": "list"
+            }
+          ],
+          "column": {
+            "min": 168
+          },
+          "header": "merged · 7 days · 4",
+          "id": "merged",
+          "type": "section"
+        }
+      ],
+      "columns": true,
+      "id": "lanes",
+      "type": "section"
+    }
+  ],
+  "id": "desk-board",
+  "stream": "/screens/desk/backlog/board/stream",
+  "title": "Board",
+  "type": "screen"
+}

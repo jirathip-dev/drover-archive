@@ -12,7 +12,7 @@ name = "blocks"
 path = "src/main.rs"
 
 [dependencies]
-blocks-cli = { git = "https://gitlab.com/guyjrt/blocks", rev = "77f160d6ed9a3377e3aafdb9529df49992af074f" }
+blocks-cli = "3.2.0"
 
 [lints]
 workspace = true

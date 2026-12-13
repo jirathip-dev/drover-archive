@@ -1,6 +1,8 @@
 #[macro_use]
 #[path = "common/mod.rs"]
 mod common;
+#[path = "desk_layouts_webkit.rs"]
+mod desk_layouts_webkit;
 #[path = "herd.rs"]
 mod herd;
 #[path = "issue_sheet_webkit.rs"]

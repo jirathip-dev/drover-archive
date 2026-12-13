@@ -246,6 +246,15 @@ pub(super) fn issue_sheet(ctx: &Ctx, ev: &crate::events::Log, c: &QueueCard, r: 
         let rows: Vec<k::Block> = r.lanes.iter().map(lane).collect();
         blocks.push(section("lanes", "lanes", vec![rows_list("lanes-list", rows)]));
     }
+    if let Some(cfg) = cfg.as_ref() {
+        if let Some(g) = crate::serve::screens::desk::graph::issue_graph(ctx, cfg, ev, f, n) {
+            blocks.push(section(
+                "deps",
+                "dependencies",
+                crate::serve::screens::desk::graph::diagram_blocks(&format!("issue-deps-{f}-{n}"), &g),
+            ));
+        }
+    }
     if !hist.is_empty() {
         let rows = history_rows(ctx.now, f, n, &hist, r.live);
         blocks.push(section("history", "history", vec![rows_list("history-list", rows)]));

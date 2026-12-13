@@ -1,7 +1,7 @@
 [
   {
     "rule": "lint/placeholder",
-    "at": "screen#desk-backlog-acme-api/chips#fleet",
+    "at": "screen#desk-graph/diagram#deps",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

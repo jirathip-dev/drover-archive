@@ -1,0 +1,87 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards/card#c-acme-api-21",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards/card#c-acme-web-45",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards/card#c-acme-web-46",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards/card#c-acme-web-47",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards/card#c-acme-web-49",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards/card#c-acme-web-50",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#impl/list#impl-cards/card#c-acme-api-17",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#impl/list#impl-cards/card#c-acme-api-19",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#impl/list#impl-cards/card#c-acme-web-48",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#impl/list#impl-cards/card#c-acme-web-44",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#impl/list#impl-cards/card#c-acme-web-41",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#review/list#review-cards/card#c-acme-api-15",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#review/list#review-cards/card#c-acme-web-38",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#ready/list#ready-cards/card#c-acme-api-22",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#merged/list#merged-cards/card#c-acme-web-39",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#merged/list#merged-cards/card#c-acme-api-12",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-board/section#lanes/section#merged/list#merged-cards/card#c-acme-web-36",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

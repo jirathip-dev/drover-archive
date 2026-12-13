@@ -22,6 +22,7 @@ pub struct Devs {
 struct Dev {
     sid: String,
     who: String,
+    label: Option<String>,
     paired: bool,
     q: Arc<Queue>,
     keys: Mutex<BTreeMap<String, Open>>,
@@ -43,10 +44,10 @@ fn whole(k: &str, rev: u64, screen: &str) -> String {
 }
 
 impl Server<'_> {
-    fn who(&self, head: &str) -> (String, bool) {
+    fn who(&self, head: &str) -> (String, bool, Option<String>) {
         match crate::devices::check(self.ctx, header(head, "drover-device").unwrap_or_default()) {
-            Ok(d) => (d.hash, true),
-            Err(_) => (header(head, "x-peer").unwrap_or_default().to_string(), false),
+            Ok(d) => (d.hash, true, Some(d.label)),
+            Err(_) => (header(head, "x-peer").unwrap_or_default().to_string(), false, None),
         }
     }
 
@@ -60,7 +61,7 @@ impl Server<'_> {
                 "HTTP/1.1 403 Forbidden\r\nContent-Type: {JSON}\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{body}"
             );
         }
-        let (who, paired) = self.who(head);
+        let (who, paired, label) = self.who(head);
         let n = self.devs.made.fetch_add(1, Relaxed);
         let sid = format!(
             "{:016x}{:06x}",
@@ -70,6 +71,7 @@ impl Server<'_> {
         let dev = Arc::new(Dev {
             sid: sid.clone(),
             who: who.clone(),
+            label,
             paired,
             q: Arc::default(),
             keys: Mutex::default(),
@@ -196,7 +198,8 @@ impl Server<'_> {
         let mut out = vec![];
         for h in sync.open {
             let (path, query) = h.k.split_once('?').unwrap_or((&h.k, ""));
-            let key = Key::new(path, &form(query), dev.paired);
+            let q = super::screens::fill(ctx, dev.label.as_deref(), path, form(query));
+            let key = Key::new(path, &q, dev.paired);
             let w = key.wire();
             let gone = if !path.starts_with("/screens/") || path.ends_with("/stream") || path.ends_with("/older") {
                 Some(404)

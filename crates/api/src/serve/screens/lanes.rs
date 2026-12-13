@@ -421,6 +421,7 @@ impl Server<'_> {
             ops: Some(vec![k::Op::Screen { screen: sheet.block() }]),
             toast: None,
             close: Some(false),
+            open: None,
         }
     }
 }

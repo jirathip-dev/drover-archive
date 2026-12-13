@@ -60,6 +60,14 @@
               "label": "Backlog"
             },
             {
+              "href": "#queue/board",
+              "label": "Board"
+            },
+            {
+              "href": "#queue/graph",
+              "label": "Graph"
+            },
+            {
               "href": "#projects",
               "label": "Projects"
             },

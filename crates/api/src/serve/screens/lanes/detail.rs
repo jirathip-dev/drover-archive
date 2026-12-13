@@ -60,10 +60,7 @@ fn count(n: u64) -> String {
 pub(super) fn badge(u: &LaneUsage) -> Label {
     Label {
         text: Shown::Text(format!("{} tok/s · {} cache", n(u.output_rate), pct(u.cache_pct))),
-        tone: None,
-        glyph: None,
-        mono: None,
-        popover: None,
+        ..Label::default()
     }
 }
 
