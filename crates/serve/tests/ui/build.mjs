@@ -8,12 +8,13 @@ const { webkit } = createRequire(import.meta.url)('playwright');
 const [url, cookie] = process.argv.slice(2);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const out = { errors: [] };
+let page, send;
 const browser = await webkit.launch();
 try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const [name, value] = cookie.split(/=(.*)/);
   await ctx.addCookies([{ name, value, url }]);
-  const page = await ctx.newPage();
+  page = await ctx.newPage();
   page.on('pageerror', e => out.errors.push(e.message));
   await page.addInitScript(() => {
     const n = Number(sessionStorage.getItem('loads') ?? 0) + 1;
@@ -30,8 +31,8 @@ try {
 
   let newer = 1;
   await page.route(/\/screens\/threads$/, async r => {
+    if (newer-- <= 0) return r.fallback();
     const res = await r.fetch();
-    if (newer-- <= 0) return r.fulfill({ response: res });
     await r.fulfill({ response: res, headers: { ...res.headers(), 'x-build': 'b' } });
   });
   await page.goto(url + '#threads');
@@ -42,7 +43,6 @@ try {
   await until(() => !!document.querySelector('.cmp textarea') && document.querySelector('#dot').classList.contains('g'), 'the composer with its stream open');
   out.same = await seen();
 
-  let send;
   const pushed = new Promise(r => { send = r; });
   let served;
   const done = new Promise(r => { served = r; });
@@ -63,7 +63,10 @@ try {
     const d = document.querySelector('#dot');
     let open = false;
     window.ended = false;
-    new MutationObserver(() => { if (d.classList.contains('g')) open = true; else if (open) window.ended = true; }).observe(d, { attributes: true });
+    new MutationObserver(rs => {
+      if (d.classList.contains('g') || rs.some(r => r.oldValue?.split(' ').includes('g'))) open = true;
+      if (open && !d.classList.contains('g')) window.ended = true;
+    }).observe(d, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
   });
   send();
   await done;
@@ -75,6 +78,8 @@ try {
 } catch (e) {
   out.error = String(e.stack ?? e);
 } finally {
+  await page?.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+  send?.();
   console.log(JSON.stringify(out));
   await browser.close();
 }

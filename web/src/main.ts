@@ -32,8 +32,9 @@ const newer = (b: unknown) => {
 const url = (p: string) => new URL(p.replace(/^[/]/, '') + (exported && /^\/screens\/[^?]*$/.test(p) ? '/index.html' : ''), R).href;
 
 type Pend = { id: string; text: string; n: number; st: 'sending' | 'sent' | 'failed'; a: Act; was?: string };
-type View = { path: string; model: Blk | null; at: number; live: boolean; es?: EventSource; retry?: ReturnType<typeof setTimeout>; tries: number; root: HTMLElement; open: Set<string>; back: string[]; pend: Pend[] };
-const view = (path: string, root: HTMLElement): View => ({ path, model: null, at: 0, live: false, tries: 0, root, open: new Set(), back: [], pend: [] });
+type Live = 'on' | 'wait' | 'off';
+type View = { path: string; model: Blk | null; at: number; live: Live; es?: EventSource; retry?: ReturnType<typeof setTimeout>; tries: number; root: HTMLElement; open: Set<string>; back: string[]; pend: Pend[] };
+const view = (path: string, root: HTMLElement): View => ({ path, model: null, at: 0, live: 'wait', tries: 0, root, open: new Set(), back: [], pend: [] });
 const tabs = PL.flatMap(p => (p.type === 'header-strip' && p.screen ? [{ ...p, screen: p.screen, v: view(p.screen, el('section', 'tab')), a: el('a') }] : []));
 const cards = PL.some(p => p.type === 'chat-cards') ? view('/screens/cards', $('#cards')) : null, scv = view('/screens/scene', S);
 type Tab = (typeof tabs)[number];
@@ -49,13 +50,13 @@ const duo = () => !!lst && wide.matches && cur === th;
 
 const dot = $('#dot'), stale = $('#stale');
 function sync() {
-  const v = cur.v, live = !!v.live && navigator.onLine;
+  const v = cur.v, live = v.live === 'on' && navigator.onLine;
   dot.className = demo ? 'demo' : live ? 'g' : navigator.onLine ? 'a' : 'r';
   H.toggleAttribute('data-focus', duo() || (!!v.model && !isList(v.model) && !!v.model.focus));
   H.toggleAttribute('data-duo', duo());
   if (duo()) fit();
   const t = v.at ? new Date(v.at) : null, hm = t && t.toTimeString().slice(0, 5), old = t ? Date.now() - t.getTime() : 0;
-  stale.hidden = !t || (live && old < 120_000);
+  stale.hidden = !t || (navigator.onLine && v.live !== 'off' && old < 120_000);
   if (t) stale.textContent = `last update ${hm}${old > 60_000 ? ` · ${Math.round(old / 60_000)}m ago` : ''}`;
 }
 
@@ -166,11 +167,11 @@ function sceneMode(on: boolean) {
   H.classList.toggle('scening', on);
   sceneOn(on);
   if (on) {
-    close(cur.v);
+    close(cur.v, 'wait');
     sc();
     void load(scv, !!scv.model);
   } else {
-    close(scv);
+    close(scv, 'wait');
     show(cur);
   }
 }
@@ -241,7 +242,7 @@ async function load(v: View, quiet = false, s?: Span) {
   } catch (e) {
     if (isBlk(e) && e.status === 401) unpaired();
     else if (!v.model) v.root.replaceChildren(el('p', 'msg r', esc(msg(e))));
-    v.live = false;
+    v.live = 'off';
     if (v.tries) revive(v);
     sync();
   } finally {
@@ -252,11 +253,11 @@ async function load(v: View, quiet = false, s?: Span) {
 
 function stream(v: View) {
   const s = v.model && !isList(v.model) && v.model.stream ? v.model.stream : v === cards || v === shv ? v.path + '/stream' : null;
-  if (!s || exported || !('EventSource' in window)) return void (v.live = false);
+  if (!s || exported || !('EventSource' in window)) { v.live = 'off'; return sync(); }
   const es = (v.es = new EventSource(url(String(s))));
-  es.onopen = () => { [v.live, v.tries] = [true, 0]; sync(); };
+  es.onopen = () => { [v.live, v.tries] = ['on', 0]; sync(); };
   es.onerror = () => {
-    v.live = false;
+    v.live = 'off';
     if (es.readyState === EventSource.CLOSED) revive(v);
     sync();
   };
@@ -266,7 +267,7 @@ function stream(v: View) {
     const was = JSON.stringify(v.model), before = v.model && obj(JSON.parse(was));
     v.model = apply(v.model ?? {}, blks(d.ops));
     s.parse = performance.now() - s.t0;
-    [v.at, v.live] = [Date.now(), true];
+    [v.at, v.live] = [Date.now(), 'on'];
     if (JSON.stringify(v.model) === was) { painted(s); return sync(); }
     if (v === shv) drawSheet();
     else {
@@ -278,7 +279,7 @@ function stream(v: View) {
     setTimeout(() => dot.classList.remove('p'), 600);
   };
 }
-const close = (v: View) => { clearTimeout(v.retry); v.retry = undefined; v.es?.close(); v.es = undefined; v.live = false; };
+const close = (v: View, live: Live = 'off') => { clearTimeout(v.retry); v.retry = undefined; v.es?.close(); v.es = undefined; v.live = live; };
 function revive(v: View) {
   close(v);
   v.retry = setTimeout(() => { v.retry = undefined; void (v === shv ? resheet() : load(v, true)); }, Math.min(30_000, 1000 * 2 ** v.tries++));
@@ -298,22 +299,21 @@ function go(v: View, path: string, push = true, k?: Span) {
   if (push && v === cur.v) history[nav ? 'pushState' : 'replaceState'](null, '', hashOf(cur, path));
   const s = spot(scroller(v));
   if (s) spots.set(v.path, s);
-  v.es?.close();
-  v.es = undefined;
-  [v.path, v.model, v.pend] = [path, null, []];
+  close(v, 'wait');
+  [v.path, v.model, v.at, v.pend] = [path, null, 0, []];
   load(v, false, k);
   if (!push && v === cur.v) scrollTo(0, ys.get(path) ?? 0);
 }
 
 function show(t: Tab, path = t.v.path, s?: Span) {
   if (cur !== t) {
-    close(cur.v);
+    close(cur.v, 'wait');
     cur.v.pend = [];
   }
-  if (lst) close(lst);
+  if (lst) close(lst, 'wait');
   if (path !== t.v.path) {
-    close(t.v);
-    [t.v.path, t.v.model, t.v.back, t.v.pend] = [path, null, path === t.screen ? [] : [t.screen], []];
+    close(t.v, 'wait');
+    [t.v.path, t.v.model, t.v.at, t.v.back, t.v.pend] = [path, null, 0, path === t.screen ? [] : [t.screen], []];
   }
   cur = t;
   put('tab', t.id ?? null);
@@ -473,7 +473,7 @@ async function act(a: Act, v: View, screen: string, b?: HTMLElement): Promise<bo
     const ops = blks(j.ops);
     const whole = ops.find(o => o.op === 'screen');
     if (whole && v !== shv) {
-      close(v);
+      close(v, 'wait');
       v.model = apply(v.model ?? {}, ops);
       v.path = String(v.model.stream ?? v.path).replace(/\/stream/, '') || v.path;
       if (v === cur.v) history.replaceState(null, '', hashOf(cur, v.path));
@@ -684,8 +684,8 @@ addEventListener('touchcancel', release, { passive: true });
 addEventListener('hashchange', () => slide(0));
 setInterval(() => { if (!document.hidden) sync(); }, 30_000);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !(scening() ? scv : cur.v).live) load(scening() ? scv : cur.v, true);
-  if (!document.hidden && lst && duo() && !lst.live) load(lst, true);
+  if (!document.hidden && (scening() ? scv : cur.v).live !== 'on') load(scening() ? scv : cur.v, true);
+  if (!document.hidden && lst && duo() && lst.live !== 'on') load(lst, true);
 });
 colours();
 theme(H.dataset.theme ?? 'farm').then(() => { redraw(); drawSheet(); });
