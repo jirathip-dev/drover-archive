@@ -167,12 +167,7 @@ pub fn answer(ctx: &Ctx, r: &dyn Runner, text: &str, judge: &Judge) -> Result<Op
         .ok_or("no DROVER_LANE")?;
     let cwd = req.cwd.to_string_lossy();
     let (policy, heavy) = hook::policy(ctx, r, &lane, false, Some(&cwd))?;
-    let git = |d: &str, a: &[&str]| {
-        crate::runner::ok(r, "git", &[&["-C", d][..], a].concat())
-            .ok()
-            .map(|s| s.trim().to_string())
-    };
-    Ok(hook::decide(&call, &policy, &git).or_else(|| heavy_line(&call, heavy.as_ref(), &ctx.exe)))
+    Ok(hook::decide(&call, &policy, r).or_else(|| heavy_line(&call, heavy.as_ref(), &ctx.exe)))
 }
 
 fn heavy_line(call: &Call, h: Option<&Heavy>, exe: &str) -> Option<String> {

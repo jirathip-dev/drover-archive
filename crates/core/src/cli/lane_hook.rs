@@ -80,12 +80,7 @@ pub(super) fn run_hook(
         Err(cause) => return fail_closed(ctx, out, &input, &cause),
     };
     policy.held = crate::callers::held(ctx, (policy.orchestrator, &thread), &input);
-    let git = |d: &str, a: &[&str]| {
-        runner::ok(r, "git", &[&["-C", d][..], a].concat())
-            .ok()
-            .map(|s| s.trim().to_string())
-    };
-    if let Some(reason) = hook::decide(&hook::call(&input), &policy, &git) {
+    if let Some(reason) = hook::decide(&hook::call(&input), &policy, r) {
         if policy.deny.iter().any(|d| d.reason() == reason) {
             lane_event(ctx, "hook-denied", json!({"rule": reason}));
         }

@@ -44,7 +44,7 @@ fn impl_policy(scratch: Option<&str>) -> drover::hook::Policy {
 fn decide_bash(p: &drover::hook::Policy, cmd: &str) -> Option<String> {
     let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": std::env::temp_dir(),
         "tool_input": {"command": cmd}});
-    drover::hook::decide(&drover::hook::call(&input), p, &|_, _| None)
+    drover::hook::decide(&drover::hook::call(&input), p, &Fake::default())
 }
 
 #[test]

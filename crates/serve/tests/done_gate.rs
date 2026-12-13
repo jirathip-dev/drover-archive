@@ -894,3 +894,248 @@ fn artifact_check_runs_even_when_fleet_sets_done_checks() {
     let (out, _) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
     assert!(out.contains("`target/debug/app` (matches `target/`)"), "{out}");
 }
+
+struct GitSh<'a> {
+    fake: &'a Fake,
+    real: drover::runner::Real,
+}
+
+impl<'a> GitSh<'a> {
+    fn new(fake: &'a Fake) -> Self {
+        GitSh {
+            fake,
+            real: drover::runner::Real,
+        }
+    }
+}
+
+impl Runner for GitSh<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        if prog == "git" || prog == "sh" {
+            self.fake.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
+            return self.real.run_in(prog, args, input);
+        }
+        self.fake.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        if prog == "git" || prog == "sh" {
+            self.fake.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
+            return self.real.run_for(prog, args, input, limit);
+        }
+        self.fake.run_for(prog, args, input, limit)
+    }
+    fn sleep(&self, secs: u64) {
+        self.fake.sleep(secs);
+    }
+}
+
+fn install_gatekeeper(wt: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = wt.join(".gatekeeper");
+    std::fs::create_dir_all(&dir).unwrap();
+    let wrapper = dir.join("run");
+    std::fs::write(&wrapper, script).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn sample_gatekeeper_list() -> String {
+    json!({
+        "jobs": [
+            {
+                "leg": "core",
+                "gates": [
+                    {"decision": "run", "gate": {"id": "core/arch", "leg": "core", "budget": 10, "setup": [], "paths": [], "timed": null, "steps": [{"check": "arch"}]}},
+                    {"decision": "run", "gate": {"id": "core/duplication", "leg": "core", "budget": 20, "setup": [], "paths": [], "timed": null, "steps": [{"check": "duplication"}]}},
+                    {"decision": "run", "gate": {"id": "core/pr-body", "leg": "core", "budget": 5, "setup": [], "paths": [], "timed": null, "steps": [{"check": "pr-body"}]}},
+                    {"decision": "run", "gate": {"id": "rust/fmt", "leg": "rust", "budget": 10, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "cargo fmt --all --check"}]}},
+                    {"decision": "run", "gate": {"id": "ts/oxlint", "leg": "ts", "budget": 15, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "oxlint"}]}},
+                    {"decision": "run", "gate": {"id": "rust/clippy", "leg": "rust", "budget": 180, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "cargo clippy --all-targets"}]}},
+                    {"decision": "run", "gate": {"id": "rust/complexity", "leg": "rust", "budget": 180, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "clippy-complexity"}]}},
+                    {"decision": "run", "gate": {"id": "local/test-1", "leg": "local", "budget": 120, "setup": ["rust"], "paths": ["**.rs"], "timed": null, "steps": [{"run": "cargo nextest run -p drover-core"}]}}
+                ]
+            }
+        ]
+    })
+    .to_string()
+}
+
+#[test]
+fn turn_done_runs_diff_scoped_cheap_static_gates_with_pr_body_and_skips_heavy_gates() {
+    let at = repo("done-cheap-static-pass");
+    let log = at.dir.join("gk.log");
+    let seen_body = at.dir.join("seen-body.txt");
+    let list = at.dir.join("list.json");
+    std::fs::write(&list, sample_gatekeeper_list()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         prev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"--pr-body\" ]; then cp \"$a\" '{}'; fi\n  prev=\"$a\"\ndone\nexit 0\n",
+        log.display(),
+        list.display(),
+        seen_body.display()
+    );
+    install_gatekeeper(&at.wt, &script);
+    let (c, _sh) = lane(&at);
+    let pr_body = body(&at.head);
+    let r = fake_body(&at.head, &pr_body);
+    let (code, out) = run(&c, &GitSh::new(&r), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(ran.contains("check --gate core/arch --base origin/staging"), "{ran}");
+    assert!(ran.contains("check --gate rust/fmt --base origin/staging"), "{ran}");
+    assert!(
+        ran.contains("check --gate core/pr-body --base origin/staging --pr-body target/gatekeeper/pr-body.md"),
+        "{ran}"
+    );
+    assert!(!ran.contains("ts/oxlint"), "diff only touched a.rs: {ran}");
+    assert!(!ran.contains("rust/clippy"), "heavy gate must not run: {ran}");
+    assert!(!ran.contains("rust/complexity"), "heavy gate must not run: {ran}");
+    assert!(!ran.contains("local/test-1"), "test gate must not run: {ran}");
+    assert_eq!(std::fs::read_to_string(&seen_body).unwrap(), pr_body);
+}
+
+#[test]
+fn turn_done_runs_all_failing_cheap_static_gates_and_refuses_once_with_findings_and_fix() {
+    let at = repo("done-cheap-static-multi-fail");
+    let log = at.dir.join("gk.log");
+    let list = at.dir.join("list.json");
+    std::fs::write(&list, sample_gatekeeper_list()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         gate=\"$3\"\n\
+         if [ \"$gate\" = \"core/arch\" ]; then\n\
+           printf 'FAIL core/arch\\n  a.rs:2: banned comment\\n  fix: drop the comment\\n'\n\
+           exit 1\n\
+         fi\n\
+         if [ \"$gate\" = \"rust/fmt\" ]; then\n\
+           printf 'FAIL rust/fmt\\n  a.rs:1: unformatted rust\\n  fix: run cargo fmt --all\\n'\n\
+           exit 1\n\
+         fi\n\
+         exit 0\n",
+        log.display(),
+        list.display()
+    );
+    install_gatekeeper(&at.wt, &script);
+    let (c, _sh) = lane(&at);
+    let r = fake(&at.head);
+    let (out, ev) = refused(&c, &GitSh::new(&r), "DONE_CHECK");
+    assert!(out.contains("core/arch"), "{out}");
+    assert!(out.contains("a.rs:2: banned comment"), "{out}");
+    assert!(out.contains("fix: drop the comment"), "{out}");
+    assert!(out.contains("rust/fmt"), "{out}");
+    assert!(out.contains("a.rs:1: unformatted rust"), "{out}");
+    assert!(out.contains("fix: run cargo fmt --all"), "{out}");
+    assert_eq!(ev.str("code"), Some("DONE_CHECK"));
+    assert!(kinds(&c, "turn-end").is_empty());
+    assert!(drover::pipelines::runs::list(&c, "sendmeter", None).unwrap().is_empty());
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(ran.contains("core/arch") && ran.contains("rust/fmt"), "{ran}");
+}
+
+#[test]
+fn turn_done_skips_daily_cheap_static_gates_on_normal_prs_and_keeps_them_on_cleanup_prs() {
+    let at = repo("done-cheap-static-daily");
+    let seed = at.dir.join("seed");
+    g(&seed, &["checkout", "-q", "staging"]);
+    std::fs::create_dir_all(seed.join(".drover")).unwrap();
+    std::fs::write(seed.join(".drover/tiers.toml"), "daily = [\"core/duplication\"]\n").unwrap();
+    g(&seed, &["add", "-A"]);
+    g(&seed, &["commit", "-qm", "mark core/duplication daily"]);
+    g(&seed, &["push", "-q", "origin", "staging"]);
+    g(&at.wt, &["fetch", "-q", "origin"]);
+    g(&at.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
+    g(&at.wt, &["push", "-q", "origin", "issue-12"]);
+    let head = g(&at.wt, &["rev-parse", "HEAD"]);
+
+    let log = at.dir.join("gk.log");
+    let list = at.dir.join("list.json");
+    std::fs::write(&list, sample_gatekeeper_list()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         if [ \"$3\" = \"core/duplication\" ]; then\n\
+           printf 'FAIL core/duplication\\n  a.rs:1: duplicate block\\n  fix: extract helper\\n'\n\
+           exit 1\n\
+         fi\n\
+         exit 0\n",
+        log.display(),
+        list.display()
+    );
+    install_gatekeeper(&at.wt, &script);
+    let (c, _sh) = lane(&at);
+    let r = fake(&head);
+    let (code, out) = run(&c, &GitSh::new(&r), &["turn", "done"]);
+    assert_eq!(code, 0, "daily gate skipped on normal PR: {out}");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(!ran.contains("core/duplication"), "daily gate must be skipped: {ran}");
+
+    let cleanup = repo("done-cheap-static-daily-cleanup");
+    let cseed = cleanup.dir.join("seed");
+    g(&cseed, &["checkout", "-q", "staging"]);
+    std::fs::create_dir_all(cseed.join(".drover")).unwrap();
+    std::fs::write(cseed.join(".drover/tiers.toml"), "daily = [\"core/duplication\"]\n").unwrap();
+    g(&cseed, &["add", "-A"]);
+    g(&cseed, &["commit", "-qm", "mark core/duplication daily"]);
+    g(&cseed, &["push", "-q", "origin", "staging"]);
+    g(&cleanup.wt, &["fetch", "-q", "origin"]);
+    g(&cleanup.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
+    g(&cleanup.wt, &["push", "-q", "origin", "issue-12"]);
+    let chead = g(&cleanup.wt, &["rev-parse", "HEAD"]);
+    let clog = cleanup.dir.join("gk.log");
+    let clist = cleanup.dir.join("list.json");
+    std::fs::write(&clist, sample_gatekeeper_list()).unwrap();
+    let cscript = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         if [ \"$3\" = \"core/duplication\" ]; then\n\
+           printf 'FAIL core/duplication\\n  a.rs:1: duplicate block\\n  fix: extract helper\\n'\n\
+           exit 1\n\
+         fi\n\
+         exit 0\n",
+        clog.display(),
+        clist.display()
+    );
+    install_gatekeeper(&cleanup.wt, &cscript);
+    let (cc, _csh) = lane(&cleanup);
+    append(
+        &cc.state,
+        &Event::new(5, "sendmeter", Some(12), "job-filed", json!({"job": "cleanup"})),
+    )
+    .unwrap();
+    let (out, _) = refused(&cc, &GitSh::new(&fake(&chead)), "DONE_CHECK");
+    assert!(out.contains("core/duplication"), "cleanup PR keeps daily gate: {out}");
+}
+
+#[test]
+fn turn_done_refuses_retryably_when_gatekeeper_list_fails_or_gate_times_out() {
+    let at = repo("done-cheap-static-infra");
+    install_gatekeeper(&at.wt, "#!/bin/sh\necho 'list broken' >&2\nexit 1\n");
+    let (c, _sh) = lane(&at);
+    let (code, out) = run(&c, &GitSh::new(&fake(&at.head)), &["turn", "done"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED DONE_CHECK:") && out.contains("retry `drover turn done`"),
+        "{out}"
+    );
+    assert!(kinds(&c, "turn-end").is_empty());
+    assert!(kinds(&c, "done-refused").is_empty());
+
+    let list = at.dir.join("list.json");
+    std::fs::write(&list, sample_gatekeeper_list()).unwrap();
+    let timeout_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         if [ \"$3\" = \"core/arch\" ]; then exit 124; fi\nexit 0\n",
+        list.display()
+    );
+    install_gatekeeper(&at.wt, &timeout_script);
+    let (code, out) = run(&c, &GitSh::new(&fake(&at.head)), &["turn", "done"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED DONE_CHECK:")
+            && out.contains("core/arch timed out")
+            && out.contains("retry `drover turn done`"),
+        "{out}"
+    );
+    assert!(kinds(&c, "turn-end").is_empty());
+    assert!(kinds(&c, "done-refused").is_empty());
+}

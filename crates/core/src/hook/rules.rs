@@ -39,10 +39,11 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "NO_FULL_GATE",
         who: Who::Deny,
-        reason: "run targeted tests only, push and `drover turn done`; CI runs the full gate and a red CI comes back \
-                 as a fix round",
-        blocks: "a gatekeeper gate run (its `check`, a gate name or any other subcommand; its `pin`, `list`, \
-                 `help` and `baseline <gate>` pass), `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
+        reason: "run targeted tests and single cheap static gates only, push and `drover turn done`; CI runs the full \
+                 gate and a red CI comes back as a fix round",
+        blocks: "a gatekeeper full or heavy/compile/test gate run (its `check`, bare `<gate>`, heavy/compile/test \
+                 gates or multi-gate flags; its `pin`, `list`, `help`, `baseline <gate>` and `check --gate \
+                 <cheap-static>` pass), `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
                  `--workspace`/`--all` or unscoped at a workspace root, `npm test` at a pnpm workspace root",
     },
     Rule {

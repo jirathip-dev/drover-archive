@@ -815,7 +815,8 @@ fn impl_bash_checker(name: &str) -> impl Fn(&str) -> Option<String> {
     let (pol, _) = drover::hook::policy(&c, &common::Fake::default(), "sendmeter:24:impl", false, None).unwrap();
     move |cmd: &str| {
         let input = shapes("Bash", &json!({"command": cmd}))[0].clone();
-        drover::hook::decide(&drover::hook::call(&input), &pol, &|_, _| None).map(|r| format!("drover: {r}"))
+        drover::hook::decide(&drover::hook::call(&input), &pol, &common::Fake::default())
+            .map(|r| format!("drover: {r}"))
     }
 }
 

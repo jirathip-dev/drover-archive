@@ -1,7 +1,7 @@
-use crate::config::Config;
+use crate::config::{Config, Fleet};
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
-use crate::forge::git::GitError;
-use crate::runner::{argv, Runner};
+use crate::forge::git::{self, GitError, Oid};
+use crate::runner::{argv, Out, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -12,6 +12,8 @@ use std::path::Path;
 pub const CODE: &str = "DONE_CHECK";
 
 const BODY_LEGS: [&str; 2] = ["pr-body", "evidence"];
+const MAX_FINDINGS: usize = 8;
+const FALLBACK_TAIL: usize = 5;
 
 type Checked = Option<(String, Option<(&'static str, String)>)>;
 
@@ -140,6 +142,9 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             format!("{e}; `drover pr edit {fleet} {n} --body-file <file>`"),
         );
     }
+    if let Some(why) = static_gates(ctx, cfg, r, f, (fleet, n), (Path::new(wt), &base, &head, text))? {
+        return refuse(CODE, why);
+    }
     let legs = crate::gh::reds(&crate::gh::required(pr.at("statusCheckRollup"), &[]));
     let legs: Vec<_> = legs
         .into_iter()
@@ -157,6 +162,93 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     )
     .ok();
     Ok(Some((head, None)))
+}
+
+fn static_gates(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    f: &Fleet,
+    (fleet, n): (&str, u64),
+    (wt, base, head, body): (&Path, &str, &str, &str),
+) -> Result<Option<String>> {
+    if !crate::gatekeeper::wrapped(wt) {
+        return Ok(None);
+    }
+    let files = match git::changed_files(r, wt, &format!("{base}...{head}")) {
+        Ok(files) => files,
+        Err(e) => {
+            let why = format!("could not list changed files for cheap static gates ({e}): retry `drover turn done`");
+            return crate::gate::refused(CODE, why);
+        }
+    };
+    let paths: Vec<&str> = files.iter().map(|s| s.path.as_str()).collect();
+    let merge_base = git::merge_base(r, wt, head, base).map_or_else(|_| base.to_string(), Oid::into_string);
+    let tiers = crate::pipelines::tier::load(r, wt, &merge_base).ok().flatten();
+    let keep_daily = crate::sweep::is_cleanup_issue(ctx, fleet, n);
+    let gates = match crate::gatekeeper::cheap_static_gates(r, wt, &paths, f, tiers.as_ref(), keep_daily, &cfg.limits) {
+        Ok(gates) => gates,
+        Err(why) => return crate::gate::refused(CODE, format!("{why}: retry `drover turn done`")),
+    };
+    let (mut failures, mut infra) = (Vec::new(), Vec::new());
+    for gate in &gates {
+        let limit = crate::gatekeeper::cheap_gate_timeout(gate, &cfg.limits);
+        match crate::gatekeeper::run_cheap_gate(r, wt, gate, (base, head, body), &f.private_names, limit) {
+            Ok(o) if o.code == 0 => {}
+            Ok(o) if o.code == 124 => infra.push(format!("- {} timed out after {}s", gate.id, limit.as_secs())),
+            Ok(o) if matches!(o.code, 126 | 127) => infra.push(format!("- {} cannot start (exit {})", gate.id, o.code)),
+            Ok(o) => failures.push(format_gate_failure(&gate.id, &o)),
+            Err(e) => infra.push(format!("- {} cannot start: {e:#}", gate.id)),
+        }
+    }
+    if !failures.is_empty() {
+        failures.extend(infra);
+        return Ok(Some(format!(
+            "cheap static gate(s) failed:\n{}\nFix what they name, commit, push, then `drover turn done` again",
+            failures.join("\n")
+        )));
+    }
+    if !infra.is_empty() {
+        let why = format!(
+            "could not run cheap static gate(s):\n{}\nretry `drover turn done`",
+            infra.join("\n")
+        );
+        return crate::gate::refused(CODE, why);
+    }
+    Ok(None)
+}
+
+fn format_gate_failure(gate_id: &str, out: &Out) -> String {
+    let raw = match (out.stdout.is_empty(), out.stderr.is_empty()) {
+        (false, false) => format!("{}\n{}", out.stdout, out.stderr),
+        (false, true) => out.stdout.clone(),
+        (true, _) => out.stderr.clone(),
+    };
+    let log = crate::lanes::mask(&raw);
+    let findings = crate::gatekeeper::findings(gate_id, &log);
+    let fix = crate::gatekeeper::fix(gate_id, &log);
+    let mut lines = vec![format!("- {gate_id} (exit {})", out.code)];
+    if findings.is_empty() {
+        let tail: Vec<&str> = log
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && fix != Some(*l))
+            .collect();
+        for l in tail.iter().skip(tail.len().saturating_sub(FALLBACK_TAIL)) {
+            lines.push(format!("  {l}"));
+        }
+    } else {
+        for f in findings.iter().take(MAX_FINDINGS) {
+            lines.push(format!("  {f}"));
+        }
+        if findings.len() > MAX_FINDINGS {
+            lines.push(format!("  ... and {} more", findings.len() - MAX_FINDINGS));
+        }
+    }
+    if let Some(fix) = fix {
+        lines.push(format!("  {fix}"));
+    }
+    lines.join("\n")
 }
 
 pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, range: (&str, &str)) -> Result<Option<String>, GitError> {

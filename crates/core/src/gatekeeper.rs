@@ -1,7 +1,11 @@
-use crate::runner::{argv, Runner};
+use crate::config::{Fleet, Limits};
+use crate::heavy::Heavy;
+use crate::pipelines::tier::Tiers;
+use crate::runner::{argv, Out, Runner};
 use anyhow::Result;
 use serde_json::Value;
 use std::path::Path;
+use std::time::Duration;
 
 /// The wrapper's check as a lane runs it, and the done check's name.
 pub const CHECK: &str = "./.gatekeeper/run check";
@@ -12,6 +16,52 @@ const BODY: &str = "target/gatekeeper/pr-body.md";
 const ARCH: &str = "core/arch";
 const CI_ENV: &str = "GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted";
 const TEST_RUNNERS: [&str; 5] = ["cargo test", "cargo nextest", "vitest", "npm test", "pnpm test"];
+const CHEAP_CHECKS: [&str; 21] = [
+    "arch",
+    "duplication",
+    "oxlint",
+    "oxlint-complexity",
+    "knip",
+    "hygiene",
+    "rules",
+    "ratchet",
+    "test-sleeps",
+    "docs",
+    "actionlint",
+    "pin",
+    "deps",
+    "surface",
+    "test-health",
+    "build-shape",
+    "test-runner",
+    "deny",
+    "deny-floor",
+    "pr-body",
+    "pr-speed",
+];
+const CHEAP_TOOLS: [&str; 2] = ["actionlint", "cargo-deny"];
+const HEAVY_GATES: [&str; 6] = [
+    "rust/clippy",
+    "rust/complexity",
+    "rust/dead-code",
+    "rust/bans",
+    "ts/tsc",
+    COVERAGE,
+];
+const HEAVY_SUBSTRS: [&str; 10] = [
+    "cargo build",
+    "cargo check",
+    "cargo test",
+    "cargo clippy",
+    "cargo nextest",
+    "cargo run",
+    "cargo xtask",
+    "cargo-nextest",
+    "npm ci",
+    "pnpm install",
+];
+const HEAVY_CARGO: [&str; 7] = ["build", "check", "test", "clippy", "nextest", "run", "xtask"];
+const HEAVY_BINS: [&str; 5] = ["swift", "xcodebuild", "kani", "just", "nextest"];
 const TOOLCHAINS: [(&str, &[&str]); 2] = [
     (
         "rust",
@@ -47,16 +97,21 @@ pub struct Gate {
     setup: Vec<String>,
     runs: Vec<String>,
     ci: bool,
+    pr_body: bool,
 }
 
 impl Gate {
     /// The heavy slot kind it runs in: the first one a run line matches, else the one its toolchain names (`cargo` for rust).
-    pub fn kind<'h>(&self, heavy: &'h crate::heavy::Heavy) -> Option<&'h str> {
+    pub fn kind<'h>(&self, heavy: &'h Heavy) -> Option<&'h str> {
         let named = |t: &String| {
             let k = if t == "rust" { "cargo" } else { t.as_str() };
             heavy.kinds.get_key_value(k).map(|(k, _)| k.as_str())
         };
         (self.runs.iter().find_map(|r| heavy.kind(r))).or_else(|| self.setup.iter().find_map(named))
+    }
+
+    pub(crate) fn reads_pr_body(&self) -> bool {
+        self.pr_body
     }
 }
 
@@ -123,24 +178,247 @@ pub(crate) fn unwrapped() -> String {
     format!("cannot start: {WRAPPER} missing")
 }
 
+pub(crate) fn is_wrapper(w: &str) -> bool {
+    w == WRAPPER || w.ends_with(&format!("/{WRAPPER}"))
+}
+
+pub(crate) fn wrapper_repo(w: &str) -> Option<&str> {
+    w.strip_suffix(&format!("/{WRAPPER}"))
+        .filter(|p| !p.is_empty() && *p != ".")
+}
+
 pub(crate) fn runs_no_gate(cmd: &str, words: &[&str]) -> bool {
-    let mut args = words.iter().skip_while(|w| !w.ends_with(WRAPPER)).skip(1).copied();
+    let mut args = words.iter().skip_while(|w| !is_wrapper(w)).skip(1).copied();
     let sub = args.next();
     let gates: Vec<&str> = args.take_while(|w| !w.contains(['>', '<'])).collect();
-    let one_gate = matches!(gates[..], [g] if !g.starts_with('-') && !matches!(g, "all" | "every"));
+    let one_gate = matches!(gates[..], [g] if !g.is_empty() && !g.starts_with('-') && !matches!(g, "all" | "every"));
     cmd == WRAPPER
         && (matches!(sub, Some("pin" | "list" | "help" | "--help" | "-h")) || sub == Some("baseline") && one_gate)
 }
 
-fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
+pub(crate) fn single_check_gate<'a>(cmd: &str, words: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    if cmd != WRAPPER {
+        return None;
+    }
+    let mut it = words.iter().skip_while(|w| !is_wrapper(w)).copied();
+    let wrapper = it.next()?;
+    let mut args = it.take_while(|w| !w.contains(['>', '<']));
+    if args.next() != Some("check") {
+        return None;
+    }
+    let mut gate: Option<&'a str> = None;
+    let mut seen_base = false;
+    while let Some(arg) = args.next() {
+        if let Some(id) = arg.strip_prefix("--gate=") {
+            if gate.is_some() || id.is_empty() || id.starts_with('-') {
+                return None;
+            }
+            gate = Some(id);
+        } else if arg == "--gate" {
+            let id = args.next()?;
+            if gate.is_some() || id.is_empty() || id.starts_with('-') {
+                return None;
+            }
+            gate = Some(id);
+        } else if let Some(b) = arg.strip_prefix("--base=") {
+            if seen_base || b.is_empty() || b.starts_with('-') {
+                return None;
+            }
+            seen_base = true;
+        } else if arg == "--base" {
+            let b = args.next()?;
+            if seen_base || b.is_empty() || b.starts_with('-') {
+                return None;
+            }
+            seen_base = true;
+        } else {
+            return None;
+        }
+    }
+    gate.map(|id| (wrapper, id))
+}
+
+pub(crate) fn allows_single_gate(r: &dyn Runner, dir: &Path, gate_id: &str, heavy: Option<&Heavy>) -> bool {
+    if !wrapped(dir) {
+        return false;
+    }
+    let limit = Duration::from_secs(r.limits().gate_kill.min_secs);
+    list_for(r, dir, limit).is_ok_and(|list| is_cheap_static_gate(&list, gate_id, heavy))
+}
+
+fn list_for(timed: &dyn Runner, wt: &Path, limit: Duration) -> Result<Value, String> {
     let sh = argv(&["-c", &format!("cd \"$0\" && {LIST}"), &wt.to_string_lossy()]);
-    let limit = crate::gate_clock::backstop(timed.limits(), 0);
     let o = match timed.run_for("sh", &sh, "", limit) {
         Ok(o) if o.code == 0 => o,
+        Ok(o) if o.code == 124 => return Err(format!("`{LIST}` timed out after {}s", limit.as_secs())),
         Ok(o) => return Err(format!("`{LIST}` failed (exit {}):\n{}", o.code, o.stderr.trim())),
         Err(e) => return Err(format!("`{LIST}` cannot start: {e:#}")),
     };
     serde_json::from_str(&o.stdout).map_err(|e| format!("`{LIST}` printed no gate list: {e}"))
+}
+
+fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
+    list_for(timed, wt, crate::gate_clock::backstop(timed.limits(), 0))
+}
+
+fn heavy_run(cmd: &str, heavy: Option<&Heavy>) -> bool {
+    if TEST_RUNNERS.iter().any(|t| cmd.contains(t))
+        || HEAVY_SUBSTRS.iter().any(|p| cmd.contains(p))
+        || heavy.is_some_and(|h| h.kind(cmd).is_some())
+    {
+        return true;
+    }
+    for seg in cmd.split(['\n', ';', '|', '&', '(', ')', '`']) {
+        let toks: Vec<&str> = seg
+            .split_whitespace()
+            .map(|w| w.trim_matches(['"', '\'']))
+            .filter(|w| !w.is_empty())
+            .collect();
+        for (i, tok) in toks.iter().enumerate() {
+            let bin = tok.rsplit('/').next().unwrap_or(tok);
+            if HEAVY_BINS.contains(&bin) {
+                return true;
+            }
+            if bin == "cargo" {
+                let sub = toks
+                    .get(i + 1..)
+                    .into_iter()
+                    .flatten()
+                    .find(|w| !w.starts_with(['-', '+']));
+                if sub.is_some_and(|s| HEAVY_CARGO.contains(s)) {
+                    return true;
+                }
+            } else if bin == "npm" {
+                let bad = toks
+                    .get(i + 1..)
+                    .into_iter()
+                    .flatten()
+                    .any(|w| matches!(*w, "ci" | "install" | "test" | "build"));
+                if bad {
+                    return true;
+                }
+            } else if bin == "pnpm" {
+                let bad = toks
+                    .get(i + 1..)
+                    .into_iter()
+                    .flatten()
+                    .any(|w| matches!(*w, "install" | "i" | "test" | "build"));
+                if bad {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn cheap_step(step: &Value, heavy: Option<&Heavy>) -> bool {
+    if let Some(c) = step.get("check").and_then(Value::as_str) {
+        CHEAP_CHECKS.contains(&c)
+    } else if let Some(t) = step.get("tool").and_then(Value::as_str) {
+        CHEAP_TOOLS.contains(&t)
+    } else if let Some(r) = step.get("run").and_then(Value::as_str) {
+        !r.trim().is_empty() && !heavy_run(r, heavy)
+    } else {
+        false
+    }
+}
+
+pub(crate) fn is_cheap_static(entry: &Value, heavy: Option<&Heavy>) -> bool {
+    if entry.get("decision").and_then(Value::as_str) != Some("run") {
+        return false;
+    }
+    let Some(g) = entry.get("gate") else {
+        return false;
+    };
+    let Some(id) = g.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    if HEAVY_GATES.contains(&id) || g.get("timed").is_some_and(|t| !t.is_null()) {
+        return false;
+    }
+    let Some(steps) = g.get("steps").and_then(Value::as_array).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    steps.iter().all(|s| cheap_step(s, heavy))
+}
+
+pub(crate) fn is_cheap_static_gate(list: &Value, id: &str, heavy: Option<&Heavy>) -> bool {
+    let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
+    let mut entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
+    entries
+        .find(|e| e.get("gate").and_then(|g| g.get("id")).and_then(Value::as_str) == Some(id))
+        .is_some_and(|e| is_cheap_static(e, heavy))
+}
+
+pub(crate) fn cheap_static_for_diff(
+    list: &Value,
+    changed: &[&str],
+    heavy: Option<&Heavy>,
+    tiers: Option<&Tiers>,
+    keep_daily: bool,
+) -> Vec<Gate> {
+    let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
+    let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
+    let mut gates: Vec<Gate> = entries
+        .filter(|e| is_cheap_static(e, heavy))
+        .filter_map(|e| {
+            let g = e.get("gate")?;
+            let gate = parsed(g)?;
+            let daily = tiers.is_some_and(|t| t.is_daily(&gate.id) || gate.id == COVERAGE);
+            if daily && !keep_daily {
+                return None;
+            }
+            (gate.id == ARCH || matches_changed(g, &gate, changed)).then_some(gate)
+        })
+        .collect();
+    gates.sort_by_key(|g| g.budget);
+    gates
+}
+
+pub(crate) fn cheap_static_gates(
+    r: &dyn Runner,
+    wt: &Path,
+    changed: &[&str],
+    f: &Fleet,
+    tiers: Option<&Tiers>,
+    keep_daily: bool,
+    limits: &Limits,
+) -> Result<Vec<Gate>, String> {
+    let list = list_for(r, wt, Duration::from_secs(limits.gate_kill.min_secs))?;
+    let heavy = Heavy::of(f, None);
+    Ok(cheap_static_for_diff(&list, changed, Some(&heavy), tiers, keep_daily))
+}
+
+pub(crate) fn cheap_gate_timeout(gate: &Gate, limits: &Limits) -> Duration {
+    let min = limits.gate_kill.min_secs;
+    let max = limits.guard_secs.max(min);
+    Duration::from_secs(gate.budget.clamp(min, max))
+}
+
+pub(crate) fn run_cheap_gate(
+    r: &dyn Runner,
+    wt: &Path,
+    gate: &Gate,
+    (base, head, body): (&str, &str, &str),
+    names: &[String],
+    limit: Duration,
+) -> Result<Out> {
+    let q = |s: &str| s.replace('\'', "'\\''");
+    let mut cmd = format!("{CHECK} --gate '{}' --base '{}'", q(&gate.id), q(base));
+    if gate.reads_pr_body() {
+        let body_path = wt.join(BODY);
+        if let Some(parent) = body_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&body_path, body)?;
+        cmd.push_str(" --pr-body ");
+        cmd.push_str(BODY);
+    }
+    let env = crate::hygiene::NAMES_ENV;
+    let line = format!("cd \"$0\" && {env}=\"$(cat)\" GATEKEEPER_HEAD=\"$1\" {cmd}");
+    let sh = argv(&["-c", &line, &wt.to_string_lossy(), head]);
+    r.run_for("sh", &sh, &names.join("\n"), limit)
 }
 
 /// A gate the repo's full check plans to run: the gate, whether it is in the fast tier and may be reused.
@@ -252,15 +530,39 @@ fn selected(list: &Value, changed: &[&str]) -> Vec<Gate> {
 
 fn parsed(g: &Value) -> Option<Gate> {
     let steps = g.get("steps").and_then(Value::as_array).into_iter().flatten();
+    let id = g.get("id")?.as_str()?.to_string();
+    let pr_body = id == "core/pr-body"
+        || steps.clone().any(|s| {
+            s.get("check").and_then(Value::as_str) == Some("pr-body")
+                || s.get("run")
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| r.contains("--pr-body") || r.contains("pr-body"))
+        });
     Some(Gate {
-        id: g.get("id")?.as_str()?.to_string(),
+        id,
         budget: g.get("budget").and_then(Value::as_u64).unwrap_or_default(),
         setup: strs(g.get("setup")),
         runs: steps
             .filter_map(|s| Some(s.get("run")?.as_str()?.to_string()))
             .collect(),
         ci: false,
+        pr_body,
     })
+}
+
+fn matches_changed(g: &Value, gate: &Gate, changed: &[&str]) -> bool {
+    let paths = strs(g.get("paths"));
+    let hit = |ps: &[&str]| {
+        changed
+            .iter()
+            .any(|c| ps.iter().any(|p| crate::config::glob(p.as_bytes(), c.as_bytes())))
+    };
+    if paths.is_empty() {
+        let tool = |t: &String| TOOLCHAINS.iter().find(|(n, _)| n == t).is_none_or(|(_, ps)| hit(ps));
+        gate.setup.is_empty() || gate.setup.iter().any(tool)
+    } else {
+        hit(&paths.iter().map(String::as_str).collect::<Vec<_>>())
+    }
 }
 
 fn gate(g: &Value, changed: &[&str]) -> Option<Gate> {
@@ -268,17 +570,190 @@ fn gate(g: &Value, changed: &[&str]) -> Option<Gate> {
     let own_leg = gate.id.split_once('/').is_some_and(|(pack, _)| pack == leg);
     let timed = g.get("timed").is_some_and(|t| !t.is_null());
     let test = timed || gate.runs.iter().any(|r| TEST_RUNNERS.iter().any(|t| r.contains(t)));
-    let paths = strs(g.get("paths"));
-    let hit = |ps: &[&str]| {
-        changed
-            .iter()
-            .any(|c| ps.iter().any(|p| crate::config::glob(p.as_bytes(), c.as_bytes())))
-    };
-    let touched = if paths.is_empty() {
-        let tool = |t: &String| TOOLCHAINS.iter().find(|(n, _)| n == t).is_none_or(|(_, ps)| hit(ps));
-        gate.setup.is_empty() || gate.setup.iter().any(tool)
-    } else {
-        hit(&paths.iter().map(String::as_str).collect::<Vec<_>>())
-    };
+    let touched = matches_changed(g, &gate, changed);
     (own_leg && !test && touched && gate.id != ARCH).then_some(gate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_list() -> Value {
+        json!({
+            "jobs": [
+                {
+                    "leg": "core",
+                    "gates": [
+                        {"decision": "run", "gate": {"id": "core/arch", "leg": "core", "budget": 45, "setup": [], "paths": [], "timed": null, "steps": [{"check": "arch"}]}},
+                        {"decision": "run", "gate": {"id": "core/duplication", "leg": "core", "budget": 60, "setup": [], "paths": [], "timed": null, "steps": [{"check": "duplication"}]}},
+                        {"decision": "run", "gate": {"id": "core/actionlint", "leg": "core", "budget": 5, "setup": [], "paths": [], "timed": null, "steps": [{"tool": "actionlint", "args": []}]}},
+                        {"decision": "run", "gate": {"id": "core/pr-body", "leg": "core", "budget": 2, "setup": [], "paths": [], "timed": null, "steps": [{"check": "pr-body"}]}},
+                        {"decision": "run", "gate": {"id": "rust/fmt", "leg": "rust", "budget": 10, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "cargo fmt --all --check"}]}},
+                        {"decision": "run", "gate": {"id": "rust/deny", "leg": "rust", "budget": 20, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "deny-floor"}, {"tool": "cargo-deny", "args": ["check"]}]}},
+                        {"decision": "run", "gate": {"id": "rust/clippy", "leg": "rust", "budget": 180, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "cargo clippy --all-targets"}]}},
+                        {"decision": "run", "gate": {"id": "rust/complexity", "leg": "rust", "budget": 180, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "clippy-complexity"}]}},
+                        {"decision": "run", "gate": {"id": "rust/dead-code", "leg": "rust", "budget": 60, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "machete"}, {"check": "unused-pub"}]}},
+                        {"decision": "run", "gate": {"id": "rust/bans", "leg": "rust", "budget": 30, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "lint-floor"}, {"check": "banned-apis"}]}},
+                        {"decision": "run", "gate": {"id": "ts/oxlint", "leg": "ts", "budget": 30, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "oxlint"}]}},
+                        {"decision": "run", "gate": {"id": "ts/complexity", "leg": "ts", "budget": 30, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "oxlint-complexity"}]}},
+                        {"decision": "run", "gate": {"id": "ts/knip", "leg": "ts", "budget": 60, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "knip"}]}},
+                        {"decision": "run", "gate": {"id": "ts/tsc", "leg": "ts", "budget": 90, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "tsc"}]}},
+                        {"decision": "run", "gate": {"id": "local/allow-count", "leg": "local", "budget": 5, "setup": [], "paths": ["crates/**"], "timed": null, "steps": [{"run": "grep -r allow crates"}]}},
+                        {"decision": "run", "gate": {"id": "local/gen", "leg": "local", "budget": 300, "setup": ["rust"], "paths": ["crates/**"], "timed": null, "steps": [{"run": "NEXTEST={tool:cargo-nextest} bash scripts/gen.sh"}]}},
+                        {"decision": "run", "gate": {"id": "local/swift-build", "leg": "local", "budget": 60, "setup": [], "paths": ["ios/**"], "timed": null, "steps": [{"run": "swift build"}]}},
+                        {"decision": "run", "gate": {"id": "local/xcode", "leg": "local", "budget": 60, "setup": [], "paths": ["ios/**"], "timed": null, "steps": [{"run": "xcodebuild test"}]}},
+                        {"decision": "run", "gate": {"id": "local/npm-ci", "leg": "local", "budget": 60, "setup": ["node"], "paths": ["web/**"], "timed": null, "steps": [{"run": "npm ci"}]}},
+                        {"decision": "run", "gate": {"id": "local/pnpm-install", "leg": "local", "budget": 60, "setup": ["node"], "paths": ["web/**"], "timed": null, "steps": [{"run": "pnpm install"}]}},
+                        {"decision": "run", "gate": {"id": "local/timed-lint", "leg": "local", "budget": 10, "setup": [], "paths": [], "timed": {"runner": "nextest"}, "steps": [{"check": "arch"}]}},
+                        {"decision": {"skip": {"ci-only": "quiet-host"}}, "gate": {"id": "local/test-1", "leg": "test-1", "budget": 600, "setup": ["rust"], "paths": [], "timed": {"runner": "nextest"}, "steps": [{"run": "cargo nextest run"}]}},
+                        {"decision": {"skip": "nightly"}, "gate": {"id": "local/nightly-lint", "leg": "local", "budget": 10, "setup": [], "paths": [], "timed": null, "steps": [{"check": "arch"}]}},
+                        {"decision": "off", "gate": {"id": "core/off-lint", "leg": "core", "budget": 10, "setup": [], "paths": [], "timed": null, "steps": [{"check": "arch"}]}},
+                        {"decision": "run", "gate": {"id": "local/custom-heavy", "leg": "local", "budget": 10, "setup": [], "paths": [], "timed": null, "steps": [{"run": "my-heavy-tool --all"}]}}
+                    ]
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn cheap_static_classifier_allows_static_and_excludes_heavy_compiler_and_test_gates() {
+        let list = sample_list();
+        let mut heavy = Heavy::default();
+        heavy.kinds.insert("custom".into(), vec!["my-heavy-tool*".into()]);
+        for id in [
+            "core/arch",
+            "core/duplication",
+            "core/actionlint",
+            "core/pr-body",
+            "rust/fmt",
+            "rust/deny",
+            "ts/oxlint",
+            "ts/complexity",
+            "ts/knip",
+            "local/allow-count",
+        ] {
+            assert!(
+                is_cheap_static_gate(&list, id, Some(&heavy)),
+                "{id} should be cheap static"
+            );
+        }
+        for id in [
+            "rust/clippy",
+            "rust/complexity",
+            "rust/dead-code",
+            "rust/bans",
+            "ts/tsc",
+            "local/gen",
+            "local/swift-build",
+            "local/xcode",
+            "local/npm-ci",
+            "local/pnpm-install",
+            "local/timed-lint",
+            "local/test-1",
+            "local/nightly-lint",
+            "core/off-lint",
+            "local/custom-heavy",
+            "unknown/gate",
+        ] {
+            assert!(
+                !is_cheap_static_gate(&list, id, Some(&heavy)),
+                "{id} must not be cheap static"
+            );
+        }
+    }
+
+    #[test]
+    fn diff_scoped_selection_matches_paths_and_respects_daily_tiers() {
+        let list = sample_list();
+        let tiers = Tiers::for_test(&["core/duplication", "ts/complexity", "ts/knip"]);
+        let rust_ids: Vec<String> =
+            cheap_static_for_diff(&list, &["crates/core/src/done.rs"], None, Some(&tiers), false)
+                .into_iter()
+                .map(|g| g.id)
+                .collect();
+        assert!(rust_ids.contains(&"core/arch".into()), "{rust_ids:?}");
+        assert!(rust_ids.contains(&"rust/fmt".into()), "{rust_ids:?}");
+        assert!(rust_ids.contains(&"local/allow-count".into()), "{rust_ids:?}");
+        assert!(
+            !rust_ids.contains(&"core/duplication".into()),
+            "daily skipped: {rust_ids:?}"
+        );
+        assert!(!rust_ids.contains(&"ts/oxlint".into()), "ts not touched: {rust_ids:?}");
+        assert!(
+            !rust_ids.contains(&"rust/clippy".into()),
+            "heavy excluded: {rust_ids:?}"
+        );
+
+        let cleanup_ids: Vec<String> = cheap_static_for_diff(&list, &["web/src/app.ts"], None, Some(&tiers), true)
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        assert!(cleanup_ids.contains(&"core/duplication".into()), "{cleanup_ids:?}");
+        assert!(cleanup_ids.contains(&"ts/oxlint".into()), "{cleanup_ids:?}");
+        assert!(cleanup_ids.contains(&"ts/complexity".into()), "{cleanup_ids:?}");
+        assert!(cleanup_ids.contains(&"ts/knip".into()), "{cleanup_ids:?}");
+        assert!(
+            !cleanup_ids.contains(&"rust/fmt".into()),
+            "rust not touched: {cleanup_ids:?}"
+        );
+        assert!(
+            !cleanup_ids.contains(&"local/allow-count".into()),
+            "crates not touched: {cleanup_ids:?}"
+        );
+    }
+
+    #[test]
+    fn single_check_gate_parser_accepts_only_single_gate_with_optional_base() {
+        fn ok<'a>(words: &[&'a str]) -> Option<&'a str> {
+            single_check_gate(WRAPPER, words).map(|(_, id)| id)
+        }
+        assert_eq!(
+            ok(&["./.gatekeeper/run", "check", "--gate", "core/arch"]),
+            Some("core/arch")
+        );
+        assert_eq!(ok(&["./.gatekeeper/run", "check", "--gate=rust/fmt"]), Some("rust/fmt"));
+        assert_eq!(
+            ok(&[
+                "./.gatekeeper/run",
+                "check",
+                "--gate",
+                "ts/oxlint",
+                "--base",
+                "origin/staging"
+            ]),
+            Some("ts/oxlint")
+        );
+        assert_eq!(
+            ok(&[
+                "./.gatekeeper/run",
+                "check",
+                "--base=origin/staging",
+                "--gate=core/arch"
+            ]),
+            Some("core/arch")
+        );
+        for bad in [
+            &["./.gatekeeper/run", "check"][..],
+            &["./.gatekeeper/run", "core/arch"][..],
+            &["./.gatekeeper/run", "check", "--gate"][..],
+            &["./.gatekeeper/run", "check", "--gate="][..],
+            &["./.gatekeeper/run", "check", "--gate", "core/arch", "--all"][..],
+            &["./.gatekeeper/run", "check", "--gate", "core/arch", "--nightly"][..],
+            &["./.gatekeeper/run", "check", "--gate", "core/arch", "--ci"][..],
+            &[
+                "./.gatekeeper/run",
+                "check",
+                "--gate",
+                "core/arch",
+                "--gate",
+                "rust/fmt",
+            ][..],
+            &["./.gatekeeper/run", "check", "--gate=core/arch", "--gate=rust/fmt"][..],
+            &["./.gatekeeper/run", "check", "--gate", "core/arch", "--base"][..],
+            &["./.gatekeeper/run", "check", "--gate", "core/arch", "extra"][..],
+        ] {
+            assert_eq!(ok(bad), None, "{bad:?}");
+        }
+    }
 }

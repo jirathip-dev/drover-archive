@@ -49,10 +49,5 @@ pub fn replay(ctx: &Ctx, r: &dyn Runner, sp: &Event, ran: &Ran) -> Option<String
     let call = ran.call(cwd, &super::call::Keys::of(sp.data.get("keys")))?;
     let lane = format!("{}:{}:{}", sp.fleet, sp.issue?, sp.str("role")?);
     let (policy, _) = crate::hook::policy(ctx, r, &lane, false, Some(cwd)).ok()?;
-    let git = |d: &str, a: &[&str]| {
-        crate::runner::ok(r, "git", &[&["-C", d][..], a].concat())
-            .ok()
-            .map(|s| s.trim().to_string())
-    };
-    crate::hook::decide(&call, &policy, &git)
+    crate::hook::decide(&call, &policy, r)
 }

@@ -731,12 +731,7 @@ reason = "#2648: only sweep.rs sends or reads the ratchet's hold; spawn, the que
 [[ban]]
 pattern = "crate::heavy"
 paths = ["crates/core/src/done.rs"]
-reason = "#2457: turn done keeps its instant rules and asks pipelines::want for the head's run; it waits for no heavy slot"
-
-[[ban]]
-pattern = "crate::gatekeeper"
-paths = ["crates/core/src/done.rs"]
-reason = "#2457: turn done runs no gate; the head's check runs its fast tier"
+reason = "#2457, #2975: turn done runs only instant checks and cheap static gates; it waits for no heavy slot"
 
 [[ban]]
 pattern = "\"glab\""

@@ -7,10 +7,11 @@
 - Logs and downloads (test, lint, CI output) go in your scratch folder `$DROVER_SCRATCH_TARGET`, never the
   worktree.
 - #1362: `drover turn done` is a hard gate, run in your worktree at the pushed head: it refuses `DONE_CHECK` while
-  `HEAD` is not the PR head ("push first"), and `PR_BODY` until the PR body names your pushed head sha, has
-  `## For humans` and no "Generated with" line (<!--gh-->`gh pr edit --body`<!--local-->`drover pr edit {fleet} {issue} --body-file <file>`<!--/--> first). A refusal ends nothing and starts no
-  review: fix what it names, push, then `drover turn done` again. #2457: a passed `done` runs no check; the head's
-  check runs its fast tier (format, arch-check, lint) first, and a red fast part comes back as a fix round.
+  `HEAD` is not the PR head ("push first") or when any diff-scoped cheap static lint/arch gate fails in a
+  gatekeeper-wrapped repo (#2975, no heavy compile or test slots), and `PR_BODY` until the PR body names your pushed
+  head sha, has `## For humans` and no "Generated with" line (<!--gh-->`gh pr edit --body`<!--local-->`drover pr edit {fleet} {issue} --body-file <file>`<!--/--> first). A refusal ends nothing and starts no review: fix what it names,
+  push, then `drover turn done` again. A passed `done` queues the head's check, whose fast tier runs first, and a red
+  fast part comes back as a fix round.
 - #2247: when the issue has AC lines, the PR body needs a `## AC check` section, written from the diff, not from
   memory: one line per AC line of the current spec and each `## Amendments` line, quoted, then the `file:line` or
   test that meets it, or `not met: <why>`. `turn done` refuses `PR_BODY` naming a line it misses.

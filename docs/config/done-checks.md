@@ -3,15 +3,21 @@
 `turn done` is a hard gate on its instant rules: before any review it reads, in the lane's worktree, that `HEAD` is the
 pushed PR head, the PR commits no lane file, the PR adds no build output or oversize file (#2155), and `.drover/tiers.toml`
 at `HEAD` loads with no hard rule under `daily` (`DONE_CHECK`), and that the PR body names the head (`PR_BODY`).
-#2457: it runs no check and waits for no heavy slot: a passed `done` asks for the head's check (`gates`) and returns at
-once. The check runs its fast tier first: each `done_checks` entry (`[fleet.<n>] done_checks = ["…"]`), else, with the
-gatekeeper's `local_check`, `fast` from `.drover/tiers.toml` at the merge base (#2649) or gatekeeper's done selection
-(`core/arch` and each lint gate CI would run in its own pack's leg, with no `timed` step and no test runner in its run
-lines, whose `paths` match a changed file). The fast tier runs with CI's merge base and PR body, so a line added to a
-frozen file is red there (#2157). The review starts once the fast tier is green while the PR tier still runs; every
-fast-tier gate runs to completion before a red fast tier skips the PR-tier gates and ends the check red, and the lane
-gets one red-CI fix round naming every failed fast gate before any review. Rollout: a fleet that set `done_checks`
-only to stand in for the gatekeeper gates drops the line, so `.drover/tiers.toml` (or the gates) picks the fast tier.
+#2975: in a gatekeeper-wrapped worktree, after those instant rules, `turn done` runs all diff-scoped cheap static gates
+matching `origin/<integration>...HEAD` (skipping `daily` gates from `.drover/tiers.toml` at merge base on normal PRs,
+keeping them on cleanup PRs, and passing `--pr-body` when a gate reads it) under a short per-gate timeout with no heavy
+slot wait. Heavy, compiler, and test gates (such as `rust/clippy`, `rust/complexity`, `rust/dead-code`, `rust/bans`,
+`ts/tsc`, and test suites) never run in `turn done` (#2457). All selected cheap static gates run and any failure refuses
+`DONE_CHECK` with every failed gate's id, findings, and fix hint (no `turn-end`, no check run). A passed `done` asks for
+the head's check (`gates`) and returns at once. The check runs its fast tier first: each `done_checks` entry
+(`[fleet.<n>] done_checks = ["…"]`), else, with the gatekeeper's `local_check`, `fast` from `.drover/tiers.toml` at the
+merge base (#2649) or gatekeeper's done selection (`core/arch` and each lint gate CI would run in its own pack's leg,
+with no `timed` step and no test runner in its run lines, whose `paths` match a changed file). The fast tier runs with
+CI's merge base and PR body, so a line added to a frozen file is red there (#2157). The review starts once the fast tier
+is green while the PR tier still runs; every fast-tier gate runs to completion before a red fast tier skips the PR-tier
+gates and ends the check red, and the lane gets one red-CI fix round naming every failed fast gate before any review
+(#2974). Rollout: a fleet that set `done_checks` only to stand in for the gatekeeper gates drops the line, so
+`.drover/tiers.toml` (or the gates) picks the fast tier.
 
 ## Build output and oversize files (#2155)
 

@@ -3,6 +3,7 @@ use crate::events::Json;
 use crate::forge::words::Local;
 use crate::heavy::Heavy;
 use crate::providers::dialects;
+use crate::runner::Runner;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +40,8 @@ pub struct Policy {
     pub local: Local,
     /// Fleets with `release_by = "orchestrator"`: an orchestrator may cut `patch`/`minor`/`resume`/`abort` on them.
     pub release_fleets: Vec<String>,
+    /// The fleet's heavy kinds, used to keep heavy gatekeeper gates refused by `NO_FULL_GATE`.
+    pub heavy: Option<Heavy>,
 }
 
 /// A design lane's worktree `root` and the folders under it (`crate::design::Recipe`) it may write.
@@ -173,6 +176,7 @@ pub fn policy(
             tracker: rules.local_tracker,
         },
         release_fleets: rules.release_fleets,
+        heavy: rules.heavy.clone(),
     };
     Ok((policy, rules.heavy))
 }
@@ -224,10 +228,11 @@ fn stress(cmd: &str) -> bool {
 
 const FULL_GATE: &str = "REFUSED NO_FULL_GATE";
 
-fn full_gate(cmd: &str, cwd: &str, gates: &[Deny]) -> Option<String> {
+fn full_gate(cmd: &str, cwd: &str, gates: &[Deny], heavy: Option<&Heavy>, r: &dyn Runner) -> Option<String> {
     let mut cwd = cwd.to_string();
     for seg in cmd.split([';', '|', '&', '\n', '(', ')', '`']) {
-        let t: Vec<&str> = seg.split_whitespace().map(|w| w.trim_matches(['"', '\''])).collect();
+        let toks: Vec<String> = seg.split_whitespace().map(|w| w.replace(['"', '\''], "")).collect();
+        let t: Vec<&str> = toks.iter().map(String::as_str).collect();
         if let ["cd" | "pushd", ref args @ ..] = t[..] {
             if let Some(dir) = args.iter().find(|a| !a.starts_with('-')) {
                 cwd = resolve(dir, &cwd);
@@ -250,7 +255,14 @@ fn full_gate(cmd: &str, cwd: &str, gates: &[Deny]) -> Option<String> {
                         && std::fs::read_to_string(at("Cargo.toml"))
                             .is_ok_and(|s| s.lines().any(|l| l.trim() == "[workspace]"))
             }
-            c => !crate::gatekeeper::runs_no_gate(c, &t),
+            c => {
+                let single = crate::gatekeeper::single_check_gate(c, &t).is_some_and(|(wrapper, id)| {
+                    let dir =
+                        crate::gatekeeper::wrapper_repo(wrapper).map_or_else(|| cwd.clone(), |p| resolve(p, &cwd));
+                    crate::gatekeeper::allows_single_gate(r, Path::new(&dir), id, heavy)
+                });
+                !crate::gatekeeper::runs_no_gate(c, &t) && !single
+            }
         };
         if whole {
             return Some(d.reason());
@@ -324,17 +336,22 @@ pub fn call(input: &Value) -> Call {
     Call::Write { files: patched(file) }
 }
 
-/// Some(reason) denies a call; `git` runs git in a dir (its HEAD, its remote).
-pub fn decide(call: &Call, p: &Policy, git: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
-    let cur_branch = |d: &str| git(d, &["rev-parse", "--abbrev-ref", "HEAD"]);
-    let origin = |d: &str| git(d, &["remote", "get-url", "origin"]);
+fn git_out(r: &dyn Runner, d: &str, a: &[&str]) -> Option<String> {
+    crate::runner::ok(r, "git", &[&["-C", d][..], a].concat())
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+/// Some(reason) denies a call; `r` runs git (HEAD, remote) and gatekeeper (`list --json`) when a call needs them.
+pub fn decide(call: &Call, p: &Policy, r: &dyn Runner) -> Option<String> {
+    let origin = |d: &str| git_out(r, d, &["remote", "get-url", "origin"]);
     match call {
         Call::Shell { cmd, cwd } => {
             let leak = p
                 .hygiene
                 .as_ref()
                 .and_then(|c| crate::hygiene::gh_text(c, cmd, cwd, &origin));
-            leak.or_else(|| bash(cmd, cwd, p, &cur_branch))
+            leak.or_else(|| bash(cmd, cwd, p, r))
         }
         Call::Write { files } => files.iter().find_map(|f| write(f, p)),
         Call::Mode => Some(MODE_SWITCH.into()),
@@ -431,7 +448,7 @@ fn shallow_fetch(t: &[&str]) -> Option<String> {
     })
 }
 
-fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
     let bare = dups(&unquote(cmd, true));
     let (gates, plain): (Vec<Deny>, Vec<Deny>) =
         p.deny.iter().cloned().partition(|d| d.reason().starts_with(FULL_GATE));
@@ -441,8 +458,8 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
     if stress(&bare) {
         return Some(HOST_STRESS.into());
     }
-    if let Some(r) = full_gate(&bare, cwd, &gates) {
-        return Some(r);
+    if let Some(d) = full_gate(&bare, cwd, &gates, p.heavy.as_ref(), r) {
+        return Some(d);
     }
     let cmd = &dups(&unquote(cmd, false));
     let mut cwd = cwd.to_string();
@@ -454,8 +471,8 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
     let Some(inner) = wrapped(cmd) else {
         return Some(OPAQUE_SHELL.into());
     };
-    if let Some(r) = inner.iter().find_map(|i| bash(i, &cwd, p, cur_branch)) {
-        return Some(r);
+    if let Some(d) = inner.iter().find_map(|i| bash(i, &cwd, p, r)) {
+        return Some(d);
     }
     let runs = |c: &str| denied(cmd, &[Deny::Cmd(c.into())]).is_some();
     if runs("pgrep") && runs("kill") {
@@ -476,7 +493,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
         }
         let found = local_gh(seg, &t, p.local)
             .or_else(|| gh(&t))
-            .or_else(|| git_push(&t, &cwd, p, cur_branch))
+            .or_else(|| git_push(&t, &cwd, p, r))
             .or_else(|| reviewer_git(&t, p))
             .or_else(|| notes(&t).or_else(|| shallow_fetch(&t)))
             .or_else(|| target_dir(&t, p));
@@ -816,7 +833,9 @@ fn unquote(cmd: &str, args: bool) -> String {
                     |w: &String| matches!(word(w), "if" | "then" | "else" | "do" | "while" | "until" | "{" | "!");
                 let runs = |w: &String| {
                     !keyword(w)
-                        && (WRAPPERS.contains(&word(w)) || ["ssh", "watch", "parallel", "-c"].contains(&word(w)))
+                        && (WRAPPERS.contains(&word(w))
+                            || ["ssh", "watch", "parallel", "-c"].contains(&word(w))
+                            || crate::gatekeeper::is_wrapper(w))
                 };
                 let data = args && words.iter().any(|w| !w.contains('=') && !keyword(w)) && !words.iter().any(runs);
                 let text = text || data;
@@ -1296,11 +1315,12 @@ fn reviewer_git(t: &[&str], p: &Policy) -> Option<String> {
     })
 }
 
-fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+fn git_push(t: &[&str], cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
     let (i, dir) = git_sub(t, cwd)?;
     if t.get(i) != Some(&"push") {
         return None;
     }
+    let cur_branch = |d: &str| git_out(r, d, &["rev-parse", "--abbrev-ref", "HEAD"]);
     let deny = |b: &str| {
         Some(format!(
             "REFUSED PUSH_GATED: pushing to `{b}` is blocked; integration branches change only via `drover merge`"
@@ -1336,11 +1356,11 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Opti
     if pos.len() <= 1 {
         return protected(&cur_branch(&dir)?);
     }
-    for r in pos.iter().skip(1) {
-        let name = if *r == "HEAD" {
+    for refspec in pos.iter().skip(1) {
+        let name = if *refspec == "HEAD" {
             cur_branch(&dir).unwrap_or_default()
         } else {
-            r.to_string()
+            refspec.to_string()
         };
         if let Some(why) = protected(&name) {
             return Some(why);

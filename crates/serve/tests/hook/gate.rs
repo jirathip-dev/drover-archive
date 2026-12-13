@@ -122,3 +122,104 @@ fn a_denial_is_logged_and_a_host_can_drop_the_rule() {
     assert_eq!(run(&host, "host_a", "just check"), "", "a host drops it");
     assert!(refused(&run(&host, "host_a", "just gate")), "the rest stays");
 }
+
+fn write_mock_gatekeeper(ws: &std::path::Path, log: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = ws.join(".gatekeeper");
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = json!({
+        "jobs": [
+            {
+                "leg": "core",
+                "gates": [
+                    {"decision": "run", "gate": {"id": "core/arch", "leg": "core", "budget": 45, "setup": [], "paths": [], "timed": null, "steps": [{"check": "arch"}]}},
+                    {"decision": "run", "gate": {"id": "core/duplication", "leg": "core", "budget": 60, "setup": [], "paths": [], "timed": null, "steps": [{"check": "duplication"}]}},
+                    {"decision": "run", "gate": {"id": "rust/fmt", "leg": "rust", "budget": 10, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "cargo fmt --all --check"}]}},
+                    {"decision": "run", "gate": {"id": "rust/clippy", "leg": "rust", "budget": 180, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "cargo clippy --all-targets"}]}},
+                    {"decision": "run", "gate": {"id": "rust/complexity", "leg": "rust", "budget": 180, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "clippy-complexity"}]}},
+                    {"decision": "run", "gate": {"id": "rust/dead-code", "leg": "rust", "budget": 60, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "machete"}]}},
+                    {"decision": "run", "gate": {"id": "rust/bans", "leg": "rust", "budget": 30, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"check": "banned-apis"}]}},
+                    {"decision": "run", "gate": {"id": "ts/oxlint", "leg": "ts", "budget": 30, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "oxlint"}]}},
+                    {"decision": "run", "gate": {"id": "ts/complexity", "leg": "ts", "budget": 30, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "oxlint-complexity"}]}},
+                    {"decision": "run", "gate": {"id": "ts/knip", "leg": "ts", "budget": 60, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "knip"}]}},
+                    {"decision": "run", "gate": {"id": "ts/tsc", "leg": "ts", "budget": 90, "setup": ["node"], "paths": [], "timed": null, "steps": [{"check": "tsc"}]}},
+                    {"decision": "run", "gate": {"id": "local/test-1", "leg": "local", "budget": 120, "setup": ["rust"], "paths": ["crates/**"], "timed": null, "steps": [{"run": "cargo nextest run -p drover-core"}]}},
+                    {"decision": "run", "gate": {"id": "local/custom-heavy", "leg": "local", "budget": 30, "setup": [], "paths": [], "timed": null, "steps": [{"run": "custom-heavy-tool --check"}]}},
+                    {"decision": {"skip": "ci-only"}, "gate": {"id": "local/ci-only", "leg": "local", "budget": 5, "setup": [], "paths": [], "timed": null, "steps": [{"check": "arch"}]}}
+                ]
+            }
+        ]
+    });
+    let list_path = dir.join("list.json");
+    std::fs::write(&list_path, list.to_string()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ] && [ \"$2\" = \"--json\" ]; then\n  cat '{}'\n  exit 0\nfi\nexit 0\n",
+        log.display(),
+        list_path.display()
+    );
+    let wrapper = dir.join("run");
+    std::fs::write(&wrapper, script).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn single_cheap_static_gatekeeper_runs_are_allowed_and_heavy_or_multi_stay_refused() {
+    let cfg = format!("{CONFIG}\n[fleet.sendmeter.heavy]\ncustom = [\"custom-heavy-tool*\"]\n");
+    let ws = workspace(&cfg);
+    let log = ws.join("gk-calls.log");
+    write_mock_gatekeeper(&ws, &log);
+
+    assert_eq!(run(&ws, "", "git status"), "");
+    assert!(!refused(&run(&ws, "", "cargo test -p drover-core")));
+    assert_eq!(run(&ws, "", "echo './.gatekeeper/run check --gate core/arch'"), "");
+    assert!(
+        !log.exists(),
+        "non-gatekeeper commands must never spawn .gatekeeper/run"
+    );
+
+    for cmd in [
+        "./.gatekeeper/run check --gate core/arch",
+        "./.gatekeeper/run check --gate core/duplication",
+        "./.gatekeeper/run check --gate ts/oxlint",
+        "./.gatekeeper/run check --gate ts/complexity",
+        "./.gatekeeper/run check --gate ts/knip",
+        "./.gatekeeper/run check --gate rust/fmt",
+        "./.gatekeeper/run check --gate=core/arch",
+        "./.gatekeeper/run check --gate 'core/arch'",
+        "./.gatekeeper/run check --gate=\"core/arch\"",
+        "./.gatekeeper/run check --gate core/arch --base origin/staging",
+        "./.gatekeeper/run check --base=origin/staging --gate=rust/fmt",
+        "./.gatekeeper/run check --gate core/arch > out.log",
+    ] {
+        assert_eq!(run(&ws, "", cmd), "", "{cmd} should be allowed");
+    }
+
+    for cmd in [
+        "./.gatekeeper/run check",
+        "./.gatekeeper/run rust/clippy",
+        "./.gatekeeper/run core/arch",
+        "./.gatekeeper/run check --gate rust/clippy",
+        "./.gatekeeper/run check --gate rust/complexity",
+        "./.gatekeeper/run check --gate rust/dead-code",
+        "./.gatekeeper/run check --gate rust/bans",
+        "./.gatekeeper/run check --gate ts/tsc",
+        "./.gatekeeper/run check --gate local/test-1",
+        "./.gatekeeper/run check --gate local/custom-heavy",
+        "./.gatekeeper/run check --gate local/ci-only",
+        "./.gatekeeper/run check --gate unknown/gate",
+        "./.gatekeeper/run check --gate core/arch --all",
+        "./.gatekeeper/run check --gate core/arch --nightly",
+        "./.gatekeeper/run check --gate core/arch --ci",
+        "./.gatekeeper/run check --gate core/arch --gate rust/fmt",
+        "./.gatekeeper/run check --gate=core/arch --gate=rust/fmt",
+        "./.gatekeeper/run check --gate ''",
+        "./.gatekeeper/run check --gate core/arch && ./.gatekeeper/run check --gate rust/clippy",
+    ] {
+        let out = run(&ws, "", cmd);
+        assert!(refused(&out), "{cmd} must be refused: {out}");
+    }
+
+    let bare_ws = workspace(CONFIG);
+    let out = run(&bare_ws, "", "./.gatekeeper/run check --gate core/arch");
+    assert!(refused(&out), "missing .gatekeeper/run must fail closed: {out}");
+}
