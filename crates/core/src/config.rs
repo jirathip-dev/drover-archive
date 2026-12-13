@@ -380,6 +380,9 @@ pub struct Fleet {
     pub forge_path: Option<String>,
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
+    /// Who may run `drover release` for this fleet: `owner` (default) or `orchestrator` (`patch`/`minor`/`resume`/`abort`; `major` and `--force` stay owner-only).
+    #[serde(default)]
+    pub release_by: ReleaseBy,
     pub local_check: Option<String>,
     /// Run daily sweeps and nightly/coverage gates locally on the main host (default `true`); `false` when external CI (GitLab or Azure DevOps) runs nightly.
     #[serde(default = "yes")]
@@ -572,6 +575,15 @@ pub enum ForgeKind {
     #[default]
     Github,
     Local,
+}
+
+/// `[fleet.<n>] release_by`: who may run `drover release` without a run card.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseBy {
+    #[default]
+    Owner,
+    Orchestrator,
 }
 
 fn jobs(name: &str, all: &BTreeMap<String, toml::Table>, f: &Fleet) -> Result<BTreeMap<String, crate::jobs::Job>> {
@@ -949,6 +961,7 @@ pub struct Limits {
     pub mirror_push_secs: u64,
     pub mirror_ci_poll_secs: u64,
     pub desk_triage_cap: u32,
+    pub release_wait_secs: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -1131,6 +1144,7 @@ impl Default for Limits {
             mirror_push_secs: 1800,
             mirror_ci_poll_secs: 300,
             desk_triage_cap: 2,
+            release_wait_secs: 1800,
         }
     }
 }

@@ -7,3 +7,5 @@ mod local;
 mod pipeline;
 #[path = "promote.rs"]
 mod promote;
+#[path = "release.rs"]
+mod release;

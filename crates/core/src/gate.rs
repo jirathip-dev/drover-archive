@@ -515,7 +515,20 @@ fn verdict(
     let evs = working(&ctx.state)?;
     let told =
         |e: &Event| e.is("needs-human", fleet, issue) && e.str("code") == Some("STUCK") && e.str("sha") == Some(&head);
-    if let Some(why) = stuck(&evs, (fleet, issue), stage).filter(|_| !pass && !evs.iter().any(told)) {
+    if !pass && crate::cut::state::is_bump_issue(&evs, fleet, issue) {
+        let from_ci_file = Path::new(file)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("ci-") || n.starts_with("premerge-"));
+        let code = if from_ci_file { "CI_RED" } else { "REV_FAIL" };
+        let why = body
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("bump PR failed gate");
+        crate::cut::promote::on_bump_fail(ctx, cfg, r, out, fleet, issue, code, why)?;
+    } else if let Some(why) = stuck(&evs, (fleet, issue), stage).filter(|_| !pass && !evs.iter().any(told)) {
         let d = json!({"code": "STUCK", "reason": format!("stuck: {why}"), "sha": head, "findings": body});
         crate::thread::route::needs_human(ctx, cfg, r, fleet, issue, d)?;
         writeln!(out, "stuck → needs-human: {why}")?;
@@ -1571,6 +1584,9 @@ fn merged(
     if let Err(e) = crate::epic::settle(ctx, cfg, r, out, fleet) {
         writeln!(out, "epics: {e:#}")?;
     }
+    if let Err(e) = crate::cut::promote::advance(ctx, cfg, r, out, fleet) {
+        writeln!(out, "release: {e:#}")?;
+    }
     if !missing.is_empty() {
         bail!("left open: {}", missing.join("; "));
     }
@@ -1677,6 +1693,12 @@ pub fn needs_human(
     op: &str,
     (spawn, by, why): (bool, &str, Option<&str>),
 ) -> Result<()> {
+    if op == "extend" && crate::cut::state::is_bump_issue(&working(&ctx.state)?, fleet, n) {
+        return refused(
+            "RELEASE_USE_RESUME",
+            format!("{fleet}#{n} is a release bump PR: fix and run `drover release {fleet} resume`, never `extend`"),
+        );
+    }
     let state = held(ctx, fleet, n)?;
     let state = state.as_str();
     match op {

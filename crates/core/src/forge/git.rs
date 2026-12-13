@@ -471,6 +471,12 @@ pub(crate) fn clone_branch(r: &dyn Runner, src: &Path, dst: &Path, branch: &str)
     ok(r, "clone-branch", &a).map(drop)
 }
 
+pub(crate) fn clone_no_checkout(r: &dyn Runner, src: &Path, dst: &Path) -> Result<(), GitError> {
+    let (s, d) = (src.to_string_lossy(), dst.to_string_lossy());
+    let a = ["clone", "-q", "--no-tags", "--no-checkout", s.as_ref(), d.as_ref()];
+    ok(r, "clone-no-checkout", &a).map(drop)
+}
+
 /// `refspec` fetched from `remote` into `FETCH_HEAD`.
 pub fn fetch(r: &dyn Runner, dir: &Path, remote: &str, refspec: &str) -> Result<(), GitError> {
     ok_in(r, "fetch", dir, &["fetch", "-q", remote, refspec]).map(drop)
@@ -572,6 +578,56 @@ pub(crate) fn push_main(
     }
     a.extend([target, &spec]);
     ok_in(r, "push-main", dir, &a).map(drop)
+}
+
+pub(crate) fn push_delete_branch(r: &dyn Runner, dir: &Path, target: &str, branch: &str) -> Result<(), GitError> {
+    let spec = format!(":refs/heads/{branch}");
+    ok_in(r, "push-delete-branch", dir, &["push", "-q", target, &spec]).map(drop)
+}
+
+pub(crate) fn stage_all(r: &dyn Runner, dir: &Path) -> Result<(), GitError> {
+    ok_in(r, "stage-all", dir, &["add", "-A"]).map(drop)
+}
+
+pub(crate) fn checkout_new_branch(r: &dyn Runner, dir: &Path, branch: &str, start: &str) -> Result<(), GitError> {
+    ok_in(r, "checkout-branch", dir, &["checkout", "-q", "-b", branch, start]).map(drop)
+}
+
+pub(crate) fn annotated_tag_push(
+    r: &dyn Runner,
+    dir: &Path,
+    target: &str,
+    tag: &str,
+    sha: &str,
+    now: u64,
+    message: &str,
+) -> Result<(), GitError> {
+    let body =
+        format!("object {sha}\ntype commit\ntag {tag}\ntagger drover <drover@localhost> {now} +0000\n\n{message}\n");
+    let tag_oid = oid("mktag", &ok_in_stdin(r, "mktag", dir, &["mktag"], &body)?)?;
+    let spec = format!("{}:refs/tags/{tag}", tag_oid.as_str());
+    ok_in(r, "push-tag", dir, &["push", "-q", target, &spec]).map(drop)
+}
+
+pub(crate) fn write_tree(r: &dyn Runner, dir: &Path) -> Result<Oid, GitError> {
+    oid("write-tree", &ok_in(r, "write-tree", dir, &["write-tree"])?)
+}
+
+pub(crate) fn commit_tree_merge(
+    r: &dyn Runner,
+    dir: &Path,
+    tree: &str,
+    parents: (&str, &str),
+    msg: &str,
+) -> Result<Oid, GitError> {
+    let mut a = Ident::Drover.args().to_vec();
+    a.extend(["commit-tree", tree, "-p", parents.0, "-p", parents.1, "-m", msg]);
+    oid("commit-tree", &ok_in(r, "commit-tree", dir, &a)?)
+}
+
+pub(crate) fn push_oid(r: &dyn Runner, dir: &Path, target: &str, sha: &str, branch: &str) -> Result<(), GitError> {
+    let spec = format!("{sha}:refs/heads/{branch}");
+    ok_in(r, "push-oid", dir, &["push", "-q", target, &spec]).map(drop)
 }
 
 pub(crate) fn remote_get_url(r: &dyn Runner, dir: &Path, name: &str) -> Result<String, GitError> {

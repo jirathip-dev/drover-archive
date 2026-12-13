@@ -1416,13 +1416,21 @@ fn pass(
     if !updated {
         catch_up(ctx, cfg, r, out, fleet)?;
     }
+    post_pass(ctx, cfg, r, out, fleet);
+    Ok(())
+}
+
+fn post_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
     failed(ext_closed(ctx, cfg, r, out, fleet), out, fleet, "blockers");
     if KICK.get().is_none() {
-        if let Err(e) = crate::land::watch(ctx, cfg, r, out, fleet) {
-            writeln!(out, "{fleet} land: {e:#}")?;
-        }
+        failed(crate::land::watch(ctx, cfg, r, out, fleet), out, fleet, "land");
+        failed(
+            crate::cut::promote::advance(ctx, cfg, r, out, fleet),
+            out,
+            fleet,
+            "release",
+        );
     }
-    Ok(())
 }
 
 fn no_proof(
@@ -1624,6 +1632,19 @@ pub(crate) fn update_lane(
     fleet: &str,
     issue: u64,
 ) -> Result<Code> {
+    if crate::cut::state::is_bump_issue(ev, fleet, issue) {
+        crate::cut::promote::on_bump_fail(
+            ctx,
+            cfg,
+            r,
+            out,
+            fleet,
+            issue,
+            "CONFLICT",
+            "bump PR conflicts with integration branch",
+        )?;
+        return Ok(None);
+    }
     let p = cfg.fleet(fleet)?.flow();
     let b = p
         .next(p.gate(), "conflict")

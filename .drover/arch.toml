@@ -779,3 +779,29 @@ reason = "#2572: no enforcing module reads policy text, so no file lifts a hard 
 pattern = "launchctl bootstrap"
 paths = ["crates/*/src/**"]
 reason = "#1567, #1676: a job is loaded by farrier-service, and its fix line is Service::commands"
+
+[[ban]]
+pattern = "Runner"
+paths = ["crates/core/src/cut/version.rs", "crates/core/src/cut/spec.rs", "crates/core/src/cut/bump.rs", "crates/core/src/cut/changelog.rs", "crates/core/src/cut/state.rs"]
+reason = "#2897: version math, release spec, file bumpers, changelog and release state fold are pure"
+
+[[ban]]
+pattern = "crate::events"
+paths = ["crates/core/src/cut/version.rs", "crates/core/src/cut/spec.rs", "crates/core/src/cut/bump.rs", "crates/core/src/cut/changelog.rs", "crates/core/src/cut/lock.rs"]
+reason = "#2897: only cut.rs and cut::promote emit cut lifecycle events"
+
+[[ban]]
+pattern = "cut-started"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/cut.rs", "crates/core/src/cut/state.rs", "crates/core/src/events.rs"]
+reason = "#2897: only cut emits or folds cut lifecycle events; callers ask cut::state"
+
+[[ban]]
+pattern = "policy::"
+paths = ["crates/core/src/cut.rs", "crates/core/src/cut/**"]
+reason = "#2572, #2897: release permissions come from fleet.toml release_by, never policy text"
+
+[[ban]]
+pattern = "update-ref"
+paths = ["crates/core/src/cut.rs", "crates/core/src/cut/**", "crates/core/src/promote.rs"]
+reason = "#2787, #2897: main promotion and version tags always go through git push so pre-receive guards run"

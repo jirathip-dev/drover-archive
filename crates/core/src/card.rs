@@ -91,10 +91,12 @@ pub fn forbidden(cmd: &str) -> Option<&'static str> {
         matches!(b, "drover" | "herdsman" | "fleet")
     });
     let force_promote = cli && has("promote") && any(&|x| x == "--force" || x.starts_with("--force="));
+    let force_release = cli && has("release") && any(&|x| x == "--force" || x.starts_with("--force="));
     if (del && any(&|x| x.contains("protection") || x.contains("rulesets")))
         || has("--no-verify")
         || (has("drover") && has("timer") && has("remove"))
         || force_promote
+        || force_release
     {
         return Some("turns off branch protection or drover's gates");
     }

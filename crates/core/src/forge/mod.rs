@@ -35,6 +35,7 @@ pub trait Forge {
     fn pr_edit_body(&self, pr: &str, body: &str) -> Result<()>;
     fn pr_label(&self, pr: &str, add: bool, label: &str) -> Result<()>;
     fn pr_ready(&self, pr: &str) -> Result<()>;
+    fn pr_close(&self, pr: &str) -> Result<()>;
     fn merge(&self, pr: &str, flags: &[&str]) -> Result<()>;
     fn branch_head(&self, branch: &str) -> Result<String>;
     fn checks(&self, sha: &str) -> Result<Value>;

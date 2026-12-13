@@ -24,7 +24,7 @@ pub(crate) fn alertable(events: &[Event]) -> Vec<IssueState> {
 
 pub(crate) fn laneless(log: &Log, s: &IssueState) -> bool {
     let fix = s.state.starts_with("fix") && !log.blockers(&s.fleet, s.issue).is_empty();
-    fix || crate::design::impl_held(log.all, s).is_some()
+    fix || s.state == "bump" || crate::design::impl_held(log.all, s).is_some()
 }
 
 pub(super) fn pass(

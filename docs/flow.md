@@ -107,6 +107,23 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `lane-ended` | done, asleep | up, loaded | | none, FAIL | none | none | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane ended its turn with no report |
 | `lane-lost` | exited, gone | up, loaded | | none, FAIL | none | none, working | | respawn | drive | `act_minutes` |  |  |  | the lane is gone: respawn it |
 
+### `bump` (file `bump`) · reads pr, verdict, fast · in flight
+
+| id | pr | verdict | fast | do | owner | timeout | then | esc | to | say |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `merged-outside` | merged | | | record-merge | drive | `act_minutes` |  |  | merged | bump PR merged outside drover: record it |
+| `pr-closed` | closed | | | raise-card | drive | `act_minutes` |  | owner | needs-human | bump PR closed outside drover: abort or restart release |
+| `reviewed-here` | none, open, pending, red, green, conflicting | written, PASS, refused, verify | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at bump: reconcile |
+| `no-pr` | none | none, FAIL | | raise-card | drive | `act_minutes` |  | owner | needs-human | bump PR missing: check release status |
+| `conflicting` | conflicting | none, FAIL | | raise-card | drive | `act_minutes` |  | owner | needs-human | bump PR conflicts with integration: run drover release resume |
+| `ci-red` | red | none, FAIL | | ci-fail | drive | `act_minutes` |  |  | needs-human | bump PR CI red: retry flakes, then halt release without an impl lane |
+| `ci-not-started` | open | none, FAIL | | wait | ci | `ci_start_minutes` | spawn-check |  | review | bump PR has no checks yet: review once ci_start_minutes pass |
+| `waiting-ci` | pending | none, FAIL | none, pending | wait | ci | `ci_stuck_minutes` |  |  | review, needs-human | bump PR waiting CI: review once green, halt once red |
+| `fast-green` | pending | none | green | spawn-check | drive | `act_minutes` |  |  | review | bump PR fast tier green: review starts while full tier runs |
+| `fast-green-recheck` | pending | FAIL | green | respawn-check | drive | `act_minutes` |  |  | review | resumed bump PR fast tier green at same head: review again |
+| `pushed` | green | none | | spawn-check | drive | `act_minutes` |  |  | review | bump PR CI green: review starts |
+| `recheck` | green | FAIL | | respawn-check | drive | `act_minutes` |  |  | review | resumed bump PR CI green at same head: review again |
+
 ### `design-review` (file `design-review`) · reads ask
 
 | id | ask | do | owner | timeout | then | esc | to | say |

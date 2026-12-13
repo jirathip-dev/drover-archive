@@ -614,6 +614,19 @@ impl Forge for LocalForge<'_> {
         self.find(pr).map(drop)
     }
 
+    fn pr_close(&self, pr: &str) -> Result<()> {
+        let p = self.find(pr)?;
+        if p.state == "CLOSED" {
+            return Ok(());
+        }
+        let now = self.now;
+        self.change(p.number, |x| {
+            x.state = "CLOSED".into();
+            x.closed = Some(now);
+        })
+        .map(drop)
+    }
+
     fn merge(&self, pr: &str, flags: &[&str]) -> Result<()> {
         self.land(pr, &self::flags(flags)?)
     }

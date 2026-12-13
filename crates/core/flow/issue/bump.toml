@@ -1,0 +1,117 @@
+flow = "issue"
+states = ["bump"]
+reads = ["pr", "verdict", "fast"]
+ignores = ["lane", "host", "ask", "turn"]
+in_flight = true
+
+[[row]]
+id = "merged-outside"
+when = { pr = ["merged"], verdict = "*", fast = "*" }
+do = "record-merge"
+owner = "drive"
+timeout = "act_minutes"
+to = ["merged"]
+say = "bump PR merged outside drover: record it"
+
+[[row]]
+id = "pr-closed"
+when = { pr = ["closed"], verdict = "*", fast = "*" }
+do = "raise-card"
+owner = "drive"
+timeout = "act_minutes"
+escalate = "owner"
+to = ["needs-human"]
+say = "bump PR closed outside drover: abort or restart release"
+
+[[row]]
+id = "reviewed-here"
+when = { pr = ["none", "open", "pending", "red", "green", "conflicting"], verdict = ["written", "PASS", "refused", "verify"], fast = "*" }
+do = "reconcile"
+owner = "drive"
+timeout = "act_minutes"
+escalate = "orchestrator"
+say = "a verdict at bump: reconcile"
+
+[[row]]
+id = "no-pr"
+when = { pr = ["none"], verdict = ["none", "FAIL"], fast = "*" }
+do = "raise-card"
+owner = "drive"
+timeout = "act_minutes"
+escalate = "owner"
+to = ["needs-human"]
+say = "bump PR missing: check release status"
+
+[[row]]
+id = "conflicting"
+when = { pr = ["conflicting"], verdict = ["none", "FAIL"], fast = "*" }
+do = "raise-card"
+owner = "drive"
+timeout = "act_minutes"
+escalate = "owner"
+to = ["needs-human"]
+say = "bump PR conflicts with integration: run drover release resume"
+
+[[row]]
+id = "ci-red"
+when = { pr = ["red"], verdict = ["none", "FAIL"], fast = "*" }
+do = "ci-fail"
+owner = "drive"
+timeout = "act_minutes"
+to = ["needs-human"]
+say = "bump PR CI red: retry flakes, then halt release without an impl lane"
+
+[[row]]
+id = "ci-not-started"
+when = { pr = ["open"], verdict = ["none", "FAIL"], fast = "*" }
+do = "wait"
+then = ["spawn-check"]
+owner = "ci"
+timeout = "ci_start_minutes"
+to = ["review"]
+say = "bump PR has no checks yet: review once ci_start_minutes pass"
+
+[[row]]
+id = "waiting-ci"
+when = { pr = ["pending"], verdict = ["none", "FAIL"], fast = ["none", "pending"] }
+do = "wait"
+owner = "ci"
+timeout = "ci_stuck_minutes"
+to = ["review", "needs-human"]
+say = "bump PR waiting CI: review once green, halt once red"
+
+[[row]]
+id = "fast-green"
+when = { pr = ["pending"], verdict = ["none"], fast = ["green"] }
+do = "spawn-check"
+owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "bump PR fast tier green: review starts while full tier runs"
+
+[[row]]
+id = "fast-green-recheck"
+when = { pr = ["pending"], verdict = ["FAIL"], fast = ["green"] }
+do = "respawn-check"
+owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "resumed bump PR fast tier green at same head: review again"
+
+[[row]]
+id = "pushed"
+when = { pr = ["green"], verdict = ["none"], fast = "*" }
+do = "spawn-check"
+owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "bump PR CI green: review starts"
+
+[[row]]
+id = "recheck"
+when = { pr = ["green"], verdict = ["FAIL"], fast = "*" }
+do = "respawn-check"
+owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "resumed bump PR CI green at same head: review again"

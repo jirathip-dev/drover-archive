@@ -1,0 +1,1 @@
+- RELEASE_USE_RESUME: release (#2897): automated release bump issues do not use `drover extend`; use `drover release <fleet> resume` or `drover release <fleet> abort`

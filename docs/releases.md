@@ -354,3 +354,82 @@ newest ended scheduled run on the integration branch:
   nights holds every other queued issue's first start (`sweep-red`), as a cleanup issue does.
 - `drover integration <fleet> nightly` prints each mirror's last scheduled run, green or red, with its link and the
   open issue; it exits 0, so the `nightly` job files nothing for such a fleet.
+
+## Cutting a release (`drover release`, #2897)
+
+`drover release <fleet> patch|minor|major [--dry-run] [--wait] [--timeout <secs>]` computes the next SemVer version from
+the highest `vX.Y.Z` tag (ignoring `build-*` and pre-release tags; `0.0.0` when untagged), writes a single bump commit on
+`release/vX.Y.Z`, opens a bump PR against the fleet's integration branch (`staging`), runs it through the normal CI and
+review gates (no `impl` lane is ever spawned), promotes `staging` -> `main` through the guarded promotion path
+(`drover promote`'s checks, `pre-receive` hook, and `promoted` event), creates and pushes annotated tag `vX.Y.Z` on
+`main`, triggers release pipelines, and pushes mirrors once `main` and the tag are both in place.
+
+Subcommands:
+
+- `drover release <fleet> patch|minor|major [--dry-run] [--wait] [--timeout <secs>]` — start a release cut (or preview
+  version, targets, changelog, and lockfiles with `--dry-run`).
+- `drover release <fleet> status [--json]` — inspect the active release's phase, bump PR, merge sha, or failure step.
+- `drover release <fleet> resume [--force --reason "<why>"] [--wait] [--timeout <secs>]` — continue a halted release from
+  its failing step: re-triggers gates after a red check/verdict or manual fix, auto-merges `staging` on pure bump-only
+  conflicts (refusing `MANUAL_CONFLICT` if manual commits were pushed), or retries guarded promotion and tagging.
+- `drover release <fleet> abort [--reason "<why>"]` — close the bump PR and delete `release/vX.Y.Z` before merge
+  (refused `ALREADY_MERGED` once merged).
+
+Permissions (`[fleet.<name>] release_by`):
+
+- `release_by = "owner"` (default): only the owner may run `patch|minor|major|resume|abort`.
+- `release_by = "orchestrator"`: an orchestrator may run `patch`, `minor`, `resume` (without `--force`), and `abort`
+  when the fleet is not paused or held. `major` and `resume --force --reason` remain owner-only, and worker lanes are
+  always refused (`OWNER_ONLY`). `status` and `--dry-run` are read-only.
+
+### `.drover/release.toml`
+
+Optional per-repo manifest on the integration branch. Unknown fields (including inside `[[target]]` and `[changelog]`)
+and paths outside the repo root are refused (`SPEC_INVALID`).
+
+```toml
+tag_prefix = "v"      # default "v"
+lockfile = "auto"     # "auto" | "cargo" | "npm" | "pnpm" | "yarn" | "none"
+
+[[target]]
+kind = "cargo"        # "cargo" | "package-json" | "plist" | "xcconfig" | "pattern"
+path = "Cargo.toml"   # default "Cargo.toml"; bumps workspace/package + internal dependency versions
+
+[[target]]
+kind = "package-json"
+path = "web/package.json" # default "package.json"; bumps workspace packages and internal deps (skips workspace:*)
+
+[[target]]
+kind = "plist"
+path = "App/Info.plist"
+key = "CFBundleShortVersionString" # default "CFBundleShortVersionString"
+
+[[target]]
+kind = "xcconfig"
+path = "Config/Version.xcconfig"
+key = "MARKETING_VERSION" # default "MARKETING_VERSION"
+
+[[target]]
+kind = "pattern"
+path = "src/version.txt"
+match = "VERSION = {version}" # literal template; matches exact count
+count = 1             # default 1
+
+[changelog]           # optional
+path = "CHANGELOG.md" # default "CHANGELOG.md"
+unreleased = "## [Unreleased]" # default "## [Unreleased]"
+section = "## [{version}] - {date}" # default "## [{version}] - {date}"
+require_notes = false # when false and Unreleased is empty, synthesizes bullets from git commits
+```
+
+Defaults when `.drover/release.toml` is absent:
+
+- Root `Cargo.toml` -> `kind = "cargo"`, `path = "Cargo.toml"`, `lockfile = "auto"` (refreshes `Cargo.lock` via
+  `cargo update --workspace --offline` when present).
+- Root `package.json` -> `kind = "package-json"`, `path = "package.json"`, `lockfile = "auto"` (refreshes
+  `pnpm-lock.yaml` / `package-lock.json` / `yarn.lock` next to bumped targets when present).
+- Both present -> both targets in order; root `CHANGELOG.md` is added automatically only when it contains a
+  `## [Unreleased]` or `## Unreleased` heading.
+- Neither present -> refused `NO_RELEASE_CONFIG`.
+
+

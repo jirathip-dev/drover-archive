@@ -1,0 +1,1 @@
+- NO_RELEASE_CONFIG: release (#2897): no `.drover/release.toml` was found and no Cargo or npm manifest could be auto-detected at the repo root; add `.drover/release.toml` listing the version targets

@@ -509,4 +509,8 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "desk_triage_cap",
         "orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off)",
     ),
+    (
+        "release_wait_secs",
+        "a `drover release` subcommand with `--wait` polls this many seconds for the bump PR to land, promote and tag before timing out",
+    ),
 ];

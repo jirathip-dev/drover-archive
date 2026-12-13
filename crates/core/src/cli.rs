@@ -342,6 +342,10 @@ enum Cmd {
     )]
     Promote(crate::promote::Args),
     #[command(
+        about = "Cut a release: bump manifest versions, lockfile and changelog via a gated bump PR, promote integration to main, and tag vX.Y.Z"
+    )]
+    Release(crate::cut::Args),
+    #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
@@ -1862,6 +1866,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Backup(a) => return crate::backup::cli(ctx, &cfg, r, out, a),
                 Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Promote(a) => return crate::promote::cli(ctx, &cfg, r, out, &a),
+                Cmd::Release(a) => return crate::cut::cli(ctx, &cfg, r, out, a),
                 Cmd::Pr {
                     cmd: None,
                     fleet: Some(fleet),
@@ -1875,17 +1880,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     until,
                     timeout,
                 } => {
-                    let branch = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
-                    return gh::wait(
-                        ctx,
-                        r,
-                        out,
-                        cfg.fleet(&fleet)?,
-                        (&fleet, issue),
-                        &branch,
-                        until,
-                        timeout,
-                    );
+                    let b = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
+                    return gh::wait(ctx, r, out, cfg.fleet(&fleet)?, (&fleet, issue), &b, until, timeout);
                 }
                 Cmd::Queue { fleet, cmd } => queue_cmd(ctx, &cfg, r, out, &fleet, cmd, None)?,
                 _ => unreachable!(),

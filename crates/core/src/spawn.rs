@@ -329,6 +329,14 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
                 format!("{fleet}#{issue} is an open epic's parent: drover never builds it"),
             );
         }
+        if crate::cut::state::is_bump_issue(&ev, fleet, issue) && !f.flow().is_check(role) {
+            return refused(
+                "RELEASE_NO_IMPL",
+                format!(
+                    "{fleet}#{issue} is a release bump PR: never spawn `{role}`; fix and run `drover release {fleet} resume`"
+                ),
+            );
+        }
         let impl_branch = crate::gate::branch_of(st.as_ref(), issue);
         let (agent, branch, base, head) = if f.family(role) == "rev" {
             let rounds = st.as_ref().and_then(|s| s.stage_rounds.get(f.flow().stage_of(role)));

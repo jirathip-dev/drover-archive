@@ -131,7 +131,7 @@ impl Effects for Fx<'_> {
 
     fn ci_fail(&mut self, s: &IssueState) -> Result<Option<&'static str>> {
         let pr = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
-        let gone = s.state == "ready";
+        let gone = matches!(s.state.as_str(), "ready" | "bump");
         let at = (self.events, self.agents);
         super::ci_red::ci_red(
             self.ctx,

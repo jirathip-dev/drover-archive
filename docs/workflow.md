@@ -12,6 +12,7 @@ stateDiagram-v2
     state "design" as design
     state "design-review" as design_review
     state "impl" as impl
+    state "bump" as bump
     state "review(n)" as review
     state "fix(n)" as fix
     state "ready" as ready
@@ -32,6 +33,9 @@ stateDiagram-v2
     impl --> review : pushed, fast-green, waiting-ci, ci-not-started, no-change
     impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
+    bump --> merged : merged-outside
+    bump --> needs_human : pr-closed, no-pr, conflicting, ci-red, waiting-ci
+    bump --> review : ci-not-started, waiting-ci, fast-green, fast-green-recheck, pushed, recheck
     review --> merged : merged-outside
     review --> needs_human : pr-closed, record
     review --> ready : record
@@ -199,6 +203,7 @@ flowchart TD
     other -.- k_backup_age_minutes(["backup_age_minutes = 10"])
     other -.- k_backup_restore_minutes(["backup_restore_minutes = 30"])
     other -.- k_backup_vacuum_secs(["backup_vacuum_secs = 30"])
+    other -.- k_release_wait_secs(["release_wait_secs = 1800"])
 ```
 
 ## History baseline

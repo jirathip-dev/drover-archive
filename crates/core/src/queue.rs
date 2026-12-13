@@ -402,9 +402,9 @@ pub fn occupies(events: &[Event], st: &States, s: &IssueState) -> bool {
     in_flight(&s.state) && !stuck(events, st, s)
 }
 
-/// In flight: a live impl/fix lane, or at review/ready.
+/// In flight: a live impl/fix lane, a release bump PR, or at review/ready.
 pub fn in_flight(state: &str) -> bool {
-    state == "impl" || state.starts_with("fix") || state.starts_with("review") || state == "ready"
+    state == "impl" || state == "bump" || state.starts_with("fix") || state.starts_with("review") || state == "ready"
 }
 
 /// `n` waits for a slot in group `g`: its last `serial-held` / `serial-slot` there is a hold.
