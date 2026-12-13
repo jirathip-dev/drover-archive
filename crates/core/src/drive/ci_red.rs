@@ -96,7 +96,7 @@ pub(super) fn ci_red(
         return Ok(());
     }
     if pushed {
-        let reds = gh::reds(&gh::required(pr.at("statusCheckRollup"), &f.required_checks));
+        let reds = gh::red_checks(pr.at("statusCheckRollup"), &f.required_checks);
         let checks: Vec<&str> = reds.iter().map(|c| c.name.as_str()).collect();
         writeln!(out, "{fleet} #{n} ci-red-fix at {head:.7}: {}", checks.join(", "))?;
         let d = json!({"sha": head, "checks": checks});

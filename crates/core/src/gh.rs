@@ -522,7 +522,7 @@ pub fn not_green(rollup: &Value) -> Option<String> {
     Some(format!("check `{}` is {}", check_name(c), check_state(c)))
 }
 
-/// The head's fast tier from the rollup's parts marked `"tier": "fast"`: none, failed, green, else pending.
+/// The head's fast tier from the rollup's parts marked `"tier": "fast"`: none, pending while any runs, failed once all finish with a failure, else green.
 pub fn fast(rollup: &Value) -> &'static str {
     let fast = |c: &&Value| c["tier"] == "fast";
     let st: Vec<_> = rollup
@@ -534,6 +534,7 @@ pub fn fast(rollup: &Value) -> &'static str {
         .collect();
     match () {
         () if st.is_empty() => "none",
+        () if st.contains(&"pending") => "pending",
         () if st.contains(&"failed") => "failed",
         () if st.iter().all(|s| *s == "green") => "green",
         () => "pending",
@@ -544,9 +545,13 @@ pub(crate) fn starts_review(ci: &str, rollup: &Value) -> bool {
     ci == "green" || ci == "pending" && fast(rollup) == "green"
 }
 
-/// The rollup: failed if any check failed, pending while any runs (or none reported yet).
+/// The rollup: pending while any fast-tier check runs, failed if any check failed, pending while any runs (or none reported yet).
 pub fn ci(rollup: &Value) -> &'static str {
-    let st: Vec<_> = rollup.as_array().into_iter().flatten().map(check_state).collect();
+    let items: Vec<&Value> = rollup.as_array().into_iter().flatten().collect();
+    if items.iter().any(|c| c["tier"] == "fast" && check_state(c) == "pending") {
+        return "pending";
+    }
+    let st: Vec<_> = items.into_iter().map(check_state).collect();
     if st.contains(&"failed") {
         "failed"
     } else if st.is_empty() || st.iter().any(|s| *s != "green") {
@@ -751,6 +756,7 @@ pub fn unstick(
 }
 
 /// A failed check: its name, its Actions run (none for a commit status) and when it completed.
+#[derive(Clone)]
 pub struct Red {
     pub name: String,
     pub run: Option<String>,
@@ -772,6 +778,29 @@ pub fn reds(checks: &Value) -> Vec<Red> {
                 .flatten(),
         })
         .collect()
+}
+
+fn local_red_parts(rollup: &Value) -> Vec<Red> {
+    reds(&required(rollup, &[]))
+        .into_iter()
+        .filter(|c| c.name != crate::forge::checks::NAME && c.log.as_deref().is_some_and(|p| !p.is_empty()))
+        .collect()
+}
+
+pub(crate) fn red_checks(rollup: &Value, req: &[String]) -> Vec<Red> {
+    let local = local_red_parts(rollup);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for c in reds(&required(rollup, req)) {
+        let expand = c.name == crate::forge::checks::NAME && c.log.is_some() && !local.is_empty();
+        let items = if expand { local.clone() } else { vec![c] };
+        for item in items {
+            if seen.insert(item.name.clone()) {
+                out.push(item);
+            }
+        }
+    }
+    out
 }
 
 fn reruns<'a>(ev: &'a [Event], (fleet, n): (&'a str, Option<u64>), head: &'a str) -> impl Iterator<Item = &'a Event> {
@@ -937,7 +966,7 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
     if !twice.is_empty() {
         what += &format!("; failed again after its re-run: `{}`", twice.join("`, `"));
     }
-    let mut reds = reds(&checks);
+    let mut reds = red_checks(&pr["statusCheckRollup"], &f.required_checks);
     if reds.is_empty() {
         reds.push(Red {
             name: "CI".into(),

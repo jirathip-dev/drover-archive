@@ -351,7 +351,7 @@ pub fn pr(pr: &serde_json::Value, required: &[String], strict: bool) -> (Pr, Str
     )
 }
 
-/// The head's fast tier, as the PR cache's rollup holds its parts: none, pending (a red part ends the run, so the PR reads red) or green.
+/// The head's fast tier, as the PR cache's rollup holds its parts: none, pending (every fast part finishes before a red fast tier ends the run, skipping PR parts) or green.
 pub fn fast(pr: &serde_json::Value) -> (Fast, String) {
     let v = match crate::gh::fast(pr.at("statusCheckRollup")) {
         "none" => Fast::None,

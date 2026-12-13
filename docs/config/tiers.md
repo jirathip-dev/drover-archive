@@ -108,6 +108,6 @@ Key properties of this shape:
 
 - **Fast PR loop:** PR gates run only `when = "pr"` checks (formatting, lint, types, fast unit/property tests, path-scoped Kani `[law]` proofs). Heavy coverage, soak, perf, and full browser matrices never block a PR.
 - **Overlapped `gates` and `rev`:** Once the fast tier passes (`fast-green`), `rev` starts immediately in parallel while remaining PR gates finish (after a CI-only `FAIL`, review waits for full PR CI). `ready` merges only when both `rev = PASS` and full PR gates are green.
-- **No wasted review turns on red CI:** If PR gates go red before `rev` starts, the lane loops directly to `fix` with the failing check's log tail.
+- **No wasted review turns on red CI:** Every fast-tier gate finishes before failing a check run; if any fast gate is red, remaining PR-tier gates are skipped and the lane loops directly to `fix` with every failed fast gate's log tail. Once the fast tier is green, the first red PR-tier gate skips remaining PR-tier gates and loops directly to `fix` with its log tail.
 - **Guarded production promotion:** `staging` absorbs fast merges all day, cloud nightly verifies the full heavy suite overnight, and `staging` -> `main` blocks unless nightly is green (with an audited owner override for emergencies).
 

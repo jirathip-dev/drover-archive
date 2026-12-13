@@ -1,7 +1,7 @@
 use super::checkout::{Checkout, Made, Start, Used};
 use super::place::{self, Exit, Infra, Outcome, Ran, Via, Where};
 use super::runs::{self, Run, StepRun};
-use super::spec::{Step, CHECK};
+use super::spec::{Step, Tier, CHECK};
 use super::trust::{self, Seen};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
@@ -326,8 +326,13 @@ fn parts(
         return Ok(End::Done);
     }
     let (red, whys) = failed(steps);
-    if let Some((idx, gate)) = red.filter(|_| !all) {
-        skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
+    let mut fast_red = red.is_some();
+    let non_fast_red = steps
+        .iter()
+        .any(|s| s.state == "failure" && !s.spec.optional && s.spec.tier != Tier::Fast);
+    let queued_fast = steps.iter().any(|s| s.state == "queued" && s.spec.tier == Tier::Fast);
+    if let Some((idx, _)) = red.filter(|_| !all && (!set || non_fast_red || !queued_fast)) {
+        skip(ctx, run, steps, 0, &red_list(&whys))?;
         return Ok(End::Stopped(idx, "failure", reds(&whys)));
     }
     let filtered = steps.iter().any(|s| s.state == "queued" && !s.spec.filter.is_empty());
@@ -336,6 +341,13 @@ fn parts(
         .and_then(|b| super::filter::changed(r, home, b, &run.sha));
     let meta = std::cell::OnceCell::new();
     for s in steps.iter().filter(|s| s.state == "queued") {
+        if set && !all && fast_red && s.spec.tier != Tier::Fast {
+            let cur = runs::steps(ctx, run.id)?;
+            if let (Some((idx, _)), whys) = failed(&cur) {
+                skip(ctx, run, &cur, s.idx, &red_list(&whys))?;
+                return Ok(End::Stopped(idx, "failure", reds(&whys)));
+            }
+        }
         let tree = super::filter::tree(run, &s.spec, blobs.as_deref());
         if set || !s.spec.filter.is_empty() {
             if let Some(row) = super::row(ctx, cfg, (run, &base, &tree), &s.spec)? {
@@ -373,6 +385,9 @@ fn parts(
         )? {
             None => {}
             Some(End::Stopped(_, "failure", _)) if all => {}
+            Some(End::Stopped(_, "failure", _)) if set && s.spec.tier == Tier::Fast => {
+                fast_red = true;
+            }
             Some(End::Stopped(i, "failure", why)) if set => {
                 skip(ctx, run, steps, i.saturating_add(1), &format!("red: {}", s.name))?;
                 return Ok(End::Stopped(i, "failure", why));
@@ -385,7 +400,7 @@ fn parts(
         }
     }
     match failed(&runs::steps(ctx, run.id)?) {
-        (Some((idx, _)), whys) if all => Ok(End::Stopped(idx, "failure", reds(&whys))),
+        (Some((idx, _)), whys) if all || set => Ok(End::Stopped(idx, "failure", reds(&whys))),
         _ => Ok(End::Done),
     }
 }
@@ -437,6 +452,11 @@ fn no_host(ctx: &Ctx, out: &mut dyn Write, run: &Run, s: &StepRun) -> Result<Opt
     skip(ctx, run, std::slice::from_ref(s), s.idx, &why)?;
     writeln!(out, "{}: optional step {} skipped ({why})", super::label(run), s.name)?;
     Ok(None)
+}
+
+fn red_list(whys: &[(String, String)]) -> String {
+    let names: Vec<&str> = whys.iter().map(|(n, _)| n.as_str()).collect();
+    format!("red: {}", names.join(", "))
 }
 
 fn reds(whys: &[(String, String)]) -> String {

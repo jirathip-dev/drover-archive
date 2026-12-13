@@ -8,8 +8,9 @@ once. The check runs its fast tier first: each `done_checks` entry (`[fleet.<n>]
 gatekeeper's `local_check`, `fast` from `.drover/tiers.toml` at the merge base (#2649) or gatekeeper's done selection
 (`core/arch` and each lint gate CI would run in its own pack's leg, with no `timed` step and no test runner in its run
 lines, whose `paths` match a changed file). The fast tier runs with CI's merge base and PR body, so a line added to a
-frozen file is red there (#2157). The review starts once the fast tier is green while the PR tier still runs; a red fast
-part ends the check red, and the lane gets the red-CI fix round before any review. Rollout: a fleet that set `done_checks`
+frozen file is red there (#2157). The review starts once the fast tier is green while the PR tier still runs; every
+fast-tier gate runs to completion before a red fast tier skips the PR-tier gates and ends the check red, and the lane
+gets one red-CI fix round naming every failed fast gate before any review. Rollout: a fleet that set `done_checks`
 only to stand in for the gatekeeper gates drops the line, so `.drover/tiers.toml` (or the gates) picks the fast tier.
 
 ## Build output and oversize files (#2155)
@@ -48,5 +49,7 @@ them so it proves the findings are gone. #2490: a gate gatekeeper skips on a lan
 too, run in CI mode (`GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted`); the other gates run as a lane's, so they keep
 gatekeeper's result cache. A part that passed on a tree is not run again on that tree: see "Result rows" in
 `docs/releases.md`.
-#2528: the first red part ends the check: its parts not yet started are `skipped` (their log says `red: <gate>`) and
-give up their slot place, the check is red naming that gate; an infra error skips nothing and is tried again.
+#2528, #2974: every fast-tier part finishes before failing the check; if any fast part failed, the remaining PR-tier
+parts are `skipped` (their log says `red: <gates>`) and give up their slot place, and the check ends red naming every
+failed fast gate. Once the fast tier is green, the first red PR-tier part ends the check and skips the remaining PR-tier
+parts (`red: <gate>`); an infra error skips nothing and is tried again.

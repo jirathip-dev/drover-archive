@@ -317,7 +317,7 @@ fn a_check_toml_fails_at_its_first_failing_step_and_skips_the_rest() {
         "failed"
     );
     let body = drover::gh::findings(&w.c, &r, f, &pr, &head, &[]);
-    assert!(body.contains("- blocking [ci] gates: red at"), "{body}");
+    assert!(body.contains("- blocking [ci] build: red at"), "{body}");
     assert!(
         body.contains("building\n1\n2\n3\n4\n5"),
         "the first step's log tail: {body}"
