@@ -755,8 +755,15 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Resu
     let own = format!("orchestrator-{id}");
     let agent = last.and_then(|s| s.str("agent")).unwrap_or(&own);
     let found = crate::session::get(r, agent)?;
-    if let Some(ended) = found.as_ref().filter(|a| a.status().is_none_or(|s| s == Status::Done)) {
-        let was = ended.status().map_or("exited", Status::word);
+    if let Some(ended) = found
+        .as_ref()
+        .filter(|a| a.status().is_none() || a.hollow() || (!a.acp && a.status() == Some(Status::Done)))
+    {
+        let was = if ended.hollow() {
+            "hollow"
+        } else {
+            ended.status().map_or("exited", Status::word)
+        };
         crate::session::transcript::archive(r, ctx, agent).ok();
         let w = r.shed().context(crate::config::NO_RUNTIME)?.wire;
         let target = json!(crate::shed::proto::Target { name: agent.into() });
@@ -1678,8 +1685,58 @@ fn on_hold(
     refused("LOGIN_NEEDED", kept)
 }
 
-/// `check`: per thread, its rate-limited orchestrator's `out of usage` row, one `continue` at that row's reset time, and a `no reply yet` row for an owner message unanswered `orchestrator_reply_minutes`.
+fn answered(events: &[Event], id: &str, seq: u64) -> bool {
+    of(events, id).any(|e| {
+        e.seq > seq
+            && (matches!(
+                e.kind.as_str(),
+                "needs-decision" | "ask-owner" | "run-card" | "config-propose" | "secret-request" | "thread-handoff"
+            ) || (e.kind == "thread-msg" && e.str("from") == Some("orchestrator")))
+    })
+}
+
+fn nudged(events: &[Event], id: &str, seq: u64) -> bool {
+    of(events, id).any(|e| e.kind == "thread-nudge" && (e.seq > seq || e.val("msg").as_u64() == Some(seq)))
+}
+
+fn nudge(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (t, m): (&Event, &Event),
+    events: &[Event],
+    a: Option<&Session>,
+) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    let Some(a) =
+        a.filter(|a| !a.hollow() && !a.limit_hit() && matches!(a.status(), Some(Status::Done | Status::Idle)))
+    else {
+        return Ok(());
+    };
+    if pending(events, id).is_some() || answered(events, id, m.seq) || nudged(events, id, m.seq) {
+        return Ok(());
+    }
+    let text = format!(
+        "[{id}] system: your turn ended without posting to the thread. The owner reads only the thread, never your pane — send your reply with `drover thread reply {id} \"<text>\"`."
+    );
+    if crate::shed::prompt_with(r, &a.name, &text, &[]).is_ok() {
+        let d = json!({"thread": id, "agent": a.name, "msg": m.seq});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, &t.fleet, None, "thread-nudge", d).passive(),
+        )?;
+    }
+    Ok(())
+}
+
+/// `check`: per thread, its rate-limited orchestrator's `out of usage` row, one `continue` at that row's reset time, a one-shot silent-turn nudge, and a `no reply yet` row for an owner message unanswered `orchestrator_reply_minutes`.
 pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents: &[Session]) -> Result<()> {
+    let fresh = working(&ctx.state).ok();
+    let events = match fresh.as_deref() {
+        Some(f) if f.len() > events.len() => f,
+        _ => events,
+    };
     let all = std::cell::OnceCell::new();
     let ready = |h: &Event| {
         let Some((harness, acct)) = account(h) else {
@@ -1724,6 +1781,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         let Some(m) = of(events, id).rfind(|e| human(e)) else {
             continue;
         };
+        nudge(ctx, cfg, r, (t, m), events, a)?;
         if ctx.now < m.ts + cfg.limits.orchestrator_reply_minutes * 60 || since(events, id, m.seq, "noreply") {
             continue;
         }

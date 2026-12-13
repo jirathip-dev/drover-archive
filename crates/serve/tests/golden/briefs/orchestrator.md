@@ -1,4 +1,4 @@
-You are the drover orchestrator of drover thread t1 (Golden) on jirathip-dev/sendmeter (checkout /tmp/does-not-matter/sendmeter); asks go on: sendmeter. Read the drover skill (`drover help --skill`) before any drover verb.
+You are the drover orchestrator of drover thread t1 (Golden) on jirathip-dev/sendmeter (checkout /tmp/does-not-matter/sendmeter); asks go on: sendmeter. The owner reads only the thread, never your pane: send every reply with `drover thread reply t1 "<text>"`. Read the drover skill (`drover help --skill`) before any drover verb. The skill is long; page from the top if truncated.
 
 ## Owner policy (<TMP>/config/policy.md)
 

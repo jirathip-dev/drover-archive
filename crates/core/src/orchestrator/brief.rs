@@ -25,7 +25,10 @@ pub fn thread(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event) -> String {
     };
     let policy = Policy::load(ctx, cfg, r, scope).render();
     format!(
-        "You are the drover orchestrator of drover thread {id} ({title}) on {on}; asks go on: {asks}. Read the drover skill (`drover help --skill`) before any drover verb.\n{global}\n{policy}"
+        "You are the drover orchestrator of drover thread {id} ({title}) on {on}; asks go on: {asks}. \
+         The owner reads only the thread, never your pane: send every reply with `drover thread reply {id} \"<text>\"`. \
+         Read the drover skill (`drover help --skill`) before any drover verb. The skill is long; page from the top if truncated.\n\
+         {global}\n{policy}"
     )
 }
 
@@ -106,4 +109,45 @@ pub fn setup_facts(cfg: &Config) -> String {
         s += &format!(" CI parts also run on: {} (runners).", on.join(", "));
     }
     s + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runner::Out;
+    use serde_json::json;
+
+    struct Quiet;
+
+    impl Runner for Quiet {
+        fn run(&self, _prog: &str, _args: &[String]) -> anyhow::Result<Out> {
+            Ok(Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn thread_brief_names_reply_verb_and_pane_visibility() {
+        let ctx = Ctx {
+            config: std::path::PathBuf::from("/nonexistent/fleet.toml"),
+            state: std::path::PathBuf::from("/nonexistent/events.jsonl"),
+            worktrees: std::path::PathBuf::from("/nonexistent/wt"),
+            exe: "drover".into(),
+            now: 0,
+            home: std::path::PathBuf::from("/nonexistent"),
+        };
+        let cfg = Config::default();
+        let t = Event::new(0, "all", None, "thread-new", json!({"thread": "t7", "title": "Check"}));
+        let text = thread(&ctx, &cfg, &Quiet, &t);
+        assert!(text.contains("drover thread reply t7 \"<text>\""), "{text}");
+        assert!(
+            text.contains("The owner reads only the thread, never your pane"),
+            "{text}"
+        );
+        assert!(text.contains("drover help --skill"), "{text}");
+        assert!(text.contains("truncated"), "{text}");
+    }
 }
