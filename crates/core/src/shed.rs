@@ -698,6 +698,9 @@ impl Runner for With<'_> {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.0.cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        self.0.load()
+    }
     fn shed(&self) -> Option<Shed> {
         Some(self.1.clone())
     }

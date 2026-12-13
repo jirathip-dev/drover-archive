@@ -1,7 +1,7 @@
 use super::runs::{self, Filter, Run};
 use super::spec::CHECK;
 use crate::config::Config;
-use crate::events::{emit, working, Event};
+use crate::events::{emit, since, working, Event};
 use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
@@ -16,7 +16,11 @@ fn down_now(ev: &[Event], place: &str, fleet: Option<&str>) -> bool {
 
 /// `run` cannot run on `place` (`what`: held after its infra tries, or runners' answer): `checks-down`, once per fleet, place and episode.
 pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, what: &str) -> Result<()> {
-    if down_now(&working(&ctx.state)?, place, Some(&run.fleet)) {
+    if down_now(
+        &since(&ctx.state, &["checks-up", "checks-down"], 0)?,
+        place,
+        Some(&run.fleet),
+    ) {
         return Ok(());
     }
     let reason = format!("checks down on {place}: {} {what}", super::label(run));
@@ -30,12 +34,13 @@ pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, what: &str) -> Resu
 
 /// `run` still held `ci_start_minutes` after its hold: `check-held` naming the run, its part and what holds it, once per hold.
 pub fn held(ctx: &Ctx, cfg: &Config, run: &Run) -> Result<()> {
-    let since = run.finished_at.unwrap_or_default();
-    if ctx.now < since.saturating_add(cfg.limits.ci_start_minutes.saturating_mul(60)) {
+    let since_at = run.finished_at.unwrap_or_default();
+    if ctx.now < since_at.saturating_add(cfg.limits.ci_start_minutes.saturating_mul(60)) {
         return Ok(());
     }
-    let ev = working(&ctx.state)?;
-    let told = |e: &Event| e.kind == "check-held" && e.val("run") == &json!(run.id) && e.val("since") == &json!(since);
+    let ev = since(&ctx.state, &["check-held"], 0)?;
+    let told =
+        |e: &Event| e.kind == "check-held" && e.val("run") == &json!(run.id) && e.val("since") == &json!(since_at);
     if ev.iter().any(told) {
         return Ok(());
     }
@@ -46,7 +51,7 @@ pub fn held(ctx: &Ctx, cfg: &Config, run: &Run) -> Result<()> {
         .map_or("", |s| s.name.as_str());
     let holder = runs::holder(&run.why).map_or_else(|| run.why.clone(), |p| format!("pid {p}"));
     let reason = format!("{} held on part {part} by {holder}", super::label(run));
-    let d = json!({"run": run.id, "sha": run.sha, "part": part, "holder": holder, "since": since, "reason": reason});
+    let d = json!({"run": run.id, "sha": run.sha, "part": part, "holder": holder, "since": since_at, "reason": reason});
     emit(
         &ctx.state,
         cfg,
@@ -56,7 +61,7 @@ pub fn held(ctx: &Ctx, cfg: &Config, run: &Run) -> Result<()> {
 
 /// A part ran on `place` again: `checks-up` ends its `checks-down` episode.
 pub fn up(ctx: &Ctx, cfg: &Config, place: &str) -> Result<()> {
-    if !down_now(&working(&ctx.state)?, place, None) {
+    if !down_now(&since(&ctx.state, &["checks-up", "checks-down"], 0)?, place, None) {
         return Ok(());
     }
     let d = json!({"place": place});
@@ -74,10 +79,10 @@ pub fn error(ctx: &Ctx, cfg: &Config, r: &dyn Runner, run: &Run, why: &str) -> R
         state: Some("success"),
         ..Filter::default()
     };
-    let since = runs::last(ctx, &run.fleet, CHECK, &green)?
+    let since_at = runs::last(ctx, &run.fleet, CHECK, &green)?
         .and_then(|g| g.finished_at)
         .unwrap_or(0);
-    let mine = |e: &&Event| e.kind == "check-error" && e.fleet == run.fleet && e.ts >= since;
+    let mine = |e: &&Event| e.kind == "check-error" && e.fleet == run.fleet && e.ts >= since_at;
     let told: Vec<&Event> = ev.iter().filter(mine).collect();
     if told.iter().any(|e| e.str("to") == Some("owner")) {
         return Ok(());
@@ -98,7 +103,7 @@ pub fn error(ctx: &Ctx, cfg: &Config, r: &dyn Runner, run: &Run, why: &str) -> R
 
 pub(crate) fn invalid_file(ctx: &Ctx, cfg: &Config, fleet: &str, (file, at, error): (&str, &str, &str)) -> Result<()> {
     let key = format!("{file}:1: {error}");
-    let ev = working(&ctx.state)?;
+    let ev = since(&ctx.state, &["pipeline-invalid"], 0)?;
     if ev
         .iter()
         .any(|e| e.kind == "pipeline-invalid" && e.fleet == fleet && e.str("key") == Some(&key))

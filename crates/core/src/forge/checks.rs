@@ -233,7 +233,7 @@ pub(crate) fn expand(
     let keep_daily = pr
         .as_ref()
         .and_then(|p| p.issue)
-        .is_some_and(|n| crate::events::working(&ctx.state).is_ok_and(|ev| crate::sweep::is_cleanup(&ev, &f.name, n)));
+        .is_some_and(|n| crate::sweep::is_cleanup_issue(ctx, &f.name, n));
     let parts = crate::pipelines::plan::gates(r, f, (run, &full.spec), (dir, &base), (tiers.as_ref(), keep_daily))?;
     Ok((base, parts))
 }
@@ -311,7 +311,7 @@ impl<'a> Leg<'a> {
                 via.line(&cmd(via.held()), &c),
             );
             let clock = Clock::gate(&self.limits, &self.kill, budget, start).after(if held { 0 } else { extra });
-            let load = || if away { None } else { crate::gate_clock::load_on(self.r) };
+            let load = || if away { None } else { self.r.load() };
             let w = Watch::on(clock, self.limits.hold_sample_secs, &load, Some(self.waits.clone()));
             let until = Until {
                 stop: &|| w.stop(),
@@ -373,12 +373,24 @@ impl<'a> Leg<'a> {
     }
 }
 
+pub(crate) struct GateMeta {
+    pub(crate) body: String,
+    pub(crate) skipped: Vec<crate::flaky::Quarantined>,
+}
+
+pub(crate) fn gate_meta(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> GateMeta {
+    let pr = pr_at(ctx, r, f, sha);
+    let body = pr.as_ref().map(|p| p.body.clone()).unwrap_or_default();
+    let skipped = crate::flaky::skipped_for_issue(ctx, &f.name, pr.and_then(|p| p.issue));
+    GateMeta { body, skipped }
+}
+
 pub(crate) fn gate(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     f: &Fleet,
-    (run, s): (&Run, &StepRun),
+    (run, s, meta): (&Run, &StepRun, &std::cell::OnceCell<GateMeta>),
     co: &crate::pipelines::checkout::Checkout,
 ) -> Option<Result<(Exit, Where), String>> {
     if !s.spec.scoped {
@@ -386,23 +398,23 @@ pub(crate) fn gate(
     }
     let dir = co.dir.as_path();
     let log = Path::new(&s.log_path);
-    let body = pr_at(ctx, r, f, &run.sha).map(|p| p.body).unwrap_or_default();
+    let m = meta.get_or_init(|| gate_meta(ctx, r, f, &run.sha));
     let (id, budget) = (s.name.as_str(), s.spec.timeout.unwrap_or_default());
     note(log, &format!("# base {}", run.base));
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
     let caches = crate::roots::part_caches(ctx, cfg, f);
     let results = ctx.state.with_file_name("checks").join("results").join(&f.name);
     let skipped = if s.only_tests.is_empty() {
-        crate::flaky::skipped_for(ctx, r, f, &run.sha)
+        m.skipped.as_slice()
     } else {
-        vec![]
+        &[]
     };
-    if let Some(line) = crate::flaky::skip_line(&skipped) {
+    if let Some(line) = crate::flaky::skip_line(skipped) {
         note(log, &line);
     }
-    let flaky = crate::flaky::env_prefix(&s.only_tests, &skipped);
+    let flaky = crate::flaky::env_prefix(&s.only_tests, skipped);
     let cmd = |here: bool| {
-        let line = crate::gatekeeper::ci_line(&s.spec.run, &run.base, &body, here.then_some(results.as_path()));
+        let line = crate::gatekeeper::ci_line(&s.spec.run, &run.base, &m.body, here.then_some(results.as_path()));
         format!(
             "{}{flaky}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {line}",
             co.env(run, &caches, here),
@@ -497,8 +509,7 @@ fn daily_note(ctx: &Ctx, r: &dyn Runner, (f, home): (&Fleet, &Path), run: &Run) 
     if run.base.is_empty() {
         return String::new();
     }
-    let cleanup = issue_at(ctx, r, f, &run.sha)
-        .is_some_and(|n| crate::events::working(&ctx.state).is_ok_and(|ev| crate::sweep::is_cleanup(&ev, &f.name, n)));
+    let cleanup = issue_at(ctx, r, f, &run.sha).is_some_and(|n| crate::sweep::is_cleanup_issue(ctx, &f.name, n));
     if cleanup {
         return String::new();
     }

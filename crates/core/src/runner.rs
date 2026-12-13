@@ -70,6 +70,9 @@ pub trait Runner: Sync {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         None
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        crate::gate_clock::load_on(self)
+    }
     fn limits(&self) -> &Limits {
         Limits::fallback()
     }
@@ -256,6 +259,9 @@ impl Runner for Configured<'_> {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.r.cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        self.r.load()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.shed.clone()
     }
@@ -299,6 +305,9 @@ impl Runner for Real {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         drover_sys::cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        crate::gate_clock::local_load()
+    }
 }
 
 impl Runner for Bounded {
@@ -307,6 +316,9 @@ impl Runner for Bounded {
     }
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         drover_sys::cpu_ticks()
+    }
+    fn load(&self) -> Option<(f64, f64)> {
+        crate::gate_clock::local_load()
     }
     fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
         self.run_in(prog, args, "")

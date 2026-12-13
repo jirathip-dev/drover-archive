@@ -139,3 +139,28 @@ fn a_gate_kill_cap_of_zero_is_the_gate_check_cap() {
     c.sample(1200.0, 12.0);
     assert_eq!(c.limit(), s(drover::gate_clock::cap_minutes(&l) * 60));
 }
+
+#[test]
+fn real_runner_reads_local_load_and_watch_checks_waits_only_once_elapsed_reaches_limit() {
+    let (load, cores) = Real.load().expect("local host reports load and cores");
+    assert!(load.is_finite() && load >= 0.0, "load={load}");
+    assert!(cores >= 1.0, "cores={cores}");
+
+    let d = tmpdir("gate-clock-waits-lazy");
+    let waits = d.join("waits");
+    let now = fast_clock(0);
+    let l = Limits::default();
+    let clock = Clock::gate(&l, &l.gate_kill, 10, 1_000_000);
+    let sample = || Some((1.0, 4.0));
+    let w = Watch::on(clock, l.hold_sample_secs, &sample, Some(waits.clone()));
+
+    now.store(1_000_029, Ordering::SeqCst);
+    assert!(!w.stop(), "under 30 s floor: not over");
+    std::fs::write(&waits, "w 1000005\nr 1000015\n").unwrap();
+    now.store(1_000_035, Ordering::SeqCst);
+    assert!(!w.stop(), "35 s elapsed minus 10 s slot wait is 25 s < 30 s");
+    now.store(1_000_040, Ordering::SeqCst);
+    assert!(w.stop(), "40 s elapsed minus 10 s slot wait hits 30 s limit");
+    drover::sim::set(None);
+    std::fs::remove_dir_all(&d).ok();
+}

@@ -1326,14 +1326,11 @@ fn pass(
             if step == "fix" && fix::prompted(ctx, cfg, (r, out), (&events, &agents), (s, arg(3)))? {
                 continue;
             }
-            CAUSE.set(Some(w.what.clone()));
-            let mut code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &args)?;
+            let at = (s, w, &pr);
+            let mut code = stale::run(ctx, cfg, (r, out), (&events, &agents), at, (step, &args))?;
             if arg(0) == "spawn" && crate::starts::stops(code) {
                 spawns_held = spawns_held.or(code);
             }
-            pickup::after(ctx, out, &events, (w, step), code)?;
-            let at = (s, w, &pr);
-            code = stale::retry(ctx, cfg, (r, out), (&events, &agents), at, (step, &args, code))?;
             if let Some(((hash, _), c)) = repro.zip(code.filter(|c| REV_FIXES.contains(c))) {
                 repro_refused(
                     ctx,
@@ -1949,8 +1946,10 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
         crate::pending::stuck(ctx, cfg, out, ev, (fleet, n, step), (k, why.unwrap_or_default()))?;
     }
     let polled = |k: &&str| matches!(crate::flow::table::class(k), "held" | "failed");
-    if let Some(k) = code.filter(polled) {
-        crate::clock::due(due_at.unwrap_or(ctx.now), k);
+    if let Some((at, k)) = due_at.zip(code) {
+        crate::clock::due(at, k);
+    } else if let Some(k) = code.filter(polled) {
+        crate::clock::due(ctx.now, k);
     }
     ACTS.with_borrow_mut(|a| {
         a.entry(fleet.into()).or_default().push(

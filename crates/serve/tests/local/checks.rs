@@ -1396,3 +1396,65 @@ fn an_infra_error_on_a_gate_skips_nothing() {
     assert_eq!(ran, "core/a\ncore/b\ncore/c\n", "every gate ran after the infra try");
     assert_eq!(row(&w, &head).unwrap().state, "success");
 }
+
+#[test]
+fn a_multi_gate_check_and_pr_lines_avoid_full_log_loads_and_resolve_pr_once_across_gates() {
+    let w = world("checks-cost", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    three_gates(&w, &seen);
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    let mut bulk = std::fs::read_to_string(&w.c.state).unwrap_or_default();
+    for i in 0..3_000 {
+        let d = json!({"step": "review", "code": "EXIT", "result": "exit 1: boom"});
+        bulk.push_str(&serde_json::to_string(&Event::new(100 + i, "sendmeter", Some(1 + i % 3), "driven", d)).unwrap());
+        bulk.push('\n');
+    }
+    std::fs::write(&w.c.state, bulk).unwrap();
+    assert!(drover::db::last_seq(&w.c.state) >= 3_000);
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+
+    let cfg = Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    let r0 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    checks::pass(&w.c, &cfg, &r, &mut Vec::new(), "sendmeter").unwrap();
+    let pass_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r0;
+    assert!(
+        pass_rows < 2_000,
+        "local checks::pass reads no full working log: {pass_rows} rows of a 3,000-event log"
+    );
+
+    fake.calls.borrow_mut().clear();
+    let r1 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    let check_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r1;
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "success");
+    assert!(
+        check_rows < 2_000,
+        "a 3-gate check reads no full working log: {check_rows} rows of a 3,000-event log"
+    );
+    let head_lookups = fake
+        .calls
+        .borrow()
+        .iter()
+        .filter(|c| c.contains("rev-parse --verify refs/heads/issue-2300"))
+        .count();
+    assert!(
+        head_lookups <= 2,
+        "pr_at resolves the PR at most once in expand and once across all 3 gates: {head_lookups} lookups"
+    );
+
+    let pr = pr_json(&w, &r);
+    let r2 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    let lines = checks::lines(&w.c, &r, f, &pr);
+    let pr_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r2;
+    assert!(!lines.is_empty(), "check status lines present");
+    assert!(
+        pr_rows < 2_000,
+        "drover pr check lines read no full working log: {pr_rows} rows of a 3,000-event log"
+    );
+    std::fs::remove_dir_all(w.work.parent().unwrap()).ok();
+}

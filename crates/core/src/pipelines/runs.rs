@@ -519,14 +519,14 @@ pub fn finish(ctx: &Ctx, run: &Run, (host, pid): (&str, u32), state: &str, why: 
 
 fn done(ctx: &Ctx, id: u64, state: &str) -> Result<()> {
     let Some(run) = get(ctx, id)? else { return Ok(()) };
-    let log = crate::events::working(&ctx.state)?;
+    let states = crate::db::issues(&ctx.state)?;
     let head = |n: u64| {
         crate::gh::cached_pr(ctx, &run.fleet, n)
             .get("headRefOid")
             .and_then(serde_json::Value::as_str)
             == Some(run.sha.as_str())
     };
-    let issue = (log.states.values())
+    let issue = (states.values())
         .find(|s| s.fleet == run.fleet && !s.done() && head(s.issue))
         .map(|s| s.issue);
     let d = serde_json::json!({"pipeline": run.pipeline, "run": id, "sha": run.sha, "state": state});

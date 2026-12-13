@@ -813,11 +813,11 @@ pub(crate) fn carry_over(
     if f.forge_dir().is_none() {
         return Ok(());
     }
-    let (l, ev) = (LocalForge::new(ctx, r, f), crate::events::working(&ctx.state)?);
+    let (l, issues) = (LocalForge::new(ctx, r, f), crate::db::issues(&ctx.state)?);
     let due = |s: &&crate::events::IssueState| {
         s.fleet == fleet && ["ready", "review", "verify"].iter().any(|p| s.state.starts_with(p))
     };
-    for s in crate::events::fold(&ev).values().filter(due) {
+    for s in issues.values().filter(due) {
         let branch = crate::gate::branch_of(Some(s), s.issue);
         if l.for_branch(&branch)?.is_some() {
             continue;

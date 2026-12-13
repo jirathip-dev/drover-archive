@@ -36,9 +36,13 @@ pub(crate) fn is_cleanup(events: &[Event], fleet: &str, n: u64) -> bool {
         .any(|e| e.is("job-filed", fleet, n) && e.str("job") == Some(JOB))
 }
 
+pub(crate) fn is_cleanup_issue(ctx: &Ctx, fleet: &str, n: u64) -> bool {
+    crate::events::issue(&ctx.state, (fleet, n), &["job-filed"]).is_ok_and(|ev| is_cleanup(&ev, fleet, n))
+}
+
 /// After `fleet` #`n` merged: a cleanup issue's merge asks for a sweep of the new head at once, not after `sweep_hours`.
 pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, n): (&str, u64)) -> Result<()> {
-    if is_cleanup(&working(&ctx.state)?, fleet, n) {
+    if is_cleanup(&crate::events::issue(&ctx.state, (fleet, n), &["job-filed"])?, fleet, n) {
         look(ctx, cfg, (r, out), fleet, true)?;
     }
     Ok(())

@@ -7,7 +7,7 @@ crates/core/src/check.rs:check 413
 crates/core/src/check.rs:clean_all 224
 crates/core/src/cli.rs:dispatch 727
 crates/core/src/doctor.rs:checks 207
-crates/core/src/drive.rs:pass 334
+crates/core/src/drive.rs:pass 331
 crates/core/src/pipeline.rs:validate 159
 crates/core/src/spawn.rs:start 420
 crates/core/src/waiting.rs:scan_where 306
