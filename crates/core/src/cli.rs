@@ -338,6 +338,10 @@ enum Cmd {
     )]
     Pipeline(crate::pipelines::cmd::Args),
     #[command(
+        about = "Fast-forward main to the integration head when nightly/promotion checks are green (owner or approved run card; --force --reason is owner-only)"
+    )]
+    Promote(crate::promote::Args),
+    #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
@@ -1854,27 +1858,13 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
                 Cmd::Backup(a) => return crate::backup::cli(ctx, &cfg, r, out, a),
                 Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),
+                Cmd::Promote(a) => return crate::promote::cli(ctx, &cfg, r, out, &a),
                 Cmd::Pr {
                     cmd: None,
                     fleet: Some(fleet),
                     issue: Some(issue),
                     json,
-                } => {
-                    let branch = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
-                    let pr = gh::pr(ctx, r, cfg.fleet(&fleet)?, (&fleet, issue), &branch, ctx.now)?;
-                    if json {
-                        writeln!(out, "{}", serde_json::to_string_pretty(&pr)?)?;
-                    } else {
-                        let summary = gh::summary(&pr, &branch, &cfg.fleet(&fleet)?.required_checks);
-                        writeln!(out, "{summary}")?;
-                        for l in crate::forge::checks::lines(ctx, r, cfg.fleet(&fleet)?, &pr) {
-                            writeln!(out, "{l}")?;
-                        }
-                    }
-                    if pr.is_null() {
-                        return Ok(1);
-                    }
-                }
+                } => return crate::forge::cmd::pr_show(ctx, &cfg, r, out, (&fleet, issue), json),
                 Cmd::Hotspots { fleet } => {
                     let mut hot = false;
                     for name in fleet.map_or_else(|| cfg.fleet.keys().cloned().collect(), |f| vec![f]) {

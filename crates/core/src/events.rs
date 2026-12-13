@@ -442,6 +442,14 @@ pub fn plain(ev: &Event) -> String {
         }
         "needs-human-owner" => format!("{who} needs-human: {} ({})", s("reason"), s("why")),
         "card-sent-to-desk" => format!("{who} card {} sent to desk {}", s("card"), s("thread")),
+        "promoted" => {
+            let forced = if ev.val("forced") == true {
+                format!(" (forced: {})", s("reason"))
+            } else {
+                String::new()
+            };
+            format!("{who} promoted main {:.7} -> {:.7}{forced}", s("from"), s("to"))
+        }
         k => match ev.str("reason") {
             Some(r) => format!("{who} {k}: {r}"),
             None => format!("{who} {k}"),

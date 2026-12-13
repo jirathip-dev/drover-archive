@@ -1,0 +1,535 @@
+use crate::common::*;
+use drover::events::{append, read, Event};
+use drover::pipelines::runs;
+use drover::runner::Real;
+use drover::Ctx;
+use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+fn env_lock() -> MutexGuard<'static, ()> {
+    static ENV: Mutex<()> = Mutex::new(());
+    ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn clear_lane() {
+    std::env::remove_var("DROVER_LANE");
+    std::env::remove_var("FLEET_LANE");
+}
+
+struct Repo {
+    dir: PathBuf,
+    forge: PathBuf,
+    work: PathBuf,
+    main_sha: String,
+    staging_sha: String,
+}
+
+fn write_file(root: &Path, rel: &str, text: &str) {
+    let p = root.join(rel);
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&p, text).unwrap();
+}
+
+fn setup_local_repo(name: &str, staging_files: &[(&str, &str)]) -> Repo {
+    let dir = tmpdir(name);
+    let forge = dir.join("forge.git");
+    let work = dir.join("work");
+    std::fs::create_dir_all(&forge).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    g(&forge, &["init", "--bare", "-q"]);
+    g(&work, &["init", "-q"]);
+    write_file(&work, "README.md", "base\n");
+    g(&work, &["add", "."]);
+    g(&work, &["commit", "-qm", "base"]);
+    g(&work, &["branch", "main"]);
+    let main_sha = g(&work, &["rev-parse", "main"]);
+    for (path, text) in staging_files {
+        write_file(&work, path, text);
+    }
+    write_file(&work, "change.txt", "next\n");
+    g(&work, &["add", "."]);
+    g(&work, &["commit", "-qm", "staging change"]);
+    let staging_sha = g(&work, &["rev-parse", "staging"]);
+    g(&work, &["remote", "add", "origin", &forge.to_string_lossy()]);
+    g(&work, &["push", "-q", "origin", "main", "staging"]);
+    Repo {
+        dir,
+        forge,
+        work,
+        main_sha,
+        staging_sha,
+    }
+}
+
+fn setup_bare_mirror(dir: &Path, name: &str, seed_from: &Path) -> PathBuf {
+    let m = dir.join(format!("{name}.git"));
+    std::fs::create_dir_all(&m).unwrap();
+    g(&m, &["init", "--bare", "-q"]);
+    g(
+        seed_from,
+        &["push", "-q", &m.to_string_lossy(), "refs/heads/main:refs/heads/main"],
+    );
+    m
+}
+
+fn local_config(forge: &Path, work: &Path, extra_fleet: &str, extra_toml: &str) -> String {
+    format!(
+        "{}\n{extra_toml}",
+        CONFIG
+            .replacen(
+                "repo = \"jirathip-dev/sendmeter\"",
+                &format!(
+                    "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
+                     forge_path = \"{}\"\nlocal_check = \"./check.sh\"\n{extra_fleet}",
+                    forge.display()
+                ),
+                1,
+            )
+            .replacen(
+                "local = \"/tmp/does-not-matter/sendmeter\"",
+                &format!("local = \"{}\"", work.display()),
+                1,
+            )
+    )
+}
+
+fn install_promote_guard(forge: &Path, audit_log: &Path) {
+    let hook = forge.join("hooks/pre-receive");
+    let script = format!(
+        "#!/bin/sh\n\
+         set -eu\n\
+         while read -r old new ref; do\n\
+           if [ \"$ref\" = \"refs/heads/main\" ]; then\n\
+             if [ \"${{GIT_PUSH_OPTION_COUNT:-0}}\" -gt 0 ]; then\n\
+               printf '%s\\n' \"${{GIT_PUSH_OPTION_0:-}}\" >> '{}'\n\
+               case \"${{GIT_PUSH_OPTION_0:-}}\" in\n\
+                 force-promote=*) exit 0 ;;\n\
+               esac\n\
+             fi\n\
+             echo 'pre-receive: nightly not green' >&2\n\
+             exit 1\n\
+           fi\n\
+         done\n",
+        audit_log.display()
+    );
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn events_of(c: &Ctx, kind: &str) -> Vec<Event> {
+    read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .collect()
+}
+
+fn record_promotion_run(c: &Ctx, sha: &str, state: &str) {
+    let id = runs::start(
+        c,
+        ("sendmeter", "promotion"),
+        ("head", sha, "refs/heads/staging"),
+        ("tree", "chain", ""),
+        ("main", 1),
+    )
+    .unwrap();
+    let r = runs::get(c, id).unwrap().unwrap();
+    assert!(runs::finish(c, &r, ("main", 1), state, "done").unwrap());
+}
+
+#[test]
+fn promotion_pipeline_blocks_until_green_at_staging_head_then_promotes_and_pushes_mirror() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo(
+        "promote-pipeline",
+        &[(".drover/pipelines/promotion.toml", "on = \"manual\"\n")],
+    );
+    let mirror = setup_bare_mirror(&repo.dir, "mirror", &repo.forge);
+    let conf = local_config(
+        &repo.forge,
+        &repo.work,
+        "",
+        &format!(
+            "[[fleet.sendmeter.mirror]]\nname = \"m1\"\nurl = \"{}\"\n",
+            mirror.display()
+        ),
+    );
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.main_sha);
+
+    record_promotion_run(&c, &repo.main_sha, "success");
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "old sha must not satisfy staging head: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+
+    record_promotion_run(&c, &repo.staging_sha, "failure");
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "failed run must block: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+
+    record_promotion_run(&c, &repo.staging_sha, "success");
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(out.contains("promoted sendmeter"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    assert_eq!(g(&mirror, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+
+    let evs = events_of(&c, "promoted");
+    assert_eq!(evs.len(), 1);
+    assert_eq!(evs[0].str("from"), Some(repo.main_sha.as_str()));
+    assert_eq!(evs[0].str("to"), Some(repo.staging_sha.as_str()));
+    assert_eq!(evs[0].val("forced"), false);
+    assert!(events_of(&c, "override").is_empty());
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "idempotent second promote failed: out={out}");
+    assert!(out.contains("nothing to promote"), "out={out}");
+    assert_eq!(events_of(&c, "promoted").len(), 1);
+}
+
+#[test]
+fn cloud_nightly_guard_enforces_green_watch_run_on_staging() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-cloud-nightly", &[]);
+    let ci_mirror = setup_bare_mirror(&repo.dir, "gitlab", &repo.forge);
+    let code_mirror = setup_bare_mirror(&repo.dir, "github", &repo.forge);
+    g(
+        &repo.forge,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", ci_mirror.display()),
+            "git@gitlab.com:group/app.git",
+        ],
+    );
+    g(
+        &repo.forge,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", code_mirror.display()),
+            "https://github.com/owner/app.git",
+        ],
+    );
+    let conf = local_config(
+        &repo.forge,
+        &repo.work,
+        "local_nightly = false\n",
+        "[[fleet.sendmeter.mirror]]\nname = \"gl\"\nurl = \"git@gitlab.com:group/app.git\"\n\n\
+         [[fleet.sendmeter.mirror]]\nname = \"gh\"\nurl = \"https://github.com/owner/app.git\"\n",
+    );
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "unseen cloud nightly must block: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+
+    append(
+        &c.state,
+        &Event::new(
+            100,
+            "sendmeter",
+            None,
+            "watch-run",
+            json!({
+                "watch": "nightly",
+                "mirror": "gl",
+                "branch": "staging",
+                "run": "10",
+                "sha": repo.staging_sha,
+                "url": "https://gitlab.com/group/app/-/pipelines/10",
+                "jobs": {"e2e": "red", "unit": "green"}
+            }),
+        ),
+    )
+    .unwrap();
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "red cloud nightly must block: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+    assert!(out.contains("e2e"), "out={out}");
+
+    append(
+        &c.state,
+        &Event::new(
+            200,
+            "sendmeter",
+            None,
+            "watch-run",
+            json!({
+                "watch": "nightly",
+                "mirror": "gl",
+                "branch": "staging",
+                "run": "11",
+                "sha": repo.staging_sha,
+                "url": "https://gitlab.com/group/app/-/pipelines/11",
+                "jobs": {"e2e": "green", "lint": "skipped"}
+            }),
+        ),
+    )
+    .unwrap();
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "green cloud nightly must pass: out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    assert_eq!(g(&ci_mirror, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    assert_eq!(g(&code_mirror, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+}
+
+#[test]
+fn local_nightly_gates_enforce_latest_sweep_checked_green() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo(
+        "promote-sweep",
+        &[(".gatekeeper/gates/soak.toml", "when = \"nightly\"\nrun = \"true\"\n")],
+    );
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "missing sweep must block: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+
+    append(
+        &c.state,
+        &Event::new(
+            100,
+            "sendmeter",
+            None,
+            &format!("sweep-{}", "checked"),
+            json!({
+                "sha": repo.staging_sha,
+                "green": false,
+                "red": [{"gate": "soak"}]
+            }),
+        ),
+    )
+    .unwrap();
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "red sweep must block: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+    assert!(out.contains("soak"), "out={out}");
+
+    append(
+        &c.state,
+        &Event::new(
+            200,
+            "sendmeter",
+            None,
+            &format!("sweep-{}", "checked"),
+            json!({
+                "sha": repo.staging_sha,
+                "green": true,
+                "red": []
+            }),
+        ),
+    )
+    .unwrap();
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "green sweep must pass: out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+}
+
+#[test]
+fn non_fast_forward_main_is_refused_even_with_force() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-non-ff", &[]);
+    g(&repo.work, &["checkout", "-q", "main"]);
+    write_file(&repo.work, "hotfix.txt", "only on main\n");
+    g(&repo.work, &["add", "."]);
+    g(&repo.work, &["commit", "-qm", "hotfix on main"]);
+    g(&repo.work, &["push", "-q", "origin", "main"]);
+    let diverged_main = g(&repo.forge, &["rev-parse", "refs/heads/main"]);
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3);
+    assert!(out.contains("REFUSED NOT_FAST_FORWARD"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), diverged_main);
+
+    let (code, out) = run(
+        &c,
+        &Real,
+        &["promote", "sendmeter", "--force", "--reason", "urgent hotfix"],
+    );
+    assert_eq!(code, 3);
+    assert!(out.contains("REFUSED NOT_FAST_FORWARD"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), diverged_main);
+    assert!(events_of(&c, "promoted").is_empty());
+    assert!(events_of(&c, "override").is_empty());
+}
+
+#[test]
+fn force_override_passes_push_option_to_pre_receive_hook_and_logs_override_and_promoted() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo(
+        "promote-force-hook",
+        &[(".gatekeeper/gates/soak.toml", "when = \"nightly\"\nrun = \"true\"\n")],
+    );
+    let audit = repo.dir.join("hook-audit.log");
+    install_promote_guard(&repo.forge, &audit);
+    let mirror = setup_bare_mirror(&repo.dir, "mirror", &repo.forge);
+    let conf = local_config(
+        &repo.forge,
+        &repo.work,
+        "",
+        &format!(
+            "[[fleet.sendmeter.mirror]]\nname = \"m1\"\nurl = \"{}\"\n",
+            mirror.display()
+        ),
+    );
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter", "--force", "--reason", "   "]);
+    assert_eq!(code, 3);
+    assert!(out.contains("REFUSED BAD_VALUE"), "out={out}");
+
+    let (code, out) = run(
+        &c,
+        &Real,
+        &["promote", "sendmeter", "--force", "--reason", "security hotfix #99"],
+    );
+    assert_eq!(code, 0, "out={out}");
+    assert!(out.contains("forced: security hotfix #99"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    assert_eq!(g(&mirror, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+
+    let hook_seen = std::fs::read_to_string(&audit).unwrap();
+    assert_eq!(hook_seen.trim(), "force-promote=security hotfix #99");
+
+    let overrides = events_of(&c, "override");
+    assert_eq!(overrides.len(), 1);
+    assert_eq!(overrides[0].str("by"), Some("owner"));
+    assert_eq!(overrides[0].str("reason"), Some("security hotfix #99"));
+    assert_eq!(overrides[0].str("code"), Some("PROMOTE_BLOCKED"));
+
+    let promoted = events_of(&c, "promoted");
+    assert_eq!(promoted.len(), 1);
+    assert_eq!(promoted[0].val("forced"), true);
+    assert_eq!(promoted[0].str("reason"), Some("security hotfix #99"));
+}
+
+#[test]
+fn promote_and_force_are_refused_for_lanes_and_orchestrators_and_force_is_card_forbidden() {
+    let _g = env_lock();
+    let repo = setup_local_repo("promote-owner-only", &[]);
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+
+    set_env("DROVER_LANE", "sendmeter:42:impl");
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3);
+    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
+
+    let (code, out) = run(
+        &c,
+        &Real,
+        &["promote", "sendmeter", "--force", "--reason", "try bypass"],
+    );
+    assert_eq!(code, 3);
+    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
+
+    set_env("DROVER_LANE", "sendmeter:-:orchestrator");
+    let (code, out) = run(
+        &c,
+        &Real,
+        &["promote", "sendmeter", "--force", "--reason", "try bypass"],
+    );
+    assert_eq!(code, 3);
+    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
+    clear_lane();
+
+    assert_eq!(drover::card::forbidden("drover promote sendmeter"), None);
+    assert!(drover::card::forbidden("drover promote sendmeter --force --reason x").is_some());
+    assert!(drover::card::forbidden("/usr/local/bin/drover promote sendmeter --force --reason x").is_some());
+
+    std::fs::write(repo.dir.join("fleet.toml"), &conf).unwrap();
+    let out = hook_in(
+        &repo.dir,
+        "sendmeter:42:impl",
+        "Bash",
+        &json!({"command": "drover promote sendmeter"}),
+    );
+    assert!(out.contains("OWNER_ONLY"), "impl hook must refuse promote: {out}");
+
+    let out = hook_in(
+        &repo.dir,
+        "sendmeter:-:orchestrator",
+        "Bash",
+        &json!({"command": "drover promote sendmeter"}),
+    );
+    assert!(
+        out.contains("OWNER_ONLY"),
+        "orchestrator hook must refuse promote: {out}"
+    );
+
+    let out = hook_in(
+        &repo.dir,
+        "sendmeter:-:orchestrator",
+        "Bash",
+        &json!({"command": "drover promote sendmeter --force --reason urgent"}),
+    );
+    assert!(
+        out.contains("CARD_FORBIDDEN"),
+        "orchestrator hook must refuse force promote as CARD_FORBIDDEN: {out}"
+    );
+}
+
+#[test]
+fn chore_promote_nudge_uses_drover_promote_on_local_forge_and_resets_after_promoted() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-nudge-local", &[]);
+    let conf = local_config(&repo.forge, &repo.work, "", "") + "\npromote_after_merges = 2\n";
+    let c = ctx(&repo.dir, &conf);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+
+    for n in [1, 2] {
+        append(&c.state, &Event::new(n * 10, "sendmeter", Some(n), "merged", json!({}))).unwrap();
+    }
+    drover::chore::promote(&c, &cfg, "sendmeter").unwrap();
+
+    let nudges = events_of(&c, "nudge");
+    assert_eq!(nudges.len(), 1);
+    assert_eq!(nudges[0].str("cmd"), Some("drover promote sendmeter"));
+    assert!(
+        !nudges[0].str("reason").unwrap_or_default().contains("gh pr create"),
+        "local forge nudge must not emit gh pr create"
+    );
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "out={out}");
+
+    append(&c.state, &Event::new(100, "sendmeter", Some(3), "merged", json!({}))).unwrap();
+    drover::chore::promote(&c, &cfg, "sendmeter").unwrap();
+    assert_eq!(events_of(&c, "nudge").len(), 1);
+}
+
+#[test]
+fn github_forge_promote_fast_forwards_origin_main() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-github-forge", &[]);
+    let conf = CONFIG.replacen(
+        "local = \"/tmp/does-not-matter/sendmeter\"",
+        &format!("local = \"{}\"", repo.work.display()),
+        1,
+    );
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    assert_eq!(events_of(&c, "promoted").len(), 1);
+}

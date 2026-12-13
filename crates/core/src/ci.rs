@@ -452,3 +452,62 @@ pub fn green_night(log: &[Event], fleet: &str) -> bool {
                 .is_some_and(|j| !j.is_empty() && j.values().all(|s| matches!(s.as_str(), Some("green" | "skipped"))))
     })
 }
+
+/// Latest finished scheduled nightly on `f.integration` across watched mirrors: `Ok(())` when seen and every reporting mirror's latest is green.
+pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::Result<(), String> {
+    let watched: Vec<&Mirror> = f.mirror.iter().filter(|m| host::project(&m.url).is_some()).collect();
+    if watched.is_empty() {
+        return Err(format!(
+            "local_nightly = false but {fleet} has no watched CI mirror configured"
+        ));
+    }
+    let runs = of_kind(log, &["watch-run"]);
+    let mut seen = false;
+    for m in watched {
+        let key = Key {
+            fleet,
+            watch: nightly::NIGHTLY.name,
+            mirror: &m.name,
+        };
+        let Some(e) = runs
+            .iter()
+            .rfind(|e| key.owns(e) && e.str("branch") == Some(f.integration.as_str()))
+        else {
+            continue;
+        };
+        seen = true;
+        let sha = e.str("sha").unwrap_or("?");
+        let Some(jobs) = e.val("jobs").as_object().filter(|j| !j.is_empty()) else {
+            return Err(format!(
+                "mirror {} nightly on {} at {sha:.7} reported no jobs",
+                m.name, f.integration
+            ));
+        };
+        let red: Vec<&str> = jobs
+            .iter()
+            .filter(|(_, s)| !matches!(s.as_str(), Some("green" | "skipped")))
+            .map(|(j, _)| j.as_str())
+            .collect();
+        if !red.is_empty() {
+            let url = e.str("url").unwrap_or_default();
+            let at = if url.is_empty() {
+                String::new()
+            } else {
+                format!(": {url}")
+            };
+            return Err(format!(
+                "mirror {} nightly on {} at {sha:.7} is red ({}){at}",
+                m.name,
+                f.integration,
+                red.join(", ")
+            ));
+        }
+    }
+    if !seen {
+        return Err(format!(
+            "no finished cloud nightly seen on {} yet; run `drover mirror watch {fleet}`",
+            f.integration
+        ));
+    }
+    Ok(())
+}

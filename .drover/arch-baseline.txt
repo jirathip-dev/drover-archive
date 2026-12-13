@@ -5,7 +5,7 @@ crates/api/src/serve/v1.rs:api 188
 crates/core/src/check.rs 2079
 crates/core/src/check.rs:check 413
 crates/core/src/check.rs:clean_all 224
-crates/core/src/cli.rs:dispatch 849
+crates/core/src/cli.rs:dispatch 734
 crates/core/src/doctor.rs:checks 207
 crates/core/src/drive.rs:pass 334
 crates/core/src/pipeline.rs:validate 159

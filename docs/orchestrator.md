@@ -217,7 +217,9 @@ Two chores drover raises itself, as an owner card (an alert on the repo's cards,
 
 - **Lessons:** the fleet's second review FAIL since its last lessons nudge or lesson issue: `drover job <fleet> lesson`.
 - **Promotion:** every `[limits] promote_after_merges` (default 10, `0` off) merges into the integration branch since
-  the last promotion nudge: the `gh pr create` that opens the integration→main PR.
+  the last promotion nudge or `promoted` event: `drover promote <fleet>` on `forge = "local"` fleets (guarded by green
+  promotion pipeline, cloud nightly or local nightly sweep; `--force --reason <text>` is owner-only and forbidden on run
+  cards), or the `gh pr create` that opens the integration→main PR on GitHub fleets.
 
 ## Capability groups and run cards (#538)
 

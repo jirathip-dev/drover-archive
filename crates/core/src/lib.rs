@@ -78,6 +78,7 @@ pub mod pipelines;
 pub mod policy;
 pub mod pr_adopt;
 pub mod promise;
+pub mod promote;
 pub mod propose;
 pub mod protection;
 pub mod providers;

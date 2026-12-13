@@ -188,6 +188,22 @@ pub(crate) fn covered_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
     crate::forge::git::has_path(r, home, sha, ".gatekeeper/gates/coverage.toml")
 }
 
+pub(crate) fn has_nightly_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
+    let Ok(files) = crate::forge::git::list_files(r, home, sha, ".gatekeeper/gates/") else {
+        return false;
+    };
+    files
+        .iter()
+        .filter(|p| Path::new(p).extension().is_some_and(|x| x == "toml"))
+        .any(|p| {
+            crate::forge::git::show_file(r, home, sha, p)
+                .ok()
+                .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+                .and_then(|v| v.get("when")?.as_str().map(|w| w == "nightly"))
+                .unwrap_or(false)
+        })
+}
+
 const SCOPE_SKIPS: [&str; 3] = [
     "every changed file matches [scope] ignore",
     "no changed file matches its paths",

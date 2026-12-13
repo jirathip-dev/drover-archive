@@ -1014,6 +1014,27 @@ pub fn group_of(cmd: &str) -> Option<&'static str> {
     })
 }
 
+fn owner_only_verb(r: &[&str]) -> Option<String> {
+    if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
+        return Some("REFUSED OWNER_ONLY: only the owner prunes wip branches (a run card), never a lane (#646)".into());
+    }
+    if r.first() == Some(&"chat") {
+        return Some("REFUSED OWNER_ONLY: `drover chat` is the owner's terminal, never a lane's (#1352)".into());
+    }
+    if r.first() == Some(&"setup") {
+        return Some("REFUSED OWNER_ONLY: only the owner runs `drover setup`, never a lane (#303)".into());
+    }
+    if r.first() == Some(&"promote") {
+        let msg = if r.iter().any(|w| *w == "--force" || w.starts_with("--force=")) {
+            "REFUSED OWNER_ONLY: `drover promote --force` is owner-only, never a lane or orchestrator (#2787)"
+        } else {
+            "REFUSED OWNER_ONLY: only the owner (or an approved run card) runs `drover promote`, never a lane (#2787)"
+        };
+        return Some(msg.into());
+    }
+    None
+}
+
 fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let orchestrator = p.orchestrator;
     let i = t
@@ -1104,20 +1125,14 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
                 .into(),
         );
     }
-    if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
-        return Some("REFUSED OWNER_ONLY: only the owner prunes wip branches (a run card), never a lane (#646)".into());
+    if let Some(why) = owner_only_verb(r) {
+        return Some(why);
     }
     if !orchestrator && r.first() == Some(&"compact") && !r.contains(&"--dry-run") {
         return Some(
             "REFUSED OWNER_ONLY: a lane runs only `drover compact … --dry-run`, never the compact itself (#1121)"
                 .into(),
         );
-    }
-    if r.first() == Some(&"chat") {
-        return Some("REFUSED OWNER_ONLY: `drover chat` is the owner's terminal, never a lane's (#1352)".into());
-    }
-    if r.first() == Some(&"setup") {
-        return Some("REFUSED OWNER_ONLY: only the owner runs `drover setup`, never a lane (#303)".into());
     }
     if !orchestrator && r.first() == Some(&"spawn") && r.contains(&"--force") {
         return Some(

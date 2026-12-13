@@ -5,3 +5,5 @@ mod common;
 mod local;
 #[path = "pipeline.rs"]
 mod pipeline;
+#[path = "promote.rs"]
+mod promote;

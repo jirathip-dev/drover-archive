@@ -265,6 +265,30 @@ pub fn line(now: u64, events: &[Event], st: &States, fleet: &str) -> Option<Stri
     Some(format!("sweep {:.7} {result} {age} ago{issue}", e.str("sha")?))
 }
 
+/// Fleet `fleet`'s latest sweep verdict: `Ok(())` when green, `Err(why)` when none was read or it was red.
+pub fn standing(events: &[Event], fleet: &str) -> std::result::Result<(), String> {
+    let Some(e) = checks(events, fleet).next_back() else {
+        return Err(format!("no sweep recorded yet; run `drover integration {fleet} sweep`"));
+    };
+    if green(e) {
+        return Ok(());
+    }
+    let sha = e.str("sha").unwrap_or("?");
+    let gates: Vec<&str> = e
+        .val("red")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g.get("gate")?.as_str())
+        .collect();
+    let red = if gates.is_empty() {
+        "red".into()
+    } else {
+        format!("red ({})", gates.join(", "))
+    };
+    Err(format!("latest sweep at {sha:.7} is {red}"))
+}
+
 /// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.
 pub fn held<'a>(events: &'a [Event], st: &States, fleet: &str) -> Option<&'a Event> {
     let e = events.iter().rfind(|e| e.kind == RED && e.fleet == fleet)?;

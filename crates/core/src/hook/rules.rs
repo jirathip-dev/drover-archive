@@ -129,7 +129,7 @@ pub const RULES: &[Rule] = &[
         who: Who::All,
         reason: "some drover verbs are the owner's alone",
         blocks: "pairing devices, `config apply|discard`, `rollout dismiss`, `secret ls|rm`, `hygiene push`, \
-                 `card approve|deny|run`, `fleet rename`, `baseline`, `wip` but `--dry-run`, `chat`, `setup`",
+                 `card approve|deny|run`, `fleet rename`, `baseline`, `wip` but `--dry-run`, `chat`, `setup`, `promote`",
     },
     Rule {
         id: "OWNER_ONLY",

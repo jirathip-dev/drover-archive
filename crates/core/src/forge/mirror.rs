@@ -756,6 +756,35 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// `drover mirror push <fleet> [<mirror>]`: push behind refs under `mirror-<fleet>.lock`; exit 1 if any mirror failed.
+pub fn push(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    mirror: Option<&str>,
+) -> Result<i32> {
+    if cfg.fleet(fleet)?.mirror.is_empty() {
+        writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
+        return Ok(0);
+    }
+    let secs = r.limits().mirror_push_secs + r.limits().mirror_call_secs;
+    let Some(held) = crate::drive::take(ctx, r, &lock(fleet), secs, fleet) else {
+        bail!("a mirror step holds {}: try again once it ends", lock(fleet));
+    };
+    sync(ctx, cfg, r, out, (fleet, mirror, true))?;
+    drop(held);
+    let rec = records(ctx, fleet);
+    let failed = cfg
+        .fleet(fleet)?
+        .mirror
+        .iter()
+        .filter(|m| mirror.is_none_or(|o| o == m.name));
+    let failed = failed.filter(|m| rec.at(&m.name).at("error").is_string()).count();
+    Ok(i32::from(failed > 0))
+}
+
 /// Run `drover mirror`.
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
     match a.cmd {
@@ -763,25 +792,6 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
         MirrorCmd::Step { fleet } => step(ctx, cfg, r, out, &fleet).map(|()| 0),
         MirrorCmd::Watch { fleet } => crate::ci::watch(ctx, cfg, r, out, &fleet).map(|()| 0),
         MirrorCmd::Ci { fleet, json } => crate::ci::show(ctx, cfg, out, (&fleet, json)),
-        MirrorCmd::Push { fleet, mirror } => {
-            if cfg.fleet(&fleet)?.mirror.is_empty() {
-                writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
-                return Ok(0);
-            }
-            let secs = r.limits().mirror_push_secs + r.limits().mirror_call_secs;
-            let Some(held) = crate::drive::take(ctx, r, &lock(&fleet), secs, &fleet) else {
-                bail!("a mirror step holds {}: try again once it ends", lock(&fleet));
-            };
-            sync(ctx, cfg, r, out, (&fleet, mirror.as_deref(), true))?;
-            drop(held);
-            let rec = records(ctx, &fleet);
-            let failed = cfg
-                .fleet(&fleet)?
-                .mirror
-                .iter()
-                .filter(|m| mirror.as_deref().is_none_or(|o| o == m.name));
-            let failed = failed.filter(|m| rec.at(&m.name).at("error").is_string()).count();
-            Ok(i32::from(failed > 0))
-        }
+        MirrorCmd::Push { fleet, mirror } => push(ctx, cfg, r, out, &fleet, mirror.as_deref()),
     }
 }

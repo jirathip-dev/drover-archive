@@ -553,6 +553,27 @@ pub(crate) fn push_head(r: &dyn Runner, dir: &Path, remote: &str, branch: &str) 
     ok_in(r, "push-head", dir, &["push", "-q", remote, &to]).map(drop)
 }
 
+pub(crate) fn push_main(
+    r: &dyn Runner,
+    dir: &Path,
+    target: &str,
+    sha: &str,
+    option: Option<&str>,
+) -> Result<(), GitError> {
+    let spec = format!("{sha}:refs/heads/main");
+    let mut a = vec!["push", "-q"];
+    if let Some(o) = option {
+        if target != "origin"
+            && !config_get(r, dir, "receive.advertisePushOptions").is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            a.push("--receive-pack=git -c receive.advertisePushOptions=true receive-pack");
+        }
+        a.extend(["-o", o]);
+    }
+    a.extend([target, &spec]);
+    ok_in(r, "push-main", dir, &a).map(drop)
+}
+
 pub(crate) fn remote_get_url(r: &dyn Runner, dir: &Path, name: &str) -> Result<String, GitError> {
     Ok(ok_in(r, "remote-get-url", dir, &["remote", "get-url", name])?
         .trim()

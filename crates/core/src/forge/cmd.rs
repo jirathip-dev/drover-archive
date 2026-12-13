@@ -181,3 +181,26 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
     }
     Ok(0)
 }
+
+/// Run `drover pr <fleet> <issue>`.
+pub fn pr_show(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    json: bool,
+) -> Result<i32> {
+    let branch = branch_of(issue_state(ctx, fleet, issue)?.as_ref(), issue);
+    let pr = crate::gh::pr(ctx, r, cfg.fleet(fleet)?, (fleet, issue), &branch, ctx.now)?;
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&pr)?)?;
+    } else {
+        let summary = crate::gh::summary(&pr, &branch, &cfg.fleet(fleet)?.required_checks);
+        writeln!(out, "{summary}")?;
+        for l in super::checks::lines(ctx, r, cfg.fleet(fleet)?, &pr) {
+            writeln!(out, "{l}")?;
+        }
+    }
+    Ok(i32::from(pr.is_null()))
+}
