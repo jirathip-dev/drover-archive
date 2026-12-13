@@ -552,7 +552,7 @@ fn release_mode_must_fit_the_forge() {
             .map(|c| c.fleet[FLEET].release_mode().word())
             .map_err(|e| format!("{e:#}"))
     };
-    assert_eq!(load(""), Ok("local"), "a local forge's default");
+    assert_eq!(load(""), Ok("local".into()), "a local forge's default");
     let e = load("release = \"github\"").unwrap_err();
     assert!(e.contains("release = \"github\" with forge = \"local\""), "{e}");
     let e = load("release = \"mirror\"").unwrap_err();
@@ -571,7 +571,7 @@ fn release_mode_must_fit_the_forge() {
     assert_eq!(
         c.map(|c| c.fleet[FLEET].release_mode().word())
             .map_err(|e| format!("{e:#}")),
-        Ok("github")
+        Ok("github".into())
     );
     std::fs::write(
         d.join("gh.toml"),

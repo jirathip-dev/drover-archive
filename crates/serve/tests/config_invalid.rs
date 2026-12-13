@@ -149,3 +149,39 @@ fn invalid_mirror_watch_and_nightly_show_in_banner() {
         );
     }
 }
+
+#[test]
+fn invalid_release_target_and_publish_releases_show_in_banner() {
+    let c = ctx(&tmpdir("config-invalid-release"), GOOD);
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some(HOST.into()));
+    let local_base = format!(
+        "{GOOD}forge = \"local\"\nforge_path = \"/tmp/acme.git\"\ntracker = \"local\"\n\
+         issue_start = 100\nlocal_check = \"true\"\n"
+    );
+    let cases = [
+        ("release = \"mirror:missing\"\n", "unknown mirror"),
+        (
+            "release = \"mirror:plain\"\n[[fleet.acme.mirror]]\nname = \"plain\"\nurl = \"git@git.example.org:acme/app.git\"\n",
+            "not on a supported CI host",
+        ),
+        ("release_runner = \"  \"\n", "release_runner is empty"),
+        (
+            "[[fleet.acme.mirror]]\nname = \"gl\"\nurl = \"git@gitlab.com:group/app.git\"\npublish_releases = true\n",
+            "publish_releases = true is supported on GitHub mirrors only",
+        ),
+        (
+            "[[fleet.acme.mirror]]\nname = \"gh\"\nurl = \"https://github.com/acme/app\"\nrelease_workflow = \"\"\n",
+            "release_workflow is empty",
+        ),
+    ];
+    for (extra, want) in cases {
+        std::fs::write(&c.config, format!("{local_base}{extra}")).unwrap();
+        let needs: Value = serde_json::from_str(&api(&s, HOST, "", c.now, "needs")).unwrap();
+        let banner = needs["config"].as_str().unwrap_or_default();
+        assert!(
+            banner.contains("config invalid:") && banner.contains(want),
+            "{extra}: {banner}"
+        );
+    }
+}

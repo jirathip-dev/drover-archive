@@ -378,8 +378,10 @@ pub struct Fleet {
     pub forge: ForgeKind,
     /// A `local` forge's bare repo on the main host (`~/forge/<repo>.git`).
     pub forge_path: Option<String>,
-    /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
-    pub release: Option<ReleaseKind>,
+    /// Who builds its releases (`github`, `local`, `mirror`, or `mirror:<name>`; unset: its forge's); `Fleet::release_mode`.
+    pub release: Option<String>,
+    /// Runner label passed as dispatch input/variable when dispatching releases to a named cloud mirror.
+    pub release_runner: Option<String>,
     /// Who may run `drover release` for this fleet: `owner` (default) or `orchestrator` (`patch`/`minor`/`resume`/`abort`; `major` and `--force` stay owner-only).
     #[serde(default)]
     pub release_by: ReleaseBy,
@@ -539,32 +541,6 @@ pub struct Fleet {
     /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
     #[serde(default)]
     pub mirror: Vec<Mirror>,
-}
-
-/// One `[[fleet.<n>.mirror]]`: a remote that gets main, staging, the integration branch and tags (code only).
-#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Mirror {
-    /// Unique in the fleet; `a-z`, `0-9`, `-`.
-    pub name: String,
-    /// ssh, https, or a path / `file://`; never a password or token (that is `key`).
-    pub url: String,
-    /// `secret:<NAME>`: the deploy key (ssh) or token (https); unset = the main host's own credentials.
-    pub key: Option<String>,
-    /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
-    #[serde(default = "yes")]
-    pub public: bool,
-    /// CI watches to poll on this mirror (`"push"`, `"nightly"`, or `[]` to disable); unset preserves host defaults.
-    pub watch: Option<Vec<String>>,
-    /// Workflow file dispatched for cloud nightly on this mirror (default `"nightly.yml"` on GitHub).
-    pub nightly_workflow: Option<String>,
-}
-
-impl Mirror {
-    /// The secret `key` names.
-    pub fn secret(&self) -> Option<&str> {
-        self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
-    }
 }
 
 /// `[fleet.<n>] tracker`.
@@ -1162,6 +1138,7 @@ mod limit_docs;
 mod nightly;
 mod platform;
 mod release;
+pub use forge::Mirror;
 pub use limit_docs::{show, LIMIT_DOCS};
 pub use nightly::NightlyTarget;
 pub use platform::Platform;

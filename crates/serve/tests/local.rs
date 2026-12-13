@@ -19,6 +19,8 @@ mod hook;
 mod mirror;
 #[path = "local/mirror_ci.rs"]
 mod mirror_ci;
+#[path = "local/mirror_release.rs"]
+mod mirror_release;
 #[path = "local/mise.rs"]
 mod mise;
 #[path = "local/pipelines.rs"]

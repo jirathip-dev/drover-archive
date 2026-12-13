@@ -9,9 +9,10 @@ pub(crate) const SUMS: &str = "SHA256SUMS";
 pub fn folder(f: &Fleet) -> Result<PathBuf> {
     match f.release_mode() {
         ReleaseKind::Local => {}
-        ReleaseKind::Mirror => bail!(
-            "fleet {} has release = \"mirror\": its mirror's own pipeline publishes; no host reads its releases",
-            f.name
+        mode @ (ReleaseKind::Mirror | ReleaseKind::MirrorNamed(_)) => bail!(
+            "fleet {} has release = \"{}\": its mirror's own pipeline publishes; no host reads its releases",
+            f.name,
+            mode.word()
         ),
         ReleaseKind::Github => bail!("fleet {} has release = \"github\": its releases are GitHub's", f.name),
     }

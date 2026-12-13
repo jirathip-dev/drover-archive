@@ -1,4 +1,5 @@
 use super::git::{self, GitError, Oid};
+use super::mirror_release::SyncedTags;
 use crate::config::{Config, Fleet, Mirror};
 use crate::events::{emit, working, Event, Json};
 use crate::runner::{argv, Runner};
@@ -375,11 +376,12 @@ fn sync(
     };
     if home.prefix == "refs/heads/" {
         if let Some(tag) = crate::pipelines::release::mirror_tag(r, f, &home.dir)? {
+            let mode = f.release_mode().word();
             writeln!(
                 out,
-                "{fleet} release = \"mirror\": tagged main {tag}; the mirror's pipeline builds it"
+                "{fleet} release = \"{mode}\": tagged main {tag}; the mirror's pipeline builds it"
             )?;
-            let d = json!({"tag": tag, "release": "mirror"});
+            let d = json!({"tag": tag, "release": mode});
             emit(
                 &ctx.state,
                 cfg,
@@ -402,10 +404,18 @@ fn sync(
             continue;
         }
         pushing(ctx, fleet, &m.name);
-        let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events))
-            .unwrap_or_else(|e| Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))));
+        let (o, synced) = match one(ctx, cfg, r, out, (&home, f, m), (&ours, &events)) {
+            Ok(pair) => pair,
+            Err(e) => (
+                Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))),
+                SyncedTags::default(),
+            ),
+        };
         record(ctx, fleet, &m.name, (&o, &at));
         report(ctx, cfg, out, (fleet, &m.name), &events, &o)?;
+        if !matches!(o, Outcome::Failed(_)) {
+            super::mirror_release::after_push(ctx, cfg, r, out, (&home.dir, f, m), &synced)?;
+        }
     }
     Ok(())
 }
@@ -456,15 +466,20 @@ fn one(
     out: &mut dyn Write,
     (home, f, m): (&Home, &Fleet, &Mirror),
     (ours, events): (&[(String, Oid)], &[Event]),
-) -> Result<Outcome> {
+) -> Result<(Outcome, SyncedTags)> {
     let fleet = f.name.as_str();
     let creds = Creds::new(ctx, r, fleet, m)?;
     let theirs = heads(r, home, &creds, &m.url)?;
     let mut push = vec![];
+    let mut synced = SyncedTags::default();
     for (name, sha) in ours {
         let t = theirs.get(name).map(Oid::as_str);
         match standing(r, home, (name, sha.as_str()), t) {
-            Standing::Same => {}
+            Standing::Same => {
+                if let Some(tag) = name.strip_prefix("refs/tags/") {
+                    synced.present.insert(tag.to_string());
+                }
+            }
             Standing::Behind(_) => push.push((name.as_str(), sha.as_str())),
             Standing::Diverged if name.starts_with("refs/tags/") => {}
             Standing::Diverged => {
@@ -480,7 +495,7 @@ fn one(
         }
     }
     if push.is_empty() {
-        return Ok(Outcome::Same);
+        return Ok((Outcome::Same, synced));
     }
     let mut kept = vec![];
     if m.public {
@@ -489,7 +504,7 @@ fn one(
         push.retain(|(n, _)| !kept.iter().any(|(k, _)| k == n));
         let why: Vec<String> = kept.iter().map(|(_, w)| w.clone()).collect();
         if push.is_empty() {
-            return Ok(Outcome::Held(format!("{}: nothing pushed", why.join("; "))));
+            return Ok((Outcome::Held(format!("{}: nothing pushed", why.join("; "))), synced));
         }
     }
     let limit = Duration::from_secs(r.limits().mirror_push_secs);
@@ -497,12 +512,29 @@ fn one(
     drop(creds);
     match o {
         Ok(()) => {}
-        Err(GitError::Failed { stderr_tail, .. }) => return Ok(Outcome::Failed(stderr_tail)),
+        Err(GitError::Failed { stderr_tail, .. }) => {
+            return Ok((Outcome::Failed(stderr_tail), SyncedTags::default()));
+        }
         Err(e) => return Err(e.into()),
     }
-    let short = |n: &str| n.trim_start_matches("refs/heads/").to_string();
-    let pushed = push.iter().map(|(n, _)| short(n)).collect();
-    Ok(Outcome::Pushed(pushed, kept.into_iter().map(|(_, w)| w).collect()))
+    record_pushed_tags(&push, &mut synced);
+    let pushed = push
+        .iter()
+        .map(|(n, _)| n.trim_start_matches("refs/heads/").to_string())
+        .collect();
+    Ok((
+        Outcome::Pushed(pushed, kept.into_iter().map(|(_, w)| w).collect()),
+        synced,
+    ))
+}
+
+fn record_pushed_tags(push: &[(&str, &str)], synced: &mut SyncedTags) {
+    for (n, _) in push {
+        if let Some(tag) = n.strip_prefix("refs/tags/") {
+            synced.pushed.push(tag.to_string());
+            synced.present.insert(tag.to_string());
+        }
+    }
 }
 
 fn held(
@@ -700,6 +732,7 @@ pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result
         };
         all.push(
             json!({"mirror": m.name, "url": m.url, "public": m.public, "watch": m.active_watches(f),
+            "publish_releases": m.publish_releases, "release": f.release_mode().word(),
             "nightly": f.nightly_target().label(), "refs": rows, "pushing_since": since,
             "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at")}),
         );
@@ -718,7 +751,12 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
         return Ok(0);
     }
-    writeln!(out, "{fleet}: nightly {}", f.nightly_target().label())?;
+    writeln!(
+        out,
+        "{fleet}: nightly {} · release {}",
+        f.nightly_target().label(),
+        f.release_mode().word()
+    )?;
     print_status(out, &all)?;
     Ok(0)
 }
@@ -738,9 +776,14 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
             .at("pushed_at")
             .as_u64()
             .map_or("never".into(), |t| format!("{}Z", crate::spawn::iso(t)));
+        let pub_flag = if m.at("publish_releases").as_bool().unwrap_or(false) {
+            " · publish_releases"
+        } else {
+            ""
+        };
         writeln!(
             out,
-            "{} {} · watch {} · last push {pushed}",
+            "{} {} · watch {}{pub_flag} · last push {pushed}",
             m.at("mirror").as_str().unwrap_or_default(),
             m.at("url").as_str().unwrap_or_default(),
             watch_line(m.at("watch"))

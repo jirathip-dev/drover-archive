@@ -234,12 +234,19 @@ fn prune(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet
 }
 
 pub(crate) fn mirror_tag(r: &dyn Runner, f: &Fleet, home: &Path) -> Result<Option<String>> {
-    if f.release_mode() != ReleaseKind::Mirror {
+    if !f.release_mode().is_mirror() {
         return Ok(None);
     }
     let Ok(main) = git::commit_at(r, home, "refs/heads/main") else {
         return Ok(None);
     };
+    if git::refs_peeled(r, home)
+        .unwrap_or_default()
+        .iter()
+        .any(|(n, s)| n.starts_with("refs/tags/") && *s == main)
+    {
+        return Ok(None);
+    }
     let tag = crate::release::tag("main", main.as_str());
     if git::resolve(r, home, &format!("refs/tags/{tag}")).is_ok() {
         return Ok(None);

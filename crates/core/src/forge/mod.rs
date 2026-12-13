@@ -4,6 +4,7 @@ pub mod gh;
 pub mod git;
 pub mod local;
 pub mod mirror;
+mod mirror_release;
 pub mod releases;
 pub mod words;
 

@@ -1,5 +1,37 @@
-use super::{secret_like, Fleet, ForgeKind, TrackerKind};
+use super::{secret_like, yes, Fleet, ForgeKind, TrackerKind};
 use anyhow::{bail, Result};
+use serde::Deserialize;
+
+/// One `[[fleet.<n>.mirror]]`: a remote that gets main, staging, the integration branch and tags (code only).
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Mirror {
+    /// Unique in the fleet; `a-z`, `0-9`, `-`.
+    pub name: String,
+    /// ssh, https, or a path / `file://`; never a password or token (that is `key`).
+    pub url: String,
+    /// `secret:<NAME>`: the deploy key (ssh) or token (https); unset = the main host's own credentials.
+    pub key: Option<String>,
+    /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
+    #[serde(default = "yes")]
+    pub public: bool,
+    /// CI watches to poll on this mirror (`"push"`, `"nightly"`, or `[]` to disable); unset preserves host defaults.
+    pub watch: Option<Vec<String>>,
+    /// Workflow file dispatched for cloud nightly on this mirror (default `"nightly.yml"` on GitHub).
+    pub nightly_workflow: Option<String>,
+    /// Mirror locally built release assets and `SHA256SUMS` to GitHub Releases on this mirror (default `false`).
+    #[serde(default)]
+    pub publish_releases: bool,
+    /// Workflow file dispatched for `release = "mirror:<name>"` on this mirror (default `"release.yml"` on GitHub).
+    pub release_workflow: Option<String>,
+}
+
+impl Mirror {
+    /// The secret `key` names.
+    pub fn secret(&self) -> Option<&str> {
+        self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
+    }
+}
 
 pub(super) fn check(name: &str, f: &mut Fleet) -> Result<()> {
     let local = f.tracker == TrackerKind::Local || f.forge == ForgeKind::Local;

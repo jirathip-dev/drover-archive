@@ -741,9 +741,11 @@ fn unread(cfg: &Config, (part, fleet): (&str, &str), why: &str) -> Value {
                 return Value::Array(vec![]);
             };
             let nightly = f.nightly_target().label();
+            let release = f.release_mode().word();
             (f.mirror.iter())
                 .map(|m| {
                     json!({"mirror": m.name, "url": m.url, "public": m.public, "watch": m.active_watches(f),
+                    "publish_releases": m.publish_releases, "release": release,
                     "nightly": nightly, "refs": [], "pushing_since": null,
                     "unreachable": why, "pushed_at": null, "error": null, "error_at": null})
                 })

@@ -29,8 +29,12 @@ fn job_end(status: &str, allowed: bool) -> JobEnd {
     }
 }
 
-fn is_nightly(source: &str) -> bool {
-    matches!(source, "schedule" | "api")
+fn matches_trigger(source: &str, t: Trigger) -> bool {
+    match t {
+        Trigger::Schedule => matches!(source, "schedule" | "api"),
+        Trigger::Push => !matches!(source, "schedule" | "api"),
+        Trigger::Release => matches!(source, "api" | "push"),
+    }
 }
 
 impl Adapter for Gitlab {
@@ -39,7 +43,7 @@ impl Adapter for Gitlab {
         let all = c.get(&path)?;
         Ok(list(&all, "")
             .iter()
-            .filter(|p| is_nightly(&str_at(p, "/source")) == (t == Trigger::Schedule))
+            .filter(|p| matches_trigger(&str_at(p, "/source"), t))
             .map(|p| Run {
                 id: u64_at(p, "/id"),
                 pipeline: String::new(),
@@ -106,6 +110,16 @@ impl Adapter for Gitlab {
             vars.push(serde_json::json!({"key": "NIGHTLY_RUNNER", "value": r}));
         }
         let body = serde_json::json!({"ref": branch, "variables": vars});
+        c.send("POST", &path, Some(&body))
+    }
+
+    fn dispatch_release(&self, c: &Call, tag: &str, _workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
+        let path = format!("projects/{}/pipeline", project(c));
+        let mut vars = vec![serde_json::json!({"key": "RELEASE_TAG", "value": tag})];
+        if let Some(r) = runner {
+            vars.push(serde_json::json!({"key": "RELEASE_RUNNER", "value": r}));
+        }
+        let body = serde_json::json!({"ref": tag, "variables": vars});
         c.send("POST", &path, Some(&body))
     }
 }

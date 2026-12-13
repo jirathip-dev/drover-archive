@@ -240,20 +240,54 @@ see the mirror mode below.
 (its bare repo is there) it reads the folder and copies the file.
 The checksum and `--version` checks are the same as for a GitHub release.
 
-## Mirror mode (`release = "mirror"`)
+## Mirror mode (`release = "mirror"` and `release = "mirror:<name>"`)
 
-Nothing is built on our hosts and nothing is downloaded. When main moves in the bare repo, drover tags its head
-`build-<sha7>` there (once, `release-tagged`) and the mirror push carries the tag and the code to every mirror; the
-mirror's own pipeline builds, tests and deploys (Azure Pipelines for the client fleet; a GitLab mirror's `.gitlab-ci.yml`
-release job, publishing to crates.io or npm with tokenless trusted publishing). A `release.toml` is not run on such a
-fleet, and `self-update` never reads a mirror-mode fleet. Production approvals stay in the mirror's own system.
+Nothing is built on our hosts and nothing is downloaded. When main moves in the bare repo (and no tag already points at
+its head), drover tags its head `build-<sha7>` there (once, `release-tagged`) and the mirror push carries the tag and
+the code to every mirror. A `release.toml` is not run on such a fleet, and `self-update` never reads a mirror-mode
+fleet. Production approvals stay in the mirror's own system.
 
-## A v tag's release on a mirror
+- **`release = "mirror"`:** every mirror's own tag-push pipeline builds, tests and deploys (for example Azure Pipelines
+  or a GitLab `.gitlab-ci.yml` release job with trusted publishing).
+- **`release = "mirror:<name>"`:** requires `forge = "local"` and a configured `[[fleet.<fleet>.mirror]]` named `<name>`
+  on a supported CI host. Standby mirrors still receive git pushes, while drover dispatches the release workflow on
+  `<name>` only whenever a release tag (`v*` or `build-<sha7>`) is pushed:
+  - **GitHub:** `POST repos/{repo}/actions/workflows/{release_workflow}/dispatches` (default `release_workflow =
+    "release.yml"`) with `{"ref": "<tag>", "inputs": {"tag": "<tag>", "runner": "<release_runner>"}}` (omitting `runner`
+    when `[fleet.<fleet>] release_runner` is unset).
+  - **GitLab:** `POST projects/{id}/pipeline` with `ref = "<tag>"` and variables `RELEASE_TAG=<tag>` (plus
+    `RELEASE_RUNNER` when `release_runner` is set).
+  - Records a passive `release-dispatched` event on success (preventing duplicate dispatches for the same tag) or
+    `release-dispatch-failed` on error (retried on the next mirror step or `drover mirror push`).
+  - `drover mirror watch <fleet>` watches push runs and the latest dispatched release tag on `<name>`, respecting each
+    mirror's `watch` filter.
 
-A mirror carries git refs only. A `v*` tag reaches it like any other ref (fast-forward only, the leak check first), and
-the mirror's own CI makes the tag's release page: a job on each `v*` tag uploads the files in the forge's
-`releases/<tag>/` (`<forge_path's parent>/releases/<fleet>/<tag>/`: the binaries, `SHA256SUMS`, `SHA256SUMS.sig`)
-and creates the release with the CI's own job token. drover holds no API token for it and makes no release call.
+## Public release asset mirroring (`publish_releases = true`)
+
+By default, a mirror carries git refs only (`publish_releases = false`). A `v*` tag reaches it like any other ref
+(fast-forward only, the leak check first), and a mirror's own CI can build its own release page without drover calling
+the mirror's release API.
+
+For `release = "local"` fleets that build and Developer ID sign binaries locally on the main host, set
+`publish_releases = true` on a GitHub `[[fleet.<fleet>.mirror]]` so public users get GitHub Releases with the signed
+assets while signing certificates never leave the main host:
+
+1. `release` / `release-tag` builds, signs, and writes `dist/*` and `SHA256SUMS` to
+   `<forge_path's parent>/releases/<fleet>/<tag>/`, creates the git tag, and starts a mirror step.
+2. After `mirror step` / `drover mirror push` pushes the tag to a GitHub mirror with `publish_releases = true`:
+   - When `public = true`, drover runs the `PUBLIC_LEAK` hygiene check on the tag name, tag/release notes, and asset
+     names first; any hit refuses publishing and logs a passive `release-mirror-failed` event (`code = "PUBLIC_LEAK"`).
+   - Otherwise drover publishes idempotently using `gh release create <tag> <files...> --repo <owner/repo> --title <tag>
+     --notes <notes>` (passing `--prerelease` for `build-staging-*` tags). If the GitHub Release already exists, it
+     uploads any missing assets with `gh release upload ... --clobber` or skips when all assets are already present.
+   - Uses the mirror's `key = "secret:<NAME>"` via `GH_TOKEN` when set on an HTTPS mirror, else the host's `gh` login.
+   - Logs a passive `release-mirrored` event (`mirror`, `tag`, `assets`, `url`) on success, or `release-mirror-failed` on
+     failure without blocking or rolling back the local release (retried idempotently on the next mirror step or
+     `drover mirror push`).
+
+`drover mirror status <fleet>` and `drover release <fleet> status` show each fleet's configured `release` target (and
+`release_runner` when set) and which mirrors have `publish_releases = true`.
+
 
 ## Self-update
 

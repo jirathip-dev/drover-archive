@@ -236,7 +236,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
                 timeout,
             },
         ),
-        Sub::Status { json } => status(ctx, out, &fleet, json),
+        Sub::Status { json } => status(ctx, f, out, &fleet, json),
         Sub::Resume {
             wait,
             timeout,
@@ -588,15 +588,43 @@ fn open_bump_pr(
     Ok((issue_num, pr_num))
 }
 
-fn status(ctx: &Ctx, out: &mut dyn Write, fleet: &str, as_json: bool) -> Result<i32> {
+fn status(ctx: &Ctx, f: &Fleet, out: &mut dyn Write, fleet: &str, as_json: bool) -> Result<i32> {
     let events = working(&ctx.state)?;
     let rel = state::fold(&events, fleet);
+    let mode = f.release_mode().word();
+    let pub_mirrors: Vec<&str> = f
+        .mirror
+        .iter()
+        .filter(|m| m.publish_releases)
+        .map(|m| m.name.as_str())
+        .collect();
     if as_json {
-        writeln!(out, "{}", serde_json::to_string_pretty(&rel)?)?;
+        let mut v = match &rel {
+            Some(r) => serde_json::to_value(r)?,
+            None => json!({}),
+        };
+        v.put("release", json!(mode));
+        v.put("publish_releases", json!(pub_mirrors));
+        if let Some(runner) = &f.release_runner {
+            v.put("release_runner", json!(runner));
+        }
+        writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
         return Ok(0);
     }
+    let runner = f
+        .release_runner
+        .as_deref()
+        .map_or_else(String::new, |r| format!(" (runner {r})"));
+    let pub_text = if pub_mirrors.is_empty() {
+        "none".to_string()
+    } else {
+        pub_mirrors.join(", ")
+    };
     let Some(rel) = rel else {
-        writeln!(out, "{fleet}: no release recorded")?;
+        writeln!(
+            out,
+            "{fleet}: release {mode}{runner} · publish_releases {pub_text} · no release recorded"
+        )?;
         return Ok(0);
     };
     writeln!(
@@ -607,6 +635,7 @@ fn status(ctx: &Ctx, out: &mut dyn Write, fleet: &str, as_json: bool) -> Result<
         rel.next,
         phase_word(&rel.phase)
     )?;
+    writeln!(out, "  target: {mode}{runner}  publish_releases: {pub_text}")?;
     writeln!(
         out,
         "  issue: #{}  PR: #{}  branch: {}  head: {:.7}",

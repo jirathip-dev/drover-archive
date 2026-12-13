@@ -84,6 +84,25 @@ every = "off"         # no sweep for this fleet
   - When `nightly` is omitted, `local_nightly` keeps backward compatibility (`true` -> `"local"`, `false` -> legacy off-host watch on every supported CI mirror). When `nightly` is set, it takes precedence over `local_nightly`.
 - **Per-mirror `watch`:** `watch` accepts `"push"` (release/push watch) and `"nightly"` (nightly watch), or `[]` to disable CI watching on a standby mirror. When `watch` is omitted on a supported CI host (GitHub, GitLab, Azure), `"push"` is active and `"nightly"` is active on the selected `nightly = "mirror:<name>"` mirror (or all supported CI mirrors under legacy `local_nightly = false`). `drover mirror ci <fleet>` and `drover mirror status <fleet>` show both each mirror's active `watch` roles and the fleet's active `nightly` target.
 
+## Release target and public release asset mirroring (#2969)
+
+Release host selection and public GitHub Release asset publishing are configured in `fleet.toml` without repo PRs:
+
+```toml
+[fleet.web]
+release = "mirror:github"        # "local" | "mirror" | "mirror:<name>" | "github"
+release_runner = "macos-14"      # optional dispatch input `runner` (GitHub) or variable `RELEASE_RUNNER` (GitLab)
+
+[[fleet.web.mirror]]
+name = "github"
+url = "https://github.com/owner/web"
+release_workflow = "release.yml" # GitHub workflow file dispatched for `release = "mirror:<name>"` (default: "release.yml")
+publish_releases = false         # set true on a GitHub mirror of a `release = "local"` fleet to mirror local release assets
+```
+
+- **`release` targets:** `"github"` (default on `forge = "github"`), `"local"` (default on `forge = "local"`), `"mirror"` (legacy tag-push on all mirrors), or `"mirror:<name>"` (requires `forge = "local"` and a configured mirror `<name>` on a supported CI host; dispatches only `<name>` via GitHub `workflow_dispatch` using `release_workflow` — independent of `nightly_workflow` — or GitLab pipeline API when a release tag is pushed, and polls dispatched tag runs in `drover mirror watch` when `"push"` watch is active on `<name>`).
+- **`publish_releases`:** `bool` (default `false`) on `[[fleet.<n>.mirror]]`; validated at config load to allow GitHub mirrors only. On `release = "local"` fleets, after `mirror step` / `drover mirror push` pushes a release tag whose local folder `<forge_path's parent>/releases/<fleet>/<tag>/` has `SHA256SUMS`, drover runs `PUBLIC_LEAK` checks when `public = true` and idempotently creates or updates the GitHub Release with all kept assets (`--prerelease` for `build-staging-*`). See [releases.md](../releases.md) for event details.
+
 ## Three-tier CI split (PR, cloud nightly, promotion)
 
 Heavy fleets split verification and delivery into three tiers so the main host stays fast for PR checks and agent lanes:

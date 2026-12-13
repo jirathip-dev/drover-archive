@@ -116,4 +116,8 @@ impl Adapter for Azure {
     fn dispatch(&self, c: &Call, _branch: &str, _workflow: Option<&str>, _runner: Option<&str>) -> Result<()> {
         anyhow::bail!("nightly dispatch is not supported on azure mirror {}", c.project.path)
     }
+
+    fn dispatch_release(&self, c: &Call, _tag: &str, _workflow: Option<&str>, _runner: Option<&str>) -> Result<()> {
+        anyhow::bail!("release dispatch is not supported on azure mirror {}", c.project.path)
+    }
 }

@@ -42,6 +42,19 @@ impl<'a> Call<'a> {
         self.call(method, path, body).map(drop)
     }
 
+    pub(crate) fn run_for(&self, args: &[String], wait: Duration) -> Result<crate::runner::Out> {
+        let prog = self.prog();
+        match &self.token {
+            None => self.r.run_for(prog, args, "", wait),
+            Some(t) => {
+                let sh = format!("{}=\"$(cat)\"; export {0}; exec \"$@\"", self.token_var());
+                let mut all = argv(&["-c", &sh, "sh", prog]);
+                all.extend(args.iter().cloned());
+                self.r.run_for("sh", &all, t, wait)
+            }
+        }
+    }
+
     fn prog(&self) -> &'static str {
         match self.project.host {
             Host::Gitlab => "glab",
@@ -80,14 +93,8 @@ impl<'a> Call<'a> {
         };
         let prog = self.prog();
         let o = match (&self.token, stdin_body) {
-            (None, None) => self.r.run_for(prog, &a, "", self.wait)?,
+            (_, None) => self.run_for(&a, self.wait)?,
             (None, Some(b)) => self.r.run_for(prog, &a, &b, self.wait)?,
-            (Some(t), None) => {
-                let sh = format!("{}=\"$(cat)\"; export {0}; exec \"$@\"", self.token_var());
-                let mut all = argv(&["-c", &sh, "sh", prog]);
-                all.extend(a);
-                self.r.run_for("sh", &all, t, self.wait)?
-            }
             (Some(t), Some(b)) => {
                 let sh = format!("IFS= read -r {0}; export {0}; exec \"$@\"", self.token_var());
                 let mut all = argv(&["-c", &sh, "sh", prog]);

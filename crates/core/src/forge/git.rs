@@ -757,6 +757,18 @@ pub(crate) fn tag_delete(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), G
     ok_in(r, "tag-delete", dir, &["tag", "-d", name]).map(drop)
 }
 
+pub(crate) fn tag_message(r: &dyn Runner, dir: &Path, name: &str) -> Option<String> {
+    let out = ok_in(
+        r,
+        "tag-message",
+        dir,
+        &["for-each-ref", "--format=%(contents)", &format!("refs/tags/{name}")],
+    )
+    .ok()?;
+    let trimmed = out.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 pub(crate) fn refs_peeled(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> {
     let fmt = "--format=%(refname) %(objectname) %(*objectname)";
     let out = ok_in(r, "refs", dir, &["for-each-ref", fmt, "refs/heads", "refs/tags"])?;

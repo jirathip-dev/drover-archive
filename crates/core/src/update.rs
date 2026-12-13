@@ -41,11 +41,12 @@ pub fn self_update(
         writeln!(out, "= self-update: no fleet for the drover repo")?;
         return Ok(0);
     };
-    if f.release_mode() == crate::config::ReleaseKind::Mirror {
+    if f.release_mode().is_mirror() {
         writeln!(
             out,
-            "= self-update: fleet {} has release = \"mirror\": its mirror's pipeline publishes; nothing is read here",
-            f.name
+            "= self-update: fleet {} has release = \"{}\": its mirror's pipeline publishes; nothing is read here",
+            f.name,
+            f.release_mode().word()
         )?;
         return Ok(0);
     }

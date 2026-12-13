@@ -32,8 +32,12 @@ fn job_end(j: &Value) -> (JobEnd, Option<String>) {
     }
 }
 
-fn is_nightly(event: &str) -> bool {
-    matches!(event, "schedule" | "workflow_dispatch")
+fn matches_trigger(event: &str, t: Trigger) -> bool {
+    match t {
+        Trigger::Schedule => matches!(event, "schedule" | "workflow_dispatch"),
+        Trigger::Push => !matches!(event, "schedule" | "workflow_dispatch"),
+        Trigger::Release => matches!(event, "workflow_dispatch" | "push"),
+    }
 }
 
 impl Adapter for Github {
@@ -42,7 +46,7 @@ impl Adapter for Github {
         let all = c.get(&format!("repos/{repo}/actions/runs?branch={branch}&per_page={limit}"))?;
         Ok(list(&all, "/workflow_runs")
             .iter()
-            .filter(|r| is_nightly(&str_at(r, "/event")) == (t == Trigger::Schedule))
+            .filter(|r| matches_trigger(&str_at(r, "/event"), t))
             .map(|r| Run {
                 id: u64_at(r, "/id"),
                 pipeline: str_at(r, "/name"),
@@ -98,6 +102,17 @@ impl Adapter for Github {
             Some(r) => serde_json::json!({"ref": branch, "inputs": {"runner": r}}),
             None => serde_json::json!({"ref": branch}),
         };
+        c.send("POST", &path, Some(&body))
+    }
+
+    fn dispatch_release(&self, c: &Call, tag: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
+        let wf = workflow.unwrap_or("release.yml");
+        let path = format!("repos/{}/actions/workflows/{wf}/dispatches", c.project.path);
+        let inputs = match runner {
+            Some(r) => serde_json::json!({"tag": tag, "runner": r}),
+            None => serde_json::json!({"tag": tag}),
+        };
+        let body = serde_json::json!({"ref": tag, "inputs": inputs});
         c.send("POST", &path, Some(&body))
     }
 }

@@ -23,11 +23,12 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
-/// What started a run: a push (any start but a schedule) or a schedule.
+/// What started a run: a push, a schedule, or a dispatched release tag run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
     Push,
     Schedule,
+    Release,
 }
 
 /// How a run stands.
@@ -75,7 +76,7 @@ pub struct Job {
     pub infra: Option<String>,
 }
 
-/// A CI host's reads, rerun, and nightly dispatch.
+/// A CI host's reads, rerun, and workflow/pipeline dispatch.
 pub trait Adapter: Sync {
     fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>>;
     fn jobs(&self, c: &Call, run: &Run) -> Result<Vec<Job>>;
@@ -87,6 +88,7 @@ pub trait Adapter: Sync {
     }
     fn rerun(&self, c: &Call, job: &Job) -> Result<()>;
     fn dispatch(&self, c: &Call, branch: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()>;
+    fn dispatch_release(&self, c: &Call, tag: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()>;
 }
 
 /// A mirror whose CI drover reads.
@@ -136,6 +138,22 @@ pub fn dispatch_nightly(ctx: &Ctx, r: &dyn Runner, f: &Fleet, mirror_name: &str)
         &f.integration,
         m.nightly_workflow.as_deref(),
         f.nightly_runner.as_deref(),
+    )
+}
+
+pub(crate) fn dispatch_release(ctx: &Ctx, r: &dyn Runner, f: &Fleet, mirror_name: &str, tag: &str) -> Result<()> {
+    let m = f
+        .mirror
+        .iter()
+        .find(|m| m.name == mirror_name)
+        .ok_or_else(|| anyhow::anyhow!("{}: unknown mirror \"{mirror_name}\"", f.name))?;
+    let ci = of(ctx, r, m)
+        .ok_or_else(|| anyhow::anyhow!("{}: mirror \"{mirror_name}\" is not on a supported CI host", f.name))?;
+    ci.adapter.dispatch_release(
+        &ci.call,
+        tag,
+        m.release_workflow.as_deref(),
+        f.release_runner.as_deref(),
     )
 }
 
@@ -206,18 +224,43 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     Ok(())
 }
 
+fn latest_dispatched_tag(ctx: &Ctx, fleet: &str, mirror: &str) -> Option<String> {
+    let log = working(&ctx.state).ok()?;
+    of_kind(&log, &["release-dispatched"])
+        .into_iter()
+        .rfind(|e| e.fleet == fleet && e.str("mirror") == Some(mirror))
+        .and_then(|e| e.str("tag").map(String::from))
+}
+
+fn poll_ref(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (f, ci, w): (&Fleet, &Ci, &Watch),
+    (git_ref, trigger): (&str, Trigger),
+) -> Result<()> {
+    let mut runs = ci.adapter.runs(&ci.call, git_ref, trigger, RUNS)?;
+    runs.sort_by_key(|x| std::cmp::Reverse(x.id));
+    let pipelines: BTreeSet<&str> = runs.iter().map(|x| x.pipeline.as_str()).collect();
+    for p in pipelines {
+        let mine: Vec<&Run> = runs.iter().filter(|x| x.pipeline == p).collect();
+        let Some(ended) = mine.iter().find(|x| matches!(x.end, RunEnd::Green | RunEnd::Red)) else {
+            continue;
+        };
+        let newer = mine.iter().any(|x| x.id > ended.id && x.end == RunEnd::Running);
+        one(ctx, cfg, r, out, (f, ci, w), (ended, newer))?;
+    }
+    Ok(())
+}
+
 fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (f, ci, w): (&Fleet, &Ci, &Watch)) -> Result<()> {
     for branch in (w.branches)(f) {
-        let mut runs = ci.adapter.runs(&ci.call, &branch, w.trigger, RUNS)?;
-        runs.sort_by_key(|x| std::cmp::Reverse(x.id));
-        let pipelines: BTreeSet<&str> = runs.iter().map(|x| x.pipeline.as_str()).collect();
-        for p in pipelines {
-            let mine: Vec<&Run> = runs.iter().filter(|x| x.pipeline == p).collect();
-            let Some(ended) = mine.iter().find(|x| matches!(x.end, RunEnd::Green | RunEnd::Red)) else {
-                continue;
-            };
-            let newer = mine.iter().any(|x| x.id > ended.id && x.end == RunEnd::Running);
-            one(ctx, cfg, r, out, (f, ci, w), (ended, newer))?;
+        poll_ref(ctx, cfg, r, out, (f, ci, w), (&branch, w.trigger))?;
+    }
+    if w.name == release::RELEASE.name && f.release_mode().mirror_name() == Some(ci.mirror.name.as_str()) {
+        if let Some(tag) = latest_dispatched_tag(ctx, &f.name, &ci.mirror.name) {
+            poll_ref(ctx, cfg, r, out, (f, ci, w), (&tag, Trigger::Release))?;
         }
     }
     Ok(())

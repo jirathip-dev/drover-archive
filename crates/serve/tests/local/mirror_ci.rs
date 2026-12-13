@@ -808,3 +808,68 @@ fn mirror_ci_and_mirror_status_show_watch_roles_and_nightly_target() {
     assert_eq!(rows[1]["nightly"], json!("mirror:github"));
     assert_eq!(rows[1]["watch"], json!([]));
 }
+
+#[test]
+fn mirror_watch_polls_dispatched_release_tag_respecting_watch_filter() {
+    let base = CONFIG.replacen(
+        "repo = \"jirathip-dev/sendmeter\"",
+        "repo = \"jirathip-dev/sendmeter\"\nforge = \"local\"\nforge_path = \"/tmp/s.git\"\n\
+         tracker = \"local\"\nissue_start = 100\nlocal_check = \"true\"\nrelease = \"mirror:github\"",
+        1,
+    );
+    let cfg = format!(
+        "{base}\n[[fleet.sendmeter.mirror]]\nname = \"github\"\nurl = \"{}\"\nwatch = [\"push\"]\n\
+         [[fleet.sendmeter.mirror]]\nname = \"gitlab\"\nurl = \"{}\"\nwatch = []\n",
+        Host::Github.url(),
+        Host::Gitlab.url()
+    );
+    let c = ctx(&tmpdir("mirror-ci-release-tag"), &cfg);
+    append(
+        &c.state,
+        &Event::new(
+            c.now,
+            "sendmeter",
+            None,
+            "release-dispatched",
+            json!({"mirror": "github", "tag": "v1.2.3"}),
+        )
+        .passive(),
+    )
+    .unwrap();
+    let tag_run = Host::Github
+        .runs(&[(400, St::Green)])
+        .replace(r#""event":"push""#, r#""event":"workflow_dispatch""#);
+    let f = Fake::default()
+        .reply(&Host::Github.runs_line("staging"), Host::Github.empty())
+        .reply(&Host::Github.runs_line("main"), Host::Github.empty())
+        .reply(&Host::Github.runs_line("v1.2.3"), &tag_run)
+        .reply(&Host::Github.jobs_line(400), &Host::Github.jobs(400, 1, St::Green));
+
+    let (code, out) = run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(f.calls.borrow().iter().all(|l| !l.starts_with("glab")));
+    let runs = kinds(&c, "watch-run");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].str("watch"), Some("release"));
+    assert_eq!(runs[0].str("mirror"), Some("github"));
+    assert_eq!(runs[0].str("branch"), Some("v1.2.3"));
+
+    let cfg_off = cfg.replacen("watch = [\"push\"]", "watch = []", 1);
+    let c_off = ctx(&tmpdir("mirror-ci-release-tag-off"), &cfg_off);
+    append(
+        &c_off.state,
+        &Event::new(
+            c_off.now,
+            "sendmeter",
+            None,
+            "release-dispatched",
+            json!({"mirror": "github", "tag": "v1.2.3"}),
+        )
+        .passive(),
+    )
+    .unwrap();
+    let f_off = Fake::default();
+    let (code, out) = run(&c_off, &f_off, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(f_off.calls.borrow().is_empty());
+}
