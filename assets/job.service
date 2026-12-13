@@ -1,9 +1,0 @@
-[Unit]
-Description=drover {label}
-
-[Service]
-Environment=PATH={path}
-ExecStart={args}
-StandardOutput=append:{log}
-StandardError=append:{log}
-{when}

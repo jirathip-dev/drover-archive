@@ -1,0 +1,1 @@
+- MANUAL_CONFLICT: release (#2897): the release branch has manual commits and conflicts with the integration branch; merge the integration branch locally, push, and rerun `drover release <fleet> resume`

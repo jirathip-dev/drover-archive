@@ -33,6 +33,8 @@ pub struct Pulse {
     pub shell_from: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_seq: Option<u64>,
 }
 
 fn path(ctx: &Ctx) -> std::path::PathBuf {

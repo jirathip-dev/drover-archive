@@ -12,6 +12,7 @@ stateDiagram-v2
     state "design" as design
     state "design-review" as design_review
     state "impl" as impl
+    state "bump" as bump
     state "review(n)" as review
     state "fix(n)" as fix
     state "ready" as ready
@@ -32,6 +33,9 @@ stateDiagram-v2
     impl --> review : pushed, fast-green, waiting-ci, ci-not-started, no-change
     impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
+    bump --> merged : merged-outside
+    bump --> needs_human : pr-closed, no-pr, conflicting, ci-red, waiting-ci
+    bump --> review : ci-not-started, waiting-ci, fast-green, fast-green-recheck, pushed, recheck
     review --> merged : merged-outside
     review --> needs_human : pr-closed, record
     review --> ready : record
@@ -43,13 +47,13 @@ stateDiagram-v2
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
     ready --> needs_human : pr-closed, ci-red, conflict
-    ready --> review : next-check
+    ready --> review : verify, next-check
     ready --> fix : merge, ci-red, conflict
     blocked --> merged : merged-outside, merge
     blocked --> needs_human : pr-closed, conflict
     blocked --> fix : merge, conflict, back
+    blocked --> review : stale, back
     blocked --> ready : back
-    blocked --> review : back
     needs_human --> queued : decided
     needs_human --> impl : decided
     needs_human --> fix : decided
@@ -170,6 +174,7 @@ flowchart TD
     other -.- k_heavy_poll_millis(["heavy_poll_millis = 500"])
     other -.- k_hold_sample_secs(["hold_sample_secs = 10"])
     other -.- k_tick_beat_secs(["tick_beat_secs = 60"])
+    other -.- k_job_retry_millis(["job_retry_millis = 1000"])
     other -.- k_orchestrator_idle_minutes(["orchestrator_idle_minutes = 30"])
     other -.- k_orchestrator_reply_minutes(["orchestrator_reply_minutes = 10"])
     other -.- k_orchestrator_change_minutes(["orchestrator_change_minutes = 30"])
@@ -198,6 +203,7 @@ flowchart TD
     other -.- k_backup_age_minutes(["backup_age_minutes = 10"])
     other -.- k_backup_restore_minutes(["backup_restore_minutes = 30"])
     other -.- k_backup_vacuum_secs(["backup_vacuum_secs = 30"])
+    other -.- k_release_wait_secs(["release_wait_secs = 1800"])
 ```
 
 ## History baseline

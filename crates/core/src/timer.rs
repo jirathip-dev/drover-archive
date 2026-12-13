@@ -1,11 +1,17 @@
-use crate::config::Config;
+use crate::config::{Config, Limits};
 use crate::events::{age, emit, working, Event, Json};
 use crate::runner::{ok, Runner};
 use crate::{drive, host, Ctx};
 use anyhow::{Context, Result};
+use farrier_service::{
+    Env, Files, Installed, Job, Launchd, Log, Platform, ProcessType, Removed, Restart, Schedule, Service,
+};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub const TICK: &str = "dev.drover.tick";
 /// The retired every-minute `drive` job: `timer install` removes it, the service took its place.
@@ -37,81 +43,81 @@ pub const STAGING: &str = "dev.drover.serve-staging";
 pub const MORE: [(&str, &[&str]); 1] = [(UPDATE, &["self-update"])];
 const MAC: bool = cfg!(target_os = "macos");
 const FIX: &str = "drover timer install";
-const ABANDON: &str = "<key>AbandonProcessGroup</key><true/>";
 /// One Services row: (item, tone `g|a|r`, detail, the fix shown on red).
 pub type Row = (String, &'static str, String, String);
 
-/// The job's files (path, content) for launchd (`mac`) or systemd: `argv` every `every` seconds or kept alive (0), with an explicit PATH, both streams to `<state>/tick.log` (or `serve.log`).
-pub fn files(ctx: &Ctx, label: &str, argv: &[&str], path: &str, every: u64, mac: bool) -> Vec<(PathBuf, String)> {
-    let (i, secs) = (every > 0, every.to_string());
-    let log = ctx.state.with_file_name(if i { "tick.log" } else { "serve.log" });
-    let log = log.to_string_lossy();
-    let (cmd, when, template, dest) = if mac {
-        let strings = argv.iter().map(|a| format!("<string>{a}</string>")).collect();
-        let serve = "KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n<key>ProcessType</key><string>Interactive</string>";
-        let when = if i {
-            "StartInterval</key><integer>{secs}</integer>"
-        } else {
-            serve
-        };
-        let dest = format!("Library/LaunchAgents/{label}.plist");
-        (strings, when, include_str!("../assets/job.plist"), dest)
+fn env(ctx: &Ctx, l: &Limits, runner: Option<farrier_service::Runner>) -> Env {
+    Env {
+        platform: if MAC { Platform::Launchd } else { Platform::Systemd },
+        home: ctx.home.clone(),
+        config_home: ctx.home.join(".config"),
+        uid: std::fs::metadata(&ctx.home).map_or(0, |m| m.uid()),
+        tools: std::ffi::OsString::new(),
+        backoff: Duration::from_millis(l.job_retry_millis),
+        runner,
+        limit: Duration::from_secs(l.shed_call_secs),
+    }
+}
+
+/// Job `label`: `argv` every `every` seconds or kept alive (0), with an explicit PATH, both streams to `<state>/tick.log` (or `serve.log`).
+pub fn job(ctx: &Ctx, label: &str, argv: &[&str], path: &str, every: u64) -> Result<Job> {
+    let (schedule, log, process_type) = if every > 0 {
+        (
+            Schedule::Every(Duration::from_secs(every)),
+            "tick.log",
+            ProcessType::Standard,
+        )
     } else {
-        let when = if i {
-            "Type=oneshot"
-        } else {
-            "Restart=on-failure\n\n[Install]\nWantedBy=default.target"
-        };
-        let dest = format!(".config/systemd/user/{label}.service");
-        (argv.join(" "), when, include_str!("../assets/job.service"), dest)
+        (
+            Schedule::KeepAlive(Restart::OnFailure),
+            "serve.log",
+            ProcessType::Interactive,
+        )
     };
-    let kv = [("{label}", label), ("{args}", &cmd), ("{path}", path), ("{log}", &log)];
-    let fill = |s: String, (k, v): &(&str, &str)| s.replace(k, v).replace("{secs}", &secs);
-    let text = kv.iter().fold(template.replace("{when}", when), fill);
-    let timer = ctx.home.join(format!(".config/systemd/user/{label}.timer"));
-    let unit = include_str!("../assets/job.timer").replace("{secs}", &secs);
-    let timer = (every > 0 && !mac).then_some((timer, unit));
-    std::iter::once((ctx.home.join(dest), text)).chain(timer).collect()
+    let launchd = Launchd {
+        process_type,
+        abandon_process_group: true,
+    };
+    let job = Job::new(label, argv, schedule)?.path(path).launchd(launchd);
+    Ok(job.log(Log::File(ctx.state.with_file_name(log))))
 }
 
-fn ctl(ctx: &Ctx, label: &str, every: bool) -> [String; 3] {
-    if MAC {
-        let uid = std::fs::metadata(&ctx.home).map_or(0, |m| m.uid());
-        let (t, plist) = (format!("gui/{uid}/{label}"), files(ctx, label, &[], "", 0, true));
-        let p = plist.into_iter().next().unwrap_or_default().0;
-        let load = format!("launchctl bootstrap gui/{uid} {}", p.display());
-        return [format!("launchctl print {t}"), load, format!("launchctl bootout {t}")];
-    }
-    let unit = format!("{label}.{}", if every { "timer" } else { "service" });
-    ["is-active", "enable --now", "disable --now"].map(|a| format!("systemctl --user {a} {unit}"))
+fn named(ctx: &Ctx, label: &str, every: bool) -> Result<Job> {
+    job(ctx, label, &["/"], "", u64::from(every))
 }
 
-fn refused(ctx: &Ctx, r: &dyn Runner, label: &str, every: bool) -> bool {
-    let said = exec(r, &ctl(ctx, label, every)[0]).unwrap_or_default();
-    ["spawn failed", "OS_REASON_CODESIGNING"]
-        .iter()
-        .any(|w| said.contains(w))
-}
-
-/// Unload job `label`, wait up to 10 s until it is gone, then load it, 3 tries with backoff.
-pub fn rebootstrap(ctx: &Ctx, r: &dyn Runner, label: &str, every: bool) -> Result<String> {
-    let [probe, up, down] = ctl(ctx, label, every);
-    exec(r, &down).ok();
-    for _ in 0..10 {
-        if exec(r, &probe).is_err() {
-            break;
+/// `f` on `job` as a service of this host, each `launchctl` or `systemctl` it runs going through `r`.
+pub fn on<T: Send>(ctx: &Ctx, r: &dyn Runner, job: Job, f: impl FnOnce(&Service) -> T + Send) -> T {
+    type Ask = (String, Vec<String>, Duration, Sender<std::io::Result<(bool, String)>>);
+    let (tx, rx) = std::sync::mpsc::channel::<Ask>();
+    let ask = move |tool: &str, args: &[String], limit: Duration| {
+        let (back, got) = std::sync::mpsc::channel();
+        tx.send((tool.into(), args.to_vec(), limit, back))
+            .map_err(std::io::Error::other)?;
+        got.recv().map_err(std::io::Error::other)?
+    };
+    let env = env(ctx, r.limits(), Some(farrier_service::Runner(Arc::new(ask))));
+    std::thread::scope(|s| {
+        let done = s.spawn(move || f(&Service::new(job, &env)));
+        for (tool, args, limit, back) in rx {
+            let o = r.run_for(&tool, &args, "", limit);
+            let said = o.map(|o| (o.code == 0, o.stdout + &o.stderr));
+            back.send(said.map_err(|e| std::io::Error::other(format!("{e:#}"))))
+                .ok();
         }
-        r.sleep(1);
-    }
-    let mut res = exec(r, &up);
-    for secs in [1, 2] {
-        if res.is_ok() {
-            break;
-        }
-        r.sleep(secs);
-        res = exec(r, &up);
-    }
-    res
+        done.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
+}
+
+fn pure(ctx: &Ctx, job: Job) -> Service {
+    Service::new(job, &env(ctx, Limits::fallback(), None))
+}
+
+/// Restart job `label` again from a bootout and a load: the fix when a restart left it not serving.
+pub fn reload(ctx: &Ctx, r: &dyn Runner, label: &str) -> Result<()> {
+    Ok(on(ctx, r, named(ctx, label, false)?, |s| {
+        s.stop().and_then(|()| s.start())
+    })?)
 }
 
 /// Whether job `label` runs with a pid and `addr` accepts a connection, waiting up to 10 s.
@@ -126,54 +132,40 @@ pub fn serving(ctx: &Ctx, r: &dyn Runner, label: &str, addr: &str) -> bool {
 
 /// Whether job `label`'s file is written.
 pub fn has_job(ctx: &Ctx, label: &str) -> bool {
-    files(ctx, label, &[], "", 0, MAC).first().is_some_and(|f| f.0.exists())
+    named(ctx, label, false).is_ok_and(|j| pure(ctx, j).files().first().is_some_and(|f| f.0.exists()))
 }
 
 /// Load the installed board job when it is not loaded; logs `serve-revived`.
 pub fn revive(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<()> {
     let label = cfg.serve.launchd_label.as_deref().unwrap_or("dev.drover.serve");
     let down = || job_pid(ctx, r, label).is_err();
-    if !has_job(ctx, label) || !down() || rebootstrap(ctx, r, label, false).is_err() || down() {
+    if !has_job(ctx, label) || !down() || on(ctx, r, named(ctx, label, false)?, Service::start).is_err() || down() {
         return Ok(());
     }
     let d = serde_json::json!({"label": label});
     emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "serve-revived", d))
 }
 
-/// Restart job `label` on the binary just installed: `launchctl kickstart -k`, else `systemctl --user restart`; a job launchd refuses is re-bootstrapped.
-pub fn restart(ctx: &Ctx, r: &dyn Runner, label: &str) -> Result<String> {
-    if refused(ctx, r, label, false) {
-        return rebootstrap(ctx, r, label, false);
-    }
-    exec(r, &restart_cmd(ctx, label))
+/// Restart job `label` on the binary just installed; a job launchd refuses, or one not loaded, is bootstrapped again.
+pub fn restart(ctx: &Ctx, r: &dyn Runner, label: &str) -> Result<()> {
+    Ok(on(ctx, r, named(ctx, label, false)?, Service::restart)?)
 }
 
 /// The command that restarts job `label`.
 pub fn restart_cmd(ctx: &Ctx, label: &str) -> String {
-    let probe = ctl(ctx, label, false)[0].replacen("print", "kickstart -k", 1);
-    probe.replacen("is-active", "restart", 1)
+    named(ctx, label, false).map_or_else(|e| format!("{e:#}"), |j| pure(ctx, j).commands().restart)
+}
+
+/// The command that loads job `label`.
+pub fn load_cmd(ctx: &Ctx, label: &str) -> String {
+    named(ctx, label, false).map_or_else(|e| format!("{e:#}"), |j| pure(ctx, j).commands().load)
 }
 
 /// The pid job `label` runs (`None` while stopped); `Err` if the job is not loaded.
 pub fn job_pid(ctx: &Ctx, r: &dyn Runner, label: &str) -> Result<Option<u32>> {
-    let out = if MAC {
-        exec(r, &ctl(ctx, label, false)[0])?
-    } else {
-        let o = exec(
-            r,
-            &format!("systemctl --user show -p MainPID -p LoadState {label}.service"),
-        )?;
-        anyhow::ensure!(o.contains("LoadState=loaded"), "{label} is not loaded");
-        o
-    };
-    let pid = out.lines().find_map(|l| {
-        let l = l.trim();
-        l.strip_prefix("pid = ")
-            .or_else(|| l.strip_prefix("MainPID="))?
-            .parse()
-            .ok()
-    });
-    Ok(pid.filter(|p| *p > 0))
+    let st = on(ctx, r, named(ctx, label, false)?, Service::status)?;
+    anyhow::ensure!(st.loaded, "{label} is not loaded");
+    Ok(st.pid)
 }
 
 /// The pids listening on `addr`'s port.
@@ -185,14 +177,15 @@ pub fn listeners(r: &dyn Runner, addr: &str) -> Vec<u32> {
 
 /// The own interval jobs launchd refuses (`spawn failed`, `OS_REASON_CODESIGNING`).
 pub fn refused_jobs(ctx: &Ctx, r: &dyn Runner) -> Vec<&'static str> {
-    let labels = JOBS.iter().chain(&MORE).map(|j| j.0);
-    labels.filter(|l| refused(ctx, r, l, true)).collect()
+    let refused =
+        |l: &&str| named(ctx, l, true).is_ok_and(|j| on(ctx, r, j, Service::status).is_ok_and(|s| s.refused.is_some()));
+    JOBS.iter().chain(&MORE).map(|j| j.0).filter(refused).collect()
 }
 
-/// Re-bootstrap each refused own job, so launchd reads the new binary's signature.
+/// Bootstrap each refused own job again, so launchd reads the new binary's signature.
 pub fn heal(ctx: &Ctx, r: &dyn Runner) -> Vec<String> {
-    let line = |l: &str| match rebootstrap(ctx, r, l, true) {
-        Ok(_) => format!("re-bootstrapped {l}"),
+    let line = |l: &str| match named(ctx, l, true).and_then(|j| Ok(on(ctx, r, j, Service::start)?)) {
+        Ok(()) => format!("re-bootstrapped {l}"),
         Err(e) => format!("{l}: {e:#}"),
     };
     refused_jobs(ctx, r).into_iter().map(line).collect()
@@ -243,10 +236,9 @@ fn every(args: &[&str]) -> bool {
     !args.first().is_some_and(|a| ["serve", "service"].contains(a))
 }
 
-fn expect(ctx: &Ctx, cfg: &Config, label: &str, args: &[&str], path: &str) -> Vec<(PathBuf, String)> {
-    let every = every(args);
+fn expect(ctx: &Ctx, cfg: &Config, label: &str, args: &[&str], path: &str) -> Result<Job> {
     let secs = match args.first().copied().unwrap_or_default() {
-        _ if !every => 0,
+        _ if !every(args) => 0,
         "drive" => cfg.limits.fast_secs,
         "self-update" => 300,
         _ => cfg.limits.slow_secs,
@@ -257,27 +249,23 @@ fn expect(ctx: &Ctx, cfg: &Config, label: &str, args: &[&str], path: &str) -> Ve
         _ => (exe, args),
     };
     let cmd: Vec<&str> = std::iter::once(exe.as_str()).chain(args.iter().copied()).collect();
-    files(ctx, label, &cmd, path, secs, MAC)
+    job(ctx, label, &cmd, path, secs)
 }
 
-const STATES: [&str; 3] = ["missing", "outdated (args or interval differ)", "loaded"];
-
-/// Each own job against this build: `loaded`, `missing` (no file, or not loaded) or `outdated (args or interval differ)`; PATH is the host's, never compared.
+/// Each own job against this build: `loaded`, `missing` (no file, or not loaded) or `outdated (args or interval differ)`; the PATH is the installed one, never compared.
 pub fn drift(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<(&'static str, &'static str)> {
-    let same = |(p, t): &(PathBuf, String)| {
-        let x = std::fs::read_to_string(p).unwrap_or_default();
-        t.split_once('\0')
-            .map_or(x == *t, |(a, b)| x.starts_with(a) && x.ends_with(b))
-    };
     let state = |(label, args): (&'static str, &[&str])| {
-        let files = expect(ctx, cfg, label, args, "\0");
-        let up = files.iter().all(|f| f.0.exists()) && exec(r, &ctl(ctx, label, every(args))[0]).is_ok();
-        let i = usize::from(up) + usize::from(up && files.iter().all(same));
-        let abandons = |(p, _): &(PathBuf, String)| std::fs::read_to_string(p).is_ok_and(|x| x.contains(ABANDON));
-        if i == 1 && MAC && !files.iter().all(abandons) {
-            return (label, "outdated (no AbandonProcessGroup)");
+        if !has_job(ctx, label) {
+            return (label, "missing");
         }
-        (label, *STATES.get(i).unwrap_or(&"loaded"))
+        let path = installed_path(ctx, label).unwrap_or_default();
+        let st = expect(ctx, cfg, label, args, &path).and_then(|j| Ok(on(ctx, r, j, Service::status)?));
+        let state = match st {
+            Ok(s) if s.loaded && s.files == Files::Same => "loaded",
+            Ok(s) if s.loaded && s.files == Files::Differs => "outdated (args or interval differ)",
+            _ => "missing",
+        };
+        (label, state)
     };
     JOBS.map(state).to_vec()
 }
@@ -291,18 +279,17 @@ pub fn states(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<(&'static str, &'s
 
 /// The PATH the tick job runs with: its installed file's, else the one `install` would write.
 pub fn job_path(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> String {
-    let jobs = expect(ctx, cfg, JOBS[0].0, JOBS[0].1, "");
-    let file = jobs.first().map_or(Path::new(""), |f| f.0.as_path());
-    let key = if MAC {
-        "<key>PATH</key><string>"
-    } else {
-        "Environment=PATH="
-    };
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    let got = text
-        .split_once(key)
-        .and_then(|(_, t)| t.split(['<', '\n']).next().map(String::from));
-    got.unwrap_or_else(|| path(ctx, cfg, r))
+    installed_path(ctx, TICK).unwrap_or_else(|| path(ctx, cfg, r))
+}
+
+fn installed_path(ctx: &Ctx, label: &str) -> Option<String> {
+    let file = named(ctx, label, true)
+        .ok()
+        .and_then(|j| pure(ctx, j).files().into_iter().next())?;
+    let text = std::fs::read_to_string(file.0).ok()?;
+    let (_, t) = text.split_once("PATH")?;
+    let t = t.strip_prefix('=').or_else(|| Some(t.split_once("<string>")?.1))?;
+    t.split(['<', '"', '\n']).next().map(String::from)
 }
 
 fn path(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> String {
@@ -321,29 +308,21 @@ fn path(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> String {
 
 /// Write the job and load it (unless `!load`): `= already` when written (and loaded) as is, else `✓` or `✗ … → fix`.
 pub fn install(ctx: &Ctx, cfg: &Config, r: &dyn Runner, label: &str, args: &[&str], load: bool) -> String {
-    let (every, files) = (every(args), expect(ctx, cfg, label, args, &path(ctx, cfg, r)));
-    let [probe, up, down] = ctl(ctx, label, every);
-    let live = load && exec(r, &probe).is_ok() && !refused(ctx, r, label, every);
-    let same = |(p, t): &(PathBuf, String)| std::fs::read_to_string(p).is_ok_and(|x| x == *t);
-    if (live || !load) && files.iter().all(same) {
-        return format!("= already {label}");
+    let job = match expect(ctx, cfg, label, args, &path(ctx, cfg, r)) {
+        Ok(j) => j,
+        Err(e) => return format!("✗ {label}: {e:#} → {FIX}"),
+    };
+    let (done, up) = on(ctx, r, job, |s| {
+        let done = if load { s.install() } else { s.write() };
+        (done, s.commands().load)
+    });
+    match done {
+        Ok(Installed::Unchanged) => format!("= already {label}"),
+        Ok(_) if !load => format!("✓ wrote {label}; load it: {up}"),
+        Ok(_) => format!("✓ {up}"),
+        Err(farrier_service::Error::Io(p, e)) => format!("✗ {label}: {e} → check {}", p.display()),
+        Err(e) => format!("✗ {label}: {e} → {up}"),
     }
-    for (p, t) in &files {
-        let wrote = std::fs::create_dir_all(p.parent().unwrap_or(p)).and_then(|()| std::fs::write(p, t));
-        if let Err(e) = wrote {
-            return format!("✗ {label}: {e} → check {}", p.display());
-        }
-    }
-    if !load {
-        return format!("✓ wrote {label}; load it: {up}");
-    }
-    if live || MAC {
-        exec(r, &down).ok();
-    }
-    if !MAC {
-        exec(r, "systemctl --user daemon-reload").ok();
-    }
-    exec(r, &up).map_or_else(|e| format!("✗ {label}: {e:#} → {up}"), |_| format!("✓ {up}"))
 }
 
 /// `drover timer install|remove|status`.
@@ -373,7 +352,8 @@ pub fn timer(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, cmd: 
             .collect::<Vec<_>>()
             .join("\n"),
         _ => {
-            let up = exec(r, &ctl(ctx, label, true)[0]).is_ok();
+            let st = named(ctx, label, true).and_then(|j| Ok(on(ctx, r, j, Service::status)?));
+            let up = st.is_ok_and(|s| s.loaded);
             let on = if up { "loaded" } else { "not loaded" };
             let (_, detail) = tick_row(ctx, &working(&ctx.state)?);
             format!("{label}: {on} · tick {detail}")
@@ -384,15 +364,17 @@ pub fn timer(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, cmd: 
 }
 
 fn remove(ctx: &Ctx, r: &dyn Runner, label: &str, every: bool) -> String {
-    let files = files(ctx, label, &[], "", u64::from(every), MAC);
-    if !files.iter().any(|f| f.0.exists()) {
+    let Ok(job) = named(ctx, label, every) else {
+        return format!("= no {label} job");
+    };
+    if !pure(ctx, job.clone()).files().iter().any(|f| f.0.exists()) {
         return format!("= no {label} job");
     }
-    exec(r, &ctl(ctx, label, every)[2]).ok();
-    for f in &files {
-        std::fs::remove_file(&f.0).ok();
+    match on(ctx, r, job, Service::uninstall) {
+        Ok(Removed::Absent) => format!("= no {label} job"),
+        Ok(Removed::Removed) => format!("✓ removed {label}"),
+        Err(e) => format!("✗ {label}: {e:#} → {FIX}"),
     }
-    format!("✓ removed {label}")
 }
 
 fn installed(ctx: &Ctx, cfg: &Config, lines: &[(&str, String)]) -> Result<()> {
@@ -529,7 +511,7 @@ fn repair(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<(
             continue;
         }
         let line = install(ctx, cfg, r, label, args, true);
-        if line.starts_with('✓') && exec(r, &ctl(ctx, label, true)[0]).is_ok() {
+        if line.starts_with('✓') {
             let d = serde_json::json!({"label": label, "was": state});
             emit(
                 &ctx.state,

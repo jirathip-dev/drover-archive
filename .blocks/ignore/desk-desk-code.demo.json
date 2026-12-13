@@ -1,0 +1,12 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#code-tree",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#code-tree/text#tree",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

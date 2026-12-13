@@ -27,3 +27,4 @@
 - don't write a shed protocol client of drover's own: use shed-client; trips: a shed call (enforced by: none)
 - don't handle credentials or accounts: shed owns them; trips: a login, token or account path (enforced by: none)
 - don't build a cooee-only chat feature or a chat store in drover: its threads and thread blocks (desk thread, [chat], [move]) stay, new chat goes in cooee, which gets drover data only through the CLI or the MCP door; trips: a chat feature or chat store (enforced by: none)
+- don't commit design renders or mockup sources (PNGs, HTML, scripts, fixtures) under docs/design/: only a README.md lands there, renders go to the design branch (enforced by: design-readme-only `! git ls-files docs/design | grep -v '/README[.]md$' | sed 's|$|:1: only a README.md lands under docs/design, move it to the design branch|' | grep .`, shadow since 2026-12-12)

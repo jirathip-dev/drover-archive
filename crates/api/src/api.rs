@@ -338,6 +338,24 @@ pub struct LaneRow {
     pub place: String,
     /// #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
     pub runs_on: Option<RunsOn>,
+    /// #2089 / #2090: what shed reports of its ACP session's use; none before its first report.
+    pub usage: Option<LaneUsage>,
+}
+
+/// A lane's figures: the last turn's and the session's output tok/s, cache hit %, context used and size, turns, run time, tokens in and out, and think, tool and wait time; a figure shed does not report is absent.
+pub struct LaneUsage {
+    pub output_rate: Option<u64>,
+    pub session_rate: Option<u64>,
+    pub cache_pct: Option<u64>,
+    pub context_used: Option<u64>,
+    pub context_size: Option<u64>,
+    pub turns: Option<u64>,
+    pub run_secs: Option<u64>,
+    pub tokens_in: Option<u64>,
+    pub tokens_out: Option<u64>,
+    pub think_secs: Option<u64>,
+    pub tool_secs: Option<u64>,
+    pub wait_secs: Option<u64>,
 }
 
 /// A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.
@@ -1250,6 +1268,98 @@ pub struct DesignFile {
     pub path: String,
     pub src: String,
     pub kind: String,
+}
+
+/// API v1's `code/<fleet>/tree?ref=&path=`: the tree at `ref` (its commit `sha` and time `t`, `files` its file count), each folder on `path` open, its `rows` in the order drawn.
+pub struct CodeTree {
+    pub fleet: String,
+    #[serde(rename = "ref")]
+    pub at: String,
+    pub sha: String,
+    pub t: u64,
+    pub path: String,
+    pub files: u64,
+    pub rows: Vec<CodeEntry>,
+}
+
+/// A tree row: `kind` `dir` or `file`, a file's `size` in bytes and `too_big` over 1 MB, `depth` its folders above, `open` an open folder.
+pub struct CodeEntry {
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+    pub size: u64,
+    pub too_big: bool,
+    pub depth: u64,
+    pub open: bool,
+}
+
+/// API v1's `code/<fleet>/file?ref=&path=`: a file at `ref`: its `size`, `text` (none when `binary` or `too_big`, over 1 MB) and `last`, the last commit that changed it.
+pub struct CodeFile {
+    pub fleet: String,
+    #[serde(rename = "ref")]
+    pub at: String,
+    pub sha: String,
+    pub path: String,
+    pub size: u64,
+    pub binary: bool,
+    pub too_big: bool,
+    pub text: Option<String>,
+    pub last: Option<CodeCommit>,
+}
+
+/// A commit: `sha`, `subject`, `author`, commit time `t`, and the `issue` and `pr` its subject names (`(#issue) (#pr)`).
+pub struct CodeCommit {
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    pub t: u64,
+    pub issue: Option<u64>,
+    pub pr: Option<u64>,
+}
+
+/// API v1's `code/<fleet>/log?ref=&path=&skip=`: 50 commits of `ref` (that changed `path`, when given) newest first; `more` the next page's `skip`.
+pub struct CodeLog {
+    pub fleet: String,
+    #[serde(rename = "ref")]
+    pub at: String,
+    pub sha: String,
+    pub path: String,
+    pub commits: Vec<CodeCommit>,
+    pub more: Option<u64>,
+}
+
+/// API v1's `code/<fleet>/commit/<sha>`: a commit, its whole `message` and the `files` it changed against its first parent.
+pub struct CodeShow {
+    pub fleet: String,
+    pub commit: CodeCommit,
+    pub message: String,
+    pub files: Vec<CodeChange>,
+}
+
+/// A changed file: lines added and deleted, none for a binary file.
+pub struct CodeChange {
+    pub path: String,
+    pub adds: Option<u64>,
+    pub dels: Option<u64>,
+}
+
+/// API v1's `code/<fleet>/branches`: origin's branches (each `ahead`/`behind` the `integration` branch, and the `issue` and its `state` for an `issue-<n>` branch) and tags, with their head `sha` and time `t`.
+pub struct CodeBranches {
+    pub fleet: String,
+    pub integration: String,
+    pub branches: Vec<CodeBranch>,
+    pub tags: Vec<CodeBranch>,
+}
+
+/// A branch or tag of `code/<fleet>/branches`.
+pub struct CodeBranch {
+    pub name: String,
+    pub sha: String,
+    pub t: u64,
+    pub ahead: Option<u64>,
+    pub behind: Option<u64>,
+    pub issue: Option<u64>,
+    pub state: Option<String>,
 }
 
 /// The issue's latest why note: the round head it is on, its round and its `Owner:` line.

@@ -666,11 +666,11 @@ fn row(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Option<&
     json!({"ref": name.trim_start_matches("refs/heads/"), "ours": ours, "theirs": theirs, "state": st.word()})
 }
 
-fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
+/// `drover mirror status --json`'s value: each mirror's branches against ours, its last push and last error; empty with no mirror.
+pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Vec<Value>> {
     let f = cfg.fleet(fleet)?;
     if f.mirror.is_empty() {
-        writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
-        return Ok(0);
+        return Ok(vec![]);
     }
     let Some(home) = Home::of(ctx, r, f)? else {
         bail!("{fleet}: no home repo yet");
@@ -703,6 +703,15 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
             "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at")}),
         );
     }
+    Ok(all)
+}
+
+fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
+    if cfg.fleet(fleet)?.mirror.is_empty() {
+        writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
+        return Ok(0);
+    }
+    let all = standings(ctx, cfg, r, fleet)?;
     if as_json {
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
         return Ok(0);
@@ -747,6 +756,35 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// `drover mirror push <fleet> [<mirror>]`: push behind refs under `mirror-<fleet>.lock`; exit 1 if any mirror failed.
+pub fn push(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    mirror: Option<&str>,
+) -> Result<i32> {
+    if cfg.fleet(fleet)?.mirror.is_empty() {
+        writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
+        return Ok(0);
+    }
+    let secs = r.limits().mirror_push_secs + r.limits().mirror_call_secs;
+    let Some(held) = crate::drive::take(ctx, r, &lock(fleet), secs, fleet) else {
+        bail!("a mirror step holds {}: try again once it ends", lock(fleet));
+    };
+    sync(ctx, cfg, r, out, (fleet, mirror, true))?;
+    drop(held);
+    let rec = records(ctx, fleet);
+    let failed = cfg
+        .fleet(fleet)?
+        .mirror
+        .iter()
+        .filter(|m| mirror.is_none_or(|o| o == m.name));
+    let failed = failed.filter(|m| rec.at(&m.name).at("error").is_string()).count();
+    Ok(i32::from(failed > 0))
+}
+
 /// Run `drover mirror`.
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
     match a.cmd {
@@ -754,25 +792,6 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
         MirrorCmd::Step { fleet } => step(ctx, cfg, r, out, &fleet).map(|()| 0),
         MirrorCmd::Watch { fleet } => crate::ci::watch(ctx, cfg, r, out, &fleet).map(|()| 0),
         MirrorCmd::Ci { fleet, json } => crate::ci::show(ctx, cfg, out, (&fleet, json)),
-        MirrorCmd::Push { fleet, mirror } => {
-            if cfg.fleet(&fleet)?.mirror.is_empty() {
-                writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
-                return Ok(0);
-            }
-            let secs = r.limits().mirror_push_secs + r.limits().mirror_call_secs;
-            let Some(held) = crate::drive::take(ctx, r, &lock(&fleet), secs, &fleet) else {
-                bail!("a mirror step holds {}: try again once it ends", lock(&fleet));
-            };
-            sync(ctx, cfg, r, out, (&fleet, mirror.as_deref(), true))?;
-            drop(held);
-            let rec = records(ctx, &fleet);
-            let failed = cfg
-                .fleet(&fleet)?
-                .mirror
-                .iter()
-                .filter(|m| mirror.as_deref().is_none_or(|o| o == m.name));
-            let failed = failed.filter(|m| rec.at(&m.name).at("error").is_string()).count();
-            Ok(i32::from(failed > 0))
-        }
+        MirrorCmd::Push { fleet, mirror } => push(ctx, cfg, r, out, &fleet, mirror.as_deref()),
     }
 }

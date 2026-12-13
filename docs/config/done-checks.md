@@ -1,8 +1,8 @@
 # Done checks (#1362)
 
 `turn done` is a hard gate on its instant rules: before any review it reads, in the lane's worktree, that `HEAD` is the
-pushed PR head, the PR commits no lane file, and `.drover/tiers.toml` at `HEAD` loads with no hard rule under `daily`
-(`DONE_CHECK`), and that the PR body names the head (`PR_BODY`).
+pushed PR head, the PR commits no lane file, the PR adds no build output or oversize file (#2155), and `.drover/tiers.toml`
+at `HEAD` loads with no hard rule under `daily` (`DONE_CHECK`), and that the PR body names the head (`PR_BODY`).
 #2457: it runs no check and waits for no heavy slot: a passed `done` asks for the head's check (`gates`) and returns at
 once. The check runs its fast tier first: each `done_checks` entry (`[fleet.<n>] done_checks = ["…"]`), else, with the
 gatekeeper's `local_check`, `fast` from `.drover/tiers.toml` at the merge base (#2649) or gatekeeper's done selection
@@ -11,6 +11,27 @@ lines, whose `paths` match a changed file). The fast tier runs with CI's merge b
 frozen file is red there (#2157). The review starts once the fast tier is green while the PR tier still runs; a red fast
 part ends the check red, and the lane gets the red-CI fix round before any review. Rollout: a fleet that set `done_checks`
 only to stand in for the gatekeeper gates drops the line, so `.drover/tiers.toml` (or the gates) picks the fast tier.
+
+## Build output and oversize files (#2155)
+
+Every `turn done` runs this built-in check whether or not the fleet sets `done_checks`. It inspects only files **added**
+in `origin/<integration>...HEAD` (pre-existing tracked files edited by a PR are never tripped) and refuses `DONE_CHECK`
+when an added path matches:
+
+- folders (at any depth): `DerivedData/`, `Intermediates.noindex/`, `Build/Products/`, `out/`, `target/`, `.build/`,
+  `node_modules/`, `dist/`, `build/`, `__pycache__/`, `.next/`
+- files: `*.o`, `*.d`, `*.a`, `*.dylib`, `*.so`, `*.swiftmodule`, `*.swiftdoc`, `*.swiftsourceinfo`, `*.xcresult`,
+  `*.pyc`, `.DS_Store`
+- any single added file over the size cap (default `5` MB)
+
+The refusal lists up to 20 offending paths (then a count of the rest), the matched pattern or size, and the fix
+(`git rm -r --cached <path>`, add to `.gitignore`, commit, push, `drover turn done` again). For real repo exceptions
+(such as drover's `web/dist/` or generated `build/*.rs`), commit `.drover/artifacts.toml`:
+
+```toml
+allow = ["web/dist/**", "build/*.rs"]
+max_file_mb = 5 # optional; overrides the 5 MB cap (0 disables the size cap)
+```
 
 The gate clock (#1797) times each merge-time gate check and `drover hold`'s command. Time a check
 spends waiting for a heavy slot (`drover heavy`'s line) is not counted. While it runs, the host it runs on is sampled

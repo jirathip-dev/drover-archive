@@ -1,10 +1,11 @@
 {
+  "back": "Lanes",
   "blocks": [
     {
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "fix · working · local\n[sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12)\nclaude",
+          "markdown": "fix · working · local · 50m\nsendmeter #12\nclaude",
           "type": "text"
         },
         {
@@ -40,10 +41,6 @@
         },
         {
           "action": "kill",
-          "confirm": {
-            "ok": "Kill",
-            "title": "Kill sendmeter-impl-12?"
-          },
           "id": "act-kill",
           "label": "Kill",
           "style": "destructive",
@@ -54,10 +51,6 @@
         },
         {
           "action": "clean",
-          "confirm": {
-            "ok": "Clean",
-            "title": "Clean sendmeter-impl-12?"
-          },
           "id": "act-clean",
           "label": "Clean",
           "style": "destructive",
@@ -74,14 +67,71 @@
     {
       "blocks": [
         {
+          "id": "figures",
+          "items": [
+            {
+              "label": "tok/s · last turn",
+              "value": "—"
+            },
+            {
+              "label": "tok/s · session",
+              "value": "—"
+            },
+            {
+              "label": "cache hit",
+              "value": "—"
+            },
+            {
+              "label": "context",
+              "value": "—"
+            },
+            {
+              "label": "turns",
+              "value": "—"
+            },
+            {
+              "label": "run time",
+              "value": "50m"
+            },
+            {
+              "label": "tokens in",
+              "value": "—"
+            },
+            {
+              "label": "tokens out",
+              "value": "—"
+            },
+            {
+              "label": "think",
+              "value": "—"
+            },
+            {
+              "label": "tool",
+              "value": "—"
+            },
+            {
+              "label": "wait",
+              "value": "—"
+            }
+          ],
+          "type": "stat"
+        }
+      ],
+      "header": "details",
+      "id": "details",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
           "blocks": [
             {
-              "id": "t-0-t",
+              "id": "t1-1-t",
               "markdown": "fix the test",
               "type": "text"
             }
           ],
-          "id": "t-0",
+          "id": "t1-1",
           "name": "drover",
           "role": "system",
           "type": "message"
@@ -90,10 +140,41 @@
       "header": "transcript",
       "id": "transcript",
       "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "badge": {
+            "text": "FAIL",
+            "tone": "bad"
+          },
+          "id": "verdict-head",
+          "subtitle": "at aaaaaaa",
+          "title": "review · FAIL",
+          "type": "row",
+          "value": "58m"
+        }
+      ],
+      "header": "verdict · latest for #12",
+      "id": "verdict",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-none",
+          "markdown": "no stored brief: this lane was spawned before drover kept one",
+          "type": "text"
+        }
+      ],
+      "header": "brief",
+      "id": "brief",
+      "side": true,
+      "type": "section"
     }
   ],
-  "cancel": "Close",
   "id": "lane-sendmeter-impl-12",
   "title": "sendmeter-impl-12",
-  "type": "sheet"
+  "type": "screen"
 }

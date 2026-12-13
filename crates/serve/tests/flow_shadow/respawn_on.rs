@@ -7,14 +7,10 @@ use drover::flow::table::Action;
 use drover::flow::{decide, table, Clock, Cond, Deadline, Exit, Now, Step};
 use serde_json::json;
 
-const ON: &str = "integration = \"staging\"\nflow = \"on\"";
 const NOW: u64 = 1_000_000;
 
 fn on(name: &str) -> drover::Ctx {
-    ctx(
-        &tmpdir(name),
-        &CONFIG.replace("integration = \"staging\"   # never main", ON),
-    )
+    ctx(&tmpdir(name), CONFIG)
 }
 
 fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: serde_json::Value) {
@@ -66,12 +62,12 @@ fn quiet() -> u64 {
 }
 
 #[test]
-fn row_fixed_a_lane_that_ended_its_turn_still_working_is_respawned_once_quiet_never_nudged() {
+fn row_fixed_a_lane_that_ended_its_turn_still_working_gets_a_continue_prompt_once_quiet_never_a_respawn() {
     let row = "issue/build/lane-ended-working";
     let s = step("impl", ended(Lane::Done, Turn::Working), &starts(), NOW - 60);
     assert_eq!((s.row.as_str(), s.now.due()), (row, None), "inside stall_minutes");
     let s = step("fix(1)", ended(Lane::Done, Turn::Working), &starts(), quiet());
-    assert_eq!((s.row.as_str(), s.now.due()), (row, Some(Action::Respawn)));
+    assert_eq!((s.row.as_str(), s.now.due()), (row, Some(Action::Nudge)));
     let s = step("impl", ended(Lane::Done, Turn::None), &starts(), quiet());
     assert_eq!(s.row, "issue/build/lane-ended", "no turn end: nudged first");
 }
@@ -87,7 +83,7 @@ fn row_fixed_a_check_that_ended_with_no_verdict_is_nudged_then_respawned_after_s
         "start_minutes is no deadline"
     );
     let s = step("review(1)", rev, &starts(), quiet());
-    assert_eq!((s.expired, s.exit.clone()), (true, Exit::Retry(Action::Nudge)), "{s:?}");
+    assert_eq!((s.expired, s.now.due()), (true, Some(Action::Nudge)), "{s:?}");
     let tried = |n| Episode {
         tries: [(row.to_string(), n)].into(),
         ..starts()

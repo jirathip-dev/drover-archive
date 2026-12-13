@@ -380,6 +380,9 @@ pub struct Fleet {
     pub forge_path: Option<String>,
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
+    /// Who may run `drover release` for this fleet: `owner` (default) or `orchestrator` (`patch`/`minor`/`resume`/`abort`; `major` and `--force` stay owner-only).
+    #[serde(default)]
+    pub release_by: ReleaseBy,
     pub local_check: Option<String>,
     /// Run daily sweeps and nightly/coverage gates locally on the main host (default `true`); `false` when external CI (GitLab or Azure DevOps) runs nightly.
     #[serde(default = "yes")]
@@ -508,6 +511,9 @@ pub struct Fleet {
     /// Globs of UI files: a PR touching one goes through the verify stage.
     #[serde(default)]
     pub ui_paths: Vec<String>,
+    /// Globs of security-sensitive files: a PR touching one gets rev's security section.
+    #[serde(default)]
+    pub sensitive_paths: crate::security::SensitivePaths,
     /// The orchestrator thread (`t6`) lane asks go to first; unset = the repo's most recently active thread.
     pub ask_thread: Option<String>,
     /// `[fleet.<n>.runtime]`, this fleet's new lanes' runtime over the global `[runtime]` (a pilot on one fleet).
@@ -526,9 +532,6 @@ pub struct Fleet {
     pub sandbox: Option<Sandbox>,
     /// lanes see history since this commit only (`drover baseline`); unset = all of it.
     pub baseline: Option<Baseline>,
-    /// `flow`: `shadow` (default) runs today's drive with the table beside it, logging only; `on` drive acts on the flow table's rows; `legacy` today's drive alone (#1649, #2085).
-    #[serde(default, rename = "flow")]
-    pub engine: Engine,
     /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
     #[serde(default)]
     pub mirror: Vec<Mirror>,
@@ -574,14 +577,13 @@ pub enum ForgeKind {
     Local,
 }
 
-/// `[fleet.<n>] flow`: which drive acts on the fleet's issues.
+/// `[fleet.<n>] release_by`: who may run `drover release` without a run card.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Engine {
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseBy {
     #[default]
-    Shadow,
-    On,
-    Legacy,
+    Owner,
+    Orchestrator,
 }
 
 fn jobs(name: &str, all: &BTreeMap<String, toml::Table>, f: &Fleet) -> Result<BTreeMap<String, crate::jobs::Job>> {
@@ -778,9 +780,8 @@ pub struct Role {
     pub model: Option<String>,
     /// Reasoning effort, mapped per harness (`harness::effort_ok`); `[limits].effort` when unset.
     pub effort: Option<String>,
-    /// MCP servers (by `.mcp.json` name) the lane gets; none by default.
-    #[serde(default)]
-    pub mcp: Vec<String>,
+    /// The MCP servers (by name) the lane gets: narrows the repo's `.agents/tools.toml` list; unset is that whole list, or none without the file.
+    pub mcp: Option<Vec<String>>,
     /// A file appended to the role's kind prompt (`roles/impl.md` for a build, `roles/rev.md` for a check).
     pub prompt: Option<String>,
     /// Host tags this role's lanes need besides the fleet's.
@@ -922,6 +923,7 @@ pub struct Limits {
     pub heavy_poll_millis: u64,
     pub hold_sample_secs: u64,
     pub tick_beat_secs: u64,
+    pub job_retry_millis: u64,
     pub orchestrator_idle_minutes: u64,
     pub orchestrator_reply_minutes: u64,
     pub orchestrator_change_minutes: u64,
@@ -959,6 +961,7 @@ pub struct Limits {
     pub mirror_push_secs: u64,
     pub mirror_ci_poll_secs: u64,
     pub desk_triage_cap: u32,
+    pub release_wait_secs: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -1103,6 +1106,7 @@ impl Default for Limits {
             heavy_poll_millis: 500,
             hold_sample_secs: 10,
             tick_beat_secs: 60,
+            job_retry_millis: 1000,
             orchestrator_idle_minutes: 30,
             orchestrator_reply_minutes: 10,
             orchestrator_change_minutes: ORCHESTRATOR_CHANGE_MINUTES,
@@ -1140,6 +1144,7 @@ impl Default for Limits {
             mirror_push_secs: 1800,
             mirror_ci_poll_secs: 300,
             desk_triage_cap: 2,
+            release_wait_secs: 1800,
         }
     }
 }
@@ -1779,7 +1784,7 @@ fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
     Ok(())
 }
 
-const RETIRED: [(&str, &str); 15] = [
+const RETIRED: [(&str, &str); 16] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1797,6 +1802,10 @@ const RETIRED: [(&str, &str); 15] = [
     (
         "setup",
         "#2352: shed has no plain terminals; sign in with `shed account login <provider> <account>`",
+    ),
+    (
+        "fleet.*.flow",
+        "#2710: drive acts on the flow table's rows, the only drive",
     ),
 ];
 const MIRROR_RELEASE: &str = "#2477: a v tag's release is made by the mirror's own CI from the forge's releases/<tag>/";

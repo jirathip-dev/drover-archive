@@ -79,9 +79,12 @@ pub(super) fn back(
     kick: bool,
 ) -> Option<(&'static str, String, Option<u64>)> {
     if let Some(n) = spawn {
-        let backoff = retrying(ctx, ev, fleet, n).map(|w| ("SPAWN_BACKOFF", w));
+        let backoff = retry_at(ctx, ev, fleet, n).map(|(w, at)| ("SPAWN_BACKOFF", w, at));
         let quiet = || super::kicks::quiet(ctx, ev, (fleet, n), step);
-        return backoff.or_else(quiet).filter(|_| !kick).map(|(k, w)| (k, w, None));
+        return backoff
+            .or_else(quiet)
+            .filter(|_| !kick)
+            .map(|(k, w, at)| (k, w, Some(at)));
     }
     let n = issue?;
     let last = crate::action::last(ev, fleet, n, step).filter(|e| e.kind == "failed")?;
@@ -98,14 +101,26 @@ pub(super) fn back(
     (left > 0).then_some(("STEP_BACKOFF", why, Some(at)))
 }
 
+fn retry_at(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(String, u64)> {
+    let l = ctx.limits();
+    if let Some(h) = crate::respawn::held(ev, fleet, n) {
+        return Some((crate::respawn::line(&l, ctx.now, h), h.ts + l.start_hold_hours * 3600));
+    }
+    backoff(ctx, ev, fleet, n).map(|(k, left, e)| {
+        (
+            format!(
+                "starting · retry {k}/{} in {}: {e}",
+                l.respawn_max,
+                crate::events::age(left)
+            ),
+            ctx.now + left,
+        )
+    })
+}
+
 /// `starting · retry k/<respawn_max> in <age>: <error>` while `fleet` #`n` backs off; its quiet hold's line while held.
 pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
-    if let Some(h) = crate::respawn::held(ev, fleet, n) {
-        return Some(crate::respawn::line(&ctx.limits(), ctx.now, h));
-    }
-    let max = ctx.limits().respawn_max;
-    backoff(ctx, ev, fleet, n)
-        .map(|(k, left, e)| format!("starting · retry {k}/{max} in {}: {e}", crate::events::age(left)))
+    retry_at(ctx, ev, fleet, n).map(|r| r.0)
 }
 
 pub(crate) fn extend_row(ctx: &Ctx, ev: &[Event], w: &mut crate::waiting::Waiting, paused: bool) {

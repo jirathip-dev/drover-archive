@@ -12,6 +12,7 @@ pub mod agent_time;
 pub mod agents;
 pub mod amend;
 pub mod arch;
+pub mod artifacts;
 pub mod autonomy;
 pub mod backup;
 pub mod baseline;
@@ -29,11 +30,12 @@ mod cli;
 pub mod clock;
 pub mod clone;
 pub mod config;
+pub mod cut;
 pub mod db;
 pub mod design;
 pub mod devices;
 pub mod diagram;
-mod digest;
+pub mod digest;
 pub mod doctor;
 pub mod done;
 pub mod drive;
@@ -77,6 +79,7 @@ pub mod pipelines;
 pub mod policy;
 pub mod pr_adopt;
 pub mod promise;
+pub mod promote;
 pub mod propose;
 pub mod protection;
 pub mod providers;
@@ -94,6 +97,7 @@ pub mod schedule;
 mod schedule_laws;
 pub mod search;
 pub mod secret;
+pub mod security;
 pub mod service;
 pub mod session;
 pub mod setup;
@@ -111,6 +115,7 @@ pub mod sweep;
 pub mod term;
 pub mod thread;
 pub mod timer;
+pub mod tools;
 pub mod top;
 pub mod tracker;
 pub mod triage;
@@ -125,7 +130,7 @@ pub mod webpush;
 pub mod why;
 
 use anyhow::{bail, Context, Result};
-pub use cli::{main_with, usage_doc, usage_for, write_stderr};
+pub use cli::{main_with, queue_cmd, usage_doc, usage_for, write_stderr, QueueCmd};
 use config::{home, set_in, set_value, write_atomic, Config};
 use events::{emit, working, Event, Json};
 use runner::Runner;
@@ -321,6 +326,18 @@ pub fn set(
             }
         }
         models::Seen::read(r).for_role(&cfg, fleet, role, &to).check(m)?;
+    }
+    if let Some((_, agent)) = wanted.iter().find(|(k, _)| *k == "agent") {
+        let lacks = crate::tools::for_role(&cfg, fleet, role, &cur).and_then(|t| crate::tools::missing(r, agent, &t));
+        match lacks {
+            Ok(m) if m.is_empty() => {}
+            Ok(m) => writeln!(
+                out,
+                "warning: {agent} cannot load {fleet}'s {role} tools: {}\n{role} spawns refuse TOOLS_MISSING until it is fixed",
+                crate::tools::say(&m)
+            )?,
+            Err(e) => writeln!(out, "warning: cannot check {agent} against {fleet}'s {role} tools: {e:#}")?,
+        }
     }
     let mut new = text.clone();
     let mut changes = vec![];

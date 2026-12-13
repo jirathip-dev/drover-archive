@@ -18,10 +18,14 @@
         { "type": "screen", "id": "threads", "label": "Threads", "source": "drover", "path": "/screens/threads", "place": "panel" },
         { "type": "screen", "id": "events", "label": "Activity", "source": "drover", "path": "/screens/desk/activity", "place": "panel" },
         { "type": "screen", "id": "gates", "label": "Gates", "source": "drover", "path": "/screens/gates", "place": "panel" },
+        { "type": "screen", "id": "ops", "label": "Ops", "source": "drover", "path": "/screens/ops", "place": "panel" },
+        { "type": "screen", "id": "code", "label": "Code", "source": "drover", "path": "/screens/desk/code", "place": "panel" },
         { "type": "screen", "id": "scene", "label": "Scene", "source": "drover", "path": "/screens/scene", "place": "panel" },
         { "type": "screen", "id": "fleets", "label": "Fleets", "source": "drover", "path": "/screens/fleets", "place": "panel" },
         { "type": "screen", "id": "hosts", "label": "Load", "source": "drover", "path": "/screens/hosts", "place": "panel" },
         { "type": "screen", "id": "notify", "label": "Notifications", "source": "drover", "path": "/screens/notify", "place": "panel" },
+        { "type": "screen", "id": "settings", "label": "Settings", "source": "drover", "path": "/screens/desk/settings", "place": "panel" },
+        { "type": "screen", "id": "new", "label": "New issue", "source": "drover", "path": "/screens/desk/new", "place": "panel" },
         { "type": "screen", "id": "commands", "label": "Go to", "source": "drover", "path": "/screens/desk/commands", "place": "hidden", "config": { "key": "mod+k" } }
       ],
       "detail": [

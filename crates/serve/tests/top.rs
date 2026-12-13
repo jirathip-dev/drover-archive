@@ -168,16 +168,15 @@ fn doctor_crosses_lane_priority_for_a_build_lane_process_at_normal_priority_and_
     assert!(!out.contains("[normal priority]"), "{out}");
 }
 
-fn history(c: &drover::Ctx, rows: &[(u64, f64)]) {
-    let p = c.state.with_file_name("host-history.jsonl");
-    let mut text = std::fs::read_to_string(&p).unwrap_or_default();
+fn history(sh: &FakeShed, rows: &[(u64, f64)]) {
+    let mut st = sh.lock();
+    let mut kept = st.stats["history"].as_array().cloned().unwrap_or_default();
     for (ts, idle) in rows {
-        text += &format!(
-            "{}\n",
-            json!({"ts": ts, "host": "host_a", "cpu_idle": idle, "lanes": 1})
-        );
+        let mut s = common::fake_shed::load(*idle);
+        s["at"] = json!(ts);
+        kept.push(s);
     }
-    std::fs::write(p, text).unwrap();
+    st.stats["history"] = json!(kept);
 }
 
 fn minutes(from: u64, to: u64, idle: f64) -> Vec<(u64, f64)> {
@@ -192,13 +191,13 @@ fn overloads(c: &drover::Ctx) -> Vec<Value> {
 
 #[test]
 fn ten_minutes_over_the_limit_alerts_once_with_the_top_five_and_again_after_load_drops() {
-    let (mut c, _sh, f, _) = setup("top-overload", "");
+    let (mut c, sh, f, _) = setup("top-overload", "");
     let at = |m: u64| m * 60;
-    history(&c, &minutes(1000, 1009, 10.0));
+    history(&sh, &minutes(1000, 1009, 10.0));
     c.now = at(1009);
     run(&c, &f, &["check"]);
     assert_eq!(overloads(&c).len(), 0, "9 minutes over is not yet an overload");
-    history(&c, &minutes(1010, 1010, 10.0));
+    history(&sh, &minutes(1010, 1010, 10.0));
     c.now = at(1010);
     run(&c, &f, &["check"]);
     let all = overloads(&c);
@@ -222,17 +221,17 @@ fn ten_minutes_over_the_limit_alerts_once_with_the_top_five_and_again_after_load
     let why = all[0]["reason"].as_str().unwrap();
     assert!(why.starts_with("host_a cpu idle 10% < 15% for 10m; top: 85% "), "{why}");
     for m in [1011, 1015] {
-        history(&c, &minutes(m, m, 8.0));
+        history(&sh, &minutes(m, m, 8.0));
         c.now = at(m);
         run(&c, &f, &["check"]);
     }
     assert_eq!(overloads(&c).len(), 1, "quiet while the overload lasts");
-    history(&c, &minutes(1016, 1016, 50.0));
-    history(&c, &minutes(1017, 1026, 10.0));
+    history(&sh, &minutes(1016, 1016, 50.0));
+    history(&sh, &minutes(1017, 1026, 10.0));
     c.now = at(1026);
     run(&c, &f, &["check"]);
     assert_eq!(overloads(&c).len(), 1, "a new overload waits its own 10 minutes");
-    history(&c, &minutes(1027, 1027, 10.0));
+    history(&sh, &minutes(1027, 1027, 10.0));
     c.now = at(1027);
     run(&c, &f, &["check"]);
     let all = overloads(&c);
@@ -246,8 +245,8 @@ fn ten_minutes_over_the_limit_alerts_once_with_the_top_five_and_again_after_load
 
 #[test]
 fn overload_minutes_comes_from_the_config() {
-    let (mut c, _sh, f, _) = setup("top-overload-cfg", "overload_minutes = 3\n");
-    history(&c, &minutes(1000, 1003, 10.0));
+    let (mut c, sh, f, _) = setup("top-overload-cfg", "overload_minutes = 3\n");
+    history(&sh, &minutes(1000, 1003, 10.0));
     c.now = 1003 * 60;
     run(&c, &f, &["check"]);
     assert_eq!(overloads(&c).len(), 1);

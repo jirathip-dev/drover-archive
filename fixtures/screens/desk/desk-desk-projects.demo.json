@@ -1,6 +1,12 @@
 {
   "actions": [
     {
+      "label": "+ New issue",
+      "tap": {
+        "open": "/screens/desk/new"
+      }
+    },
+    {
       "action": "drive",
       "label": "Drive now",
       "values": {

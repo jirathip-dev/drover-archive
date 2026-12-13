@@ -1,0 +1,1 @@
+- NOT_FAST_FORWARD: promote (#2787): `main` is not an ancestor of the integration branch; `drover promote` only fast-forwards `main` (even with `--force`), never force-pushes it

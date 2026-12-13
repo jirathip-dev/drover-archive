@@ -56,6 +56,7 @@ build_root = ""           # #630: retired (builds go under the worktree root); a
 stray_roots = []          # #536: never clean the real /tmp or $TMPDIR
 max_in_flight_total = 0   # #1801: tests/in_flight_total.rs turns it on
 shed_read_millis = 20     # a fake shed's event stream is quiet at once
+job_retry_millis = 0      # a fake launchctl's refused load is tried again at once
 "#;
 
 /// `RefCell`'s API over an `RwLock`: runners are `Sync` (serve's watcher has its own thread).
@@ -219,16 +220,6 @@ pub fn made_at(f: Fake, wt: &Path, (commit, tree): (&str, &str)) -> Fake {
 
 /// Batch suffix: each remote read in the step's one ssh script ends with it.
 pub const BATCH: &str = " </dev/null 2>/dev/null; printf '\\036%s\\036' \"$?\"";
-
-/// The waiting line `sendmeter` shows under its engine: the flow row's `row` under `flow = "on"`, else today's `today`.
-pub fn said<'a>(c: &Ctx, today: &'a str, row: &'a str) -> &'a str {
-    let cfg = drover::config::Config::load(&c.config).unwrap();
-    if cfg.fleet["sendmeter"].engine == drover::config::Engine::On {
-        row
-    } else {
-        today
-    }
-}
 
 /// The step's poll: every host's report on `r` into the view, as `drive` takes it before it plans.
 pub fn look(c: &Ctx, r: &dyn Runner) {
@@ -409,7 +400,7 @@ fn reap_at_exit(d: &Path) {
     use std::io::Write;
     static REAPER: std::sync::OnceLock<std::sync::Mutex<std::process::Child>> = std::sync::OnceLock::new();
     let reaper = REAPER.get_or_init(|| {
-        let script = r#"while IFS= read -r d; do [ -e "$d" ] && set -- "$@" "$d"; done; [ $# -eq 0 ] || { chmod -R u+rwx -- "$@" 2>/dev/null; rm -rf -- "$@"; }"#;
+        let script = r#"while IFS= read -r d; do set -- "$@" "$d"; done; for d in "$@"; do [ -e "$d" ] || continue; chmod -R u+rwx -- "$d" 2>/dev/null; rm -rf -- "$d"; done"#;
         let child = std::process::Command::new("sh")
             .args(["-c", script, "reaper"])
             .stdin(std::process::Stdio::piped())
@@ -866,9 +857,10 @@ pub fn herdr_setup(f: Fake) -> Fake {
 
 /// A shed session as `ls` lists it: `name`, `status` (shed's reported word; none: unreported), `cwd`, `labels`, `exited`.
 pub fn session(v: &serde_json::Value) -> drover::session::Session {
+    let life = if v["exited"] == true { "exited" } else { "running" };
     let t = serde_json::json!({"name": v["name"], "labels": v.get("labels").cloned().unwrap_or(serde_json::json!({})),
         "cwd": v["cwd"].as_str().unwrap_or("/"), "cmd": [], "keep": true,
-        "state": if v["exited"] == true { "exited" } else { "running" }, "exit": v.get("exit").cloned(), "pid": 7,
+        "state": life, "flow": fake_shed::flow(life), "exit": v.get("exit").cloned(), "pid": 7,
         "reported": v.get("status").map(|s| serde_json::json!({"state": s, "note": v.get("note")}))});
     let s: drover::session::Session = serde_json::from_value::<drover::shed::proto::TerminalInfo>(t)
         .unwrap()
@@ -1018,29 +1010,56 @@ pub fn serve_bin() -> PathBuf {
 pub fn drover_bin() -> &'static str {
     static BUILT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     BUILT.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_BIN_EXE_drover-serve")).parent().unwrap();
-        let profile = match dir.file_name().unwrap().to_str().unwrap() {
-            "debug" => "dev",
-            p => p,
-        };
-        let o = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "--frozen",
-                "-p",
-                "drover",
-                "--bin",
-                "drover",
-                "--profile",
-                profile,
-            ])
-            .arg("--target-dir")
-            .arg(dir.parent().unwrap())
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
+        let serve = Path::new(env!("CARGO_BIN_EXE_drover-serve"));
+        let dir = serve.parent().unwrap();
+        let bin = dir.join("drover");
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join(".drover-bin.lock"))
             .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        dir.join("drover").to_str().unwrap().to_string()
+        lock_file.lock().unwrap();
+        let meta = |p: &Path| {
+            let m = p.metadata().ok()?;
+            let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+            Some(format!("{}:{}:{}", m.len(), t.as_secs(), t.subsec_nanos()))
+        };
+        let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/src/main.rs");
+        let stamp = meta(serve).zip(meta(&main)).map(|(a, b)| format!("{a}/{b}"));
+        let stamp_path = dir.join(".drover-bin.stamp");
+        let fresh = bin.exists()
+            && stamp
+                .as_deref()
+                .is_some_and(|s| std::fs::read_to_string(&stamp_path).ok().as_deref() == Some(s));
+        if !fresh {
+            let profile = match dir.file_name().unwrap().to_str().unwrap() {
+                "debug" => "dev",
+                p => p,
+            };
+            let o = std::process::Command::new(env!("CARGO"))
+                .args([
+                    "build",
+                    "--frozen",
+                    "-p",
+                    "drover",
+                    "--bin",
+                    "drover",
+                    "--profile",
+                    profile,
+                ])
+                .arg("--target-dir")
+                .arg(dir.parent().unwrap())
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            if let Some(s) = stamp {
+                std::fs::write(&stamp_path, s).ok();
+            }
+        }
+        bin.to_str().unwrap().to_string()
     })
 }
 

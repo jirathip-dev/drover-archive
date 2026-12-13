@@ -40,6 +40,7 @@ pub fn role_prompt(role: &str) -> &'static str {
             "\n",
             include_str!("../roles/prune.md")
         ),
+        "security" => include_str!("../roles/security.md"),
         "verify" => include_str!("../roles/verify.md"),
         _ => include_str!("../roles/rev.md"),
     }
@@ -55,7 +56,8 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
 }
 
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
-    let own = matches!(role, "lesson" | "triage" | "deps" | "prune") || role == "verify" && f.family(role) == "rev";
+    let own = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security")
+        || role == "verify" && f.family(role) == "rev";
     if own {
         role
     } else {
@@ -76,8 +78,8 @@ pub(crate) fn profiles(cfg: &Config) -> Vec<(&str, &Fleet, &str, &Role, String)>
 /// Write every harness's files for every role's profile, so `drover set` alone can switch a role's harness; a generated profile no role names any more (a retired role's) is removed.
 pub fn profiles_sync(ctx: &Ctx, cfg: &Config, usage: &dyn Fn(Local) -> String, out: &mut dyn Write) -> Result<()> {
     let all = profiles(cfg);
-    for (_, f, role, r, profile) in &all {
-        access::mcp_servers(cfg, f, r)?;
+    for (fleet, f, role, r, profile) in &all {
+        crate::tools::for_role(cfg, fleet, role, r)?;
         let local = Local::profile(cfg, profile);
         let usage = usage(local);
         for h in providers::lanes() {
@@ -147,9 +149,8 @@ pub struct Plan {
     pub lane: String,
     pub env: std::collections::BTreeMap<String, String>,
     pub port: u16,
-    /// The only MCP servers the lane gets, and the lane-local file a harness reads them from.
-    pub mcp: serde_json::Map<String, Value>,
-    pub mcp_file: PathBuf,
+    /// The only MCP servers and the CLIs the lane gets (`tools::for_role`), passed to shed as they are.
+    pub tools: crate::shed::proto::Tools,
     /// Display title head (`<fleet> · <role> #<issue>`) and the full lane title built from it.
     pub head: String,
     pub title: String,
@@ -236,7 +237,6 @@ impl Plan {
         self.env.insert("DROVER_HOST".into(), pl.name.clone());
         self.worktree = pl.root.join(f.repo_name()).join(&self.branch);
         self.brief = self.worktree.join(".brief.md");
-        self.mcp_file = self.worktree.join(".mcp.lane.json");
         self.kick = format!("Read {} and execute it fully.", self.brief.display());
     }
 }
@@ -329,6 +329,14 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
                 format!("{fleet}#{issue} is an open epic's parent: drover never builds it"),
             );
         }
+        if crate::cut::state::is_bump_issue(&ev, fleet, issue) && !f.flow().is_check(role) {
+            return refused(
+                "RELEASE_NO_IMPL",
+                format!(
+                    "{fleet}#{issue} is a release bump PR: never spawn `{role}`; fix and run `drover release {fleet} resume`"
+                ),
+            );
+        }
         let impl_branch = crate::gate::branch_of(st.as_ref(), issue);
         let (agent, branch, base, head) = if f.family(role) == "rev" {
             let rounds = st.as_ref().and_then(|s| s.stage_rounds.get(f.flow().stage_of(role)));
@@ -369,7 +377,6 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
     };
     let kick = format!("Read {} and execute it fully.", brief.display());
     let lane = format!("{fleet}:{issue}:{role}");
-    let mcp_file = worktree.join(".mcp.lane.json");
     let events = working(&ctx.state)?;
     let st = fold(&events);
     let open = st.values().filter(|s| !s.done()).flat_map(|s| s.lanes.values());
@@ -401,8 +408,7 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
         lane,
         env,
         port,
-        mcp: access::mcp_servers(cfg, f, r)?,
-        mcp_file,
+        tools: crate::tools::for_role(cfg, fleet, role, r)?,
         head,
         title,
         sandbox: f.sandbox,
@@ -489,6 +495,13 @@ fn brief(
             fleet = p.lane.split(':').next().unwrap_or_default(),
             integration = integration,
             issue = issue
+        ),
+        _ if p.role == "security" => format!(
+            include_str!("../roles/brief-security.md"),
+            fleet = p.lane.split(':').next().unwrap_or_default(),
+            integration = integration,
+            issue = issue,
+            paths = crate::security::paths_list(&f.sensitive_paths)
         ),
         _ => format!(
             include_str!("../roles/brief-impl.md"),
@@ -607,20 +620,6 @@ pub fn unguarded(ctx: &Ctx, (profile, family, h): (&str, &str, &str), id: &str) 
     } else {
         String::new()
     }
-}
-
-pub(crate) fn acp_mcp(p: &Plan) -> Vec<Value> {
-    let pairs = |v: &Value| -> Vec<Value> {
-        let kv = v.as_object().into_iter().flatten();
-        kv.map(|(k, v)| json!({"name": k, "value": v})).collect()
-    };
-    p.mcp
-        .iter()
-        .map(|(name, s)| match s["type"].as_str() {
-            Some(t @ ("http" | "sse")) => json!({"type": t, "name": name, "url": s["url"], "headers": pairs(&s["headers"])}),
-            _ => json!({"name": name, "command": s["command"], "args": s.get("args").unwrap_or(&json!([])), "env": pairs(&s["env"])}),
-        })
-        .collect()
 }
 
 fn no_webkit(ctx: &Ctx, cfg: &Config, ev: &[Event], (fleet, issue): (&str, u64), e: &anyhow::Error) {
@@ -879,6 +878,33 @@ pub fn status(r: &dyn Runner, wt: &str) -> Result<String> {
     ok(r, "git", &args.collect::<Vec<_>>())
 }
 
+/// Drover's own copy of lane `agent`'s brief, written at its spawn: a cleaned or remote lane still shows it.
+pub fn brief_copy(ctx: &Ctx, agent: &str) -> PathBuf {
+    ctx.state.with_file_name("briefs").join(format!("{agent}.md"))
+}
+
+/// The sha256 of issue `fleet` #`issue`'s spec body that lane `agent` was briefed from, kept beside its brief.
+pub fn briefed_spec(ctx: &Ctx, agent: &str) -> Option<String> {
+    std::fs::read_to_string(brief_copy(ctx, agent).with_extension("spec"))
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+fn keep_brief(ctx: &Ctx, (fleet, issue): (&str, u64), p: &Plan, text: &str) -> Result<()> {
+    crate::hosts::write(&p.brief, text).context("writing the brief")?;
+    let copy = brief_copy(ctx, &p.agent);
+    std::fs::create_dir_all(copy.parent().unwrap_or(&copy))?;
+    crate::config::write_atomic(&copy, text).context("keeping the brief")?;
+    let sha = spec_sha(ctx, fleet, issue).unwrap_or_default();
+    crate::config::write_atomic(&copy.with_extension("spec"), &sha).context("keeping the brief")
+}
+
+/// The sha256 of issue `fleet` #`issue`'s cached spec body.
+pub fn spec_sha(ctx: &Ctx, fleet: &str, issue: u64) -> Option<String> {
+    let spec = crate::gh::cached_spec(ctx, fleet, issue)?;
+    Some(crate::devices::sha256(spec.at("body").as_str()?.as_bytes()))
+}
+
 /// Worktree `wt`'s unsaved work, readable: its uncommitted files (`OWN_FILES` aside) and unpushed commits.
 pub fn unsaved(r: &dyn Runner, wt: &Path) -> Option<(u64, u64)> {
     let wt = wt.to_string_lossy();
@@ -1007,7 +1033,28 @@ fn integration_view(
             names.join(", ")
         )
     });
-    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), changed))
+    let sec = (!f.sensitive_paths.is_empty() && p.stage != "verify" && p.role != "verify")
+        .then(|| {
+            let out = ok(
+                r,
+                "git",
+                &["-C", &wt, "diff", "--name-only", &format!("origin/{int}...HEAD")],
+            )
+            .unwrap_or_default();
+            let files: Vec<String> = out
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect();
+            crate::security::section(&f.sensitive_paths, &files)
+        })
+        .flatten();
+    let note = match (changed, sec) {
+        (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+        (a, b) => a.or(b),
+    };
+    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), note))
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {
@@ -1382,13 +1429,12 @@ fn start(
             &recipe,
         )
     };
-    crate::hosts::write(&p.brief, &brief_text).context("writing the brief")?;
+    keep_brief(ctx, (fleet, issue), &p, &brief_text)?;
     if p.role == "verify" {
         let vb = include_str!("../../../scripts/verify-browser.mjs");
         crate::hosts::write(&p.worktree.join(".verify-browser.mjs"), vb)?;
     }
     copy_included(&f.local_path(), &p.worktree)?;
-    bt.0.acp.is_none().then(|| h.prepare(ctx, r, &p)).transpose()?;
     let _secrets = deliver(ctx, &p)?;
     if p.sandbox.is_some() {
         let rules = serde_json::to_string_pretty(&crate::sandbox::settings(ctx, f, &p))?;

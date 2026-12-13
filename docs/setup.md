@@ -86,13 +86,21 @@ harness = "claude"
 profile = "lane-impl"
 model = "opus"
 effort = "high"                              # none | low | medium | high | xhigh
-mcp = ["<dev-server>"]                       # servers from the repo's .mcp.json; default none
+mcp = ["<dev-server>"]                       # narrows the repo's .agents/tools.toml; without one, servers from .mcp.json; default none
 
 [fleet.app.role.rev]
 harness = "claude"
 profile = "lane-rev"
 model = "sonnet"
 ```
+
+A repo may list its MCP servers (defined in `.mcp.json`) and the CLIs its lanes need in `.agents/tools.toml`
+(`[[server]]` and `[[cli]]` entries, each with an optional `roles` list; docs/architecture/repo-tools/). drover reads
+it from the fleet clone; a role's `mcp` then only narrows it (unset: the role's whole list, `[]`: no server), a name
+it does not give that role is `BAD_VALUE`, and `mcp_deny` still refuses `MCP_FORBIDDEN`. Before each start shed's
+`tools.check` says whether the role's agent can load it all on this host; anything missing refuses the spawn
+`TOOLS_MISSING`. `drover set --agent` warns first and `drover doctor` prints one `tools` row per role with a list.
+drover never installs a CLI.
 
 Then write the per-role folders and the lane hook:
 
@@ -133,6 +141,8 @@ Run it every 5 minutes: `drover timer install`. The tick job: `drover tick` ever
 `drover drive` (every fleet's loop, [lanes/drive.md](lanes/drive.md)) and nothing else; housekeeping
 has its own job ([below](#housekeeping-and-self-update-1805-557)). No cron needed.
 
+- The job files are written, loaded and checked by `farrier-service` (#1676): a second `timer install` changes
+  nothing, and a job launchd refuses (`spawn failed`, `OS_REASON_CODESIGNING`) is bootstrapped again.
 - macOS: `~/Library/LaunchAgents/dev.drover.tick.plist` (`--label` picks another label),
   `StartInterval 300`, `RunAtLoad`, loaded with `launchctl bootstrap gui/$(id -u) <plist>`.
 - Linux: `~/.config/systemd/user/dev.drover.tick.{service,timer}`, loaded with

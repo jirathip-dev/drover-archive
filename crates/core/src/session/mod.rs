@@ -8,6 +8,7 @@ pub mod turn;
 pub use list::{get, live_on, on};
 pub use pulse::Pulse;
 
+use crate::shed::proto::flow::Life as FlowLife;
 use crate::shed::proto::{Reported, TerminalInfo};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,9 @@ pub struct Session {
     pub life: Life,
     pub note: Option<String>,
     pub account: Option<String>,
+    /// The agent's last usage report and shed's turn stats, for an ACP session that sent them.
+    pub usage: Option<crate::shed::proto::AcpUsage>,
+    pub stats: Option<crate::shed::proto::AcpStats>,
 }
 
 /// Running with its reported status, or exited with its code and the last status it reported.
@@ -106,9 +110,9 @@ impl Status {
 impl From<TerminalInfo> for Session {
     fn from(t: TerminalInfo) -> Session {
         let status = Status::of(t.reported.as_ref());
-        let life = match t.state {
-            crate::shed::proto::State::Running => Life::Running(status),
-            crate::shed::proto::State::Exited => Life::Exited {
+        let life = match t.flow.state {
+            FlowLife::Starting | FlowLife::Running | FlowLife::Asleep | FlowLife::Done => Life::Running(status),
+            FlowLife::Free | FlowLife::Exited | FlowLife::Gone => Life::Exited {
                 code: t.exit,
                 last: status,
             },
@@ -124,6 +128,8 @@ impl From<TerminalInfo> for Session {
             rss_mb: t.resources.map(|u| u.rss_mb),
             life,
             account: t.account,
+            usage: t.session.as_ref().and_then(|a| a.usage.clone()),
+            stats: t.session.and_then(|a| a.stats),
         }
     }
 }

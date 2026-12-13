@@ -11,6 +11,7 @@ use std::time::Duration;
 
 const FLEET: &str = "drover";
 const ASSET: &str = "drover-aarch64-apple-darwin";
+const SERVE_ASSET: &str = "drover-serve-aarch64-apple-darwin";
 const SECRETS: [(&str, &str); 5] = [
     ("MACOS_CERT_P12", "cDEyLWNlcnQtYnl0ZXMtZmFrZQ=="),
     ("MACOS_CERT_PASSWORD", "hunter2-cert-pass"),
@@ -190,19 +191,21 @@ fn commit_on(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
     g(&w.adm, &["rev-parse", "HEAD"])
 }
 
-const BUILD: &str = "mkdir -p dist && printf '#!/bin/sh\\necho \"drover 0.1.0 (%s)\"\\n' \"$(git rev-parse HEAD)\" \
-    > dist/drover-aarch64-apple-darwin && chmod 755 dist/drover-aarch64-apple-darwin && echo built";
+const BUILD: &str = "mkdir -p dist && for n in drover-aarch64-apple-darwin drover-serve-aarch64-apple-darwin; do \
+    printf '#!/bin/sh\\necho \"drover 0.1.0 (%s)\"\\n' \"$(git rev-parse HEAD)\" > dist/$n && chmod 755 dist/$n; done \
+    && echo built";
 const SIGN: &str = "echo \"signing with $MACOS_CERT_PASSWORD and $ASC_API_KEY_ID\"; \
     [ -n \"$MACOS_CERT_P12\" ] && [ -n \"$ASC_API_KEY_P8\" ] && [ -n \"$ASC_API_ISSUER_ID\" ] || exit 7; \
-    echo '# signed' >> dist/drover-aarch64-apple-darwin";
+    for n in drover-aarch64-apple-darwin drover-serve-aarch64-apple-darwin; do echo '# signed' >> dist/$n; done";
 
 fn release_toml(sign: &str) -> String {
     let secrets = SECRETS.map(|(n, _)| format!("\"{n}\"")).join(", ");
     format!(
         "on = [\"merge\"]\nbranch = [\"staging\", \"main\"]\n\n[[step]]\nname = \"build-macos\"\nneeds = [\"mac\"]\n\
          run = {BUILD:?}\n\n[[step]]\nname = \"sign-macos\"\nneeds = [\"mac\"]\nheavy = false\nsecrets = [{secrets}]\n\
-         run = {sign:?}\nkeep = [\"dist/drover-aarch64-apple-darwin\"]\n\n[[step]]\nname = \"build-linux\"\n\
-         needs = [\"linux\"]\noptional = true\nrun = \"false\"\nkeep = [\"dist/drover-x86_64-unknown-linux-gnu\"]\n"
+         run = {sign:?}\nkeep = [\"dist/drover-aarch64-apple-darwin\", \"dist/drover-serve-aarch64-apple-darwin\"]\n\n\
+         [[step]]\nname = \"build-linux\"\nneeds = [\"linux\"]\noptional = true\nrun = \"false\"\n\
+         keep = [\"dist/drover-x86_64-unknown-linux-gnu\"]\n"
     )
 }
 
@@ -284,6 +287,10 @@ fn no_secret_anywhere(w: &World, r: &Rel) {
 fn live_host(w: &World, name: &str) -> (drover::Ctx, PathBuf) {
     let live = w.d.join(name).join("bin/drover");
     version_bin(&live, "drover 0.1.0 (0000000000000000000000000000000000000000)");
+    version_bin(
+        &live.with_file_name("drover-serve"),
+        "drover 0.1.0 (0000000000000000000000000000000000000000)",
+    );
     let c = drover::Ctx {
         exe: live.to_string_lossy().into_owned(),
         ..w.c.clone()
@@ -334,7 +341,15 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
 
     let dir = releases(&w).join(&tag);
     let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
-    assert_eq!(sums, format!("{}  {ASSET}\n", sha256(&dir.join(ASSET))), "macOS only");
+    assert_eq!(
+        sums,
+        format!(
+            "{}  {ASSET}\n{}  {SERVE_ASSET}\n",
+            sha256(&dir.join(ASSET)),
+            sha256(&dir.join(SERVE_ASSET))
+        ),
+        "macOS only"
+    );
     assert_eq!(says(&dir.join(ASSET)), format!("drover 0.1.0 ({sha})"));
     let signed = std::fs::read_to_string(dir.join(ASSET)).unwrap();
     assert!(signed.ends_with("# signed\n"), "only the signed binary: {signed}");

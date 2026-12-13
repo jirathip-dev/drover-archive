@@ -1,0 +1,10 @@
+about = "drover-serve's lib builds in the release profile (#2875: a const over rustc's const-eval budget failed only the release build; `cargo check --release` misses it, the release codegen evaluates it)"
+fix = "make the failing item build in release: move heavy const evaluation to run time or a build script"
+budget_secs = 900
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+run = '''
+set -eu
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false
+cargo build --release --locked -p drover-serve --lib
+'''

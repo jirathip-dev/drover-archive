@@ -70,14 +70,14 @@ pub trait Runner: Sync {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         None
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        crate::gate_clock::load_on(self)
+    }
     fn limits(&self) -> &Limits {
         Limits::fallback()
     }
     fn stream(&self, prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
         Real::stream(prog, args, input)
-    }
-    fn pipe(&self, prog: &str, args: &[String]) -> Result<Duplex> {
-        Real::pipe(prog, args)
     }
     fn secret(&self, svc: &str) -> Result<Option<String>> {
         bail!("drover keeps no secret store (wanted {svc})")
@@ -259,14 +259,14 @@ impl Runner for Configured<'_> {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.r.cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        self.r.load()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.shed.clone()
     }
     fn stream(&self, prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
         self.r.stream(prog, args, input)
-    }
-    fn pipe(&self, prog: &str, args: &[String]) -> Result<Duplex> {
-        self.r.pipe(prog, args)
     }
     fn secret(&self, svc: &str) -> Result<Option<String>> {
         self.r.secret(svc)
@@ -305,6 +305,9 @@ impl Runner for Real {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         drover_sys::cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        crate::gate_clock::local_load()
+    }
 }
 
 impl Runner for Bounded {
@@ -313,6 +316,9 @@ impl Runner for Bounded {
     }
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         drover_sys::cpu_ticks()
+    }
+    fn load(&self) -> Option<(f64, f64)> {
+        crate::gate_clock::local_load()
     }
     fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
         self.run_in(prog, args, "")
@@ -359,39 +365,7 @@ impl Drop for Streamed {
     }
 }
 
-/// A child's stdin and stdout, both held open; dropping the stdin end kills the child.
-pub type Duplex = (Box<dyn std::io::Write + Send>, Box<dyn std::io::Read + Send>);
-
-struct Fed(std::process::ChildStdin, std::process::Child);
-
-impl std::io::Write for Fed {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write(buf)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
-impl Drop for Fed {
-    fn drop(&mut self) {
-        self.1.kill().ok();
-        self.1.wait().ok();
-    }
-}
-
 impl Real {
-    fn pipe(prog: &str, args: &[String]) -> Result<Duplex> {
-        use std::process::Stdio;
-        let mut c = here(prog)
-            .args(plain(prog, args))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("cannot run {prog}"))?;
-        let (i, o) = (c.stdin.take().context("stdin")?, c.stdout.take().context("stdout")?);
-        Ok((Box::new(Fed(i, c)), Box::new(o)))
-    }
     fn stream(prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
         use std::io::Write;
         use std::process::Stdio;

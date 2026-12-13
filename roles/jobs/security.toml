@@ -1,0 +1,16 @@
+every = "off"
+title = "security scan: {fleet} {date}"
+body = """
+A security scan of `{fleet}`'s `{integration}` branch, worked by a `security` lane (#2164).
+
+1. Read the code: the sensitive files your brief names first, then what they call, then the rest.
+2. Follow outside input from where it enters: a CLI argument, a route, a file, issue or PR text, hook input.
+3. For each candidate answer: can outside input reach it, can it be exploited, what is the impact. Drop one that
+   cannot be reached.
+4. Prove each one left with a run in your own worktree: the command and its output. Never the live server,
+   another host or a real secret. One you cannot prove is dropped.
+5. File each proven one: `drover security file {fleet} --class <class> --at <path> --finding <file>`. It skips a
+   finding whose issue is open and refuses one without a run proof.
+6. End with `drover done --no-change "<n> confirmed, <m> dropped" {fleet} <this issue>`."""
+role = "security"
+empty = "nothing confirmed"

@@ -10,6 +10,7 @@ fn since<'a>(events: &'a [Event], fleet: &str, chore: &str) -> impl Iterator<Ite
     let reset = |e: &Event| {
         e.fleet == fleet
             && (e.str("chore") == Some(chore)
+                || chore == "promote" && e.kind == "promoted"
                 || chore == "lessons" && e.kind == "job-filed" && e.str("job") == Some("lesson"))
     };
     let at = events.iter().rposition(reset).map_or(0, |i| i + 1);
@@ -33,10 +34,14 @@ pub fn promote(ctx: &Ctx, cfg: &Config, fleet: &str) -> Result<()> {
         return Ok(());
     }
     let line = format!("{} has {every} merges not promoted to main", f.integration);
-    let cmd = format!(
-        "gh pr create -R {} -B main -H {} -t \"Promote {} to main\" -b \"\"",
-        f.repo, f.integration, f.integration
-    );
+    let cmd = if f.forge == crate::config::ForgeKind::Local {
+        format!("drover promote {fleet}")
+    } else {
+        format!(
+            "gh pr create -R {} -B main -H {} -t \"Promote {} to main\" -b \"\"",
+            f.repo, f.integration, f.integration
+        )
+    };
     nudge(ctx, cfg, fleet, "promote", (&line, &cmd))
 }
 

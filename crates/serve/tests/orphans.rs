@@ -389,6 +389,7 @@ fn waiting_names_an_orphan_terminal_never_nothing_to_do() {
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("nothing to do (queued)"), "{out}");
-    assert!(out.contains("failed start: orphan terminal sendmeter-impl-12"), "{out}");
+    let start = "start the first lane";
+    assert!(out.contains(start), "{out}");
     assert!(out.contains("drover spawn sendmeter 12 impl --supersede"), "{out}");
 }

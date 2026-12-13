@@ -107,6 +107,9 @@ impl Runner for Memo<'_> {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.0.cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        self.0.load()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.0.shed()
     }

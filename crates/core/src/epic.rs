@@ -80,7 +80,7 @@ pub struct Args {
 
 /// Run `drover epic`: the line `change` returns.
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: Args) -> Result<String> {
-    change(ctx, cfg, r, &a.fleet, a.parent, a.op)
+    change(ctx, cfg, r, &a.fleet, a.parent, a.op, None)
 }
 
 pub(crate) fn queueable(ctx: &Ctx, fleet: &str, issues: &[u64], epic: Option<u64>) -> Result<()> {
@@ -337,7 +337,15 @@ pub fn check(events: &[Event], st: &States, fleet: &str, parent: u64, op: &Op) -
 }
 
 /// `drover epic <fleet> <parent> add|rm <n>…`: checks, one spec read per new issue, then the `epic` event; the line to print.
-pub fn change(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, parent: u64, op: Op) -> Result<String> {
+pub fn change(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    fleet: &str,
+    parent: u64,
+    op: Op,
+    via: Option<&str>,
+) -> Result<String> {
     let f = cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
     let st = fold(&events);
@@ -348,6 +356,9 @@ pub fn change(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, parent: u64,
         Op::Rm { issues } => ("rm", issues.into_iter().filter(|n| now.contains(n)).collect()),
     };
     let mut d = json!({"op": verb, "parent": parent, "issues": kids});
+    if let Some(v) = via {
+        d.put("via", json!(v));
+    }
     if verb == "add" && !kids.is_empty() {
         for n in std::iter::once(parent).chain(kids.iter().copied()) {
             if crate::gh::is_pr(&crate::gh::spec(ctx, r, f, fleet, n, false)?) {

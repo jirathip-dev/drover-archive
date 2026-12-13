@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 mod edge;
+pub(super) mod writes;
 
 const LANE_OPS: &[&str] = &["menu", "act", "setup", "chat-about", "chat", "close"];
 
@@ -24,12 +25,14 @@ const V1_PAIRED: &[&str] = &[
     "lifeboat",
     "config-check",
     "config-edit",
+    "config-propose",
     "timings",
     "handoff-move",
     "card-send",
     "send",
     "forge-rerun",
     "pipeline-rerun",
+    "job-run",
 ];
 
 const PATHS: [(&str, &str); 3] = [("menu", "/answer"), ("act", "/act"), ("setup", "/setup")];
@@ -57,7 +60,7 @@ fn reply(status: &'static str, code: &str, message: impl Into<String>) -> Res {
 }
 
 fn client(x: &str) -> bool {
-    x == "hook-rules" || super::rows::is(x)
+    x == "hook-rules" || x == "search" || super::rows::is(x)
 }
 
 fn hook_rules(ctx: &Ctx, f: &BTreeMap<String, String>) -> Res {
@@ -81,6 +84,9 @@ fn client_read(ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
     if x == "hook-rules" {
         return hook_rules(ctx, f);
     }
+    if x == "search" {
+        return search_hits(ctx, f).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v));
+    }
     out("200 OK", &super::rows::get(ctx, x, f))
 }
 
@@ -103,7 +109,6 @@ impl Server<'_> {
     ) -> Res {
         let f = form(query);
         let (paired, lane) = (auth.is_ok(), p.strip_prefix("/api/v1/lane/"));
-        let paired_op = |op: &str| PAIRED_OPS.contains(&op) || LANE_OPS.contains(&op) || V1_PAIRED.contains(&op);
         match (method, p.strip_prefix("/api/v1/")) {
             ("POST", _) if self.addr.is_none() => reply("405 Method Not Allowed", "READ_ONLY", "GET only"),
             (_, Some(x)) if edge::ROUTES.contains(&(method, x)) => self.edge(ctx, head, (method, x), body, auth),
@@ -243,14 +248,14 @@ impl Server<'_> {
                 let status = if code == "ERROR" { "400 Bad Request" } else { status };
                 reply(status, code, refusal.map_or(msg.as_str(), |r| r.1))
             }
-            ("POST", Some(op @ ("config-check" | "config-edit"))) => {
+            ("POST", Some(op @ ("config-check" | "config-edit" | "config-propose"))) => {
                 let c =
                     serde_json::from_str::<crate::propose::ConfigChange>(body).context("the body is no config change");
                 match c.and_then(|c| Ok((c, Config::kept(ctx)?))) {
                     Ok((c, cfg)) if op == "config-check" => {
                         crate::propose::check(ctx, &cfg, &c).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v))
                     }
-                    r => done(r.and_then(|(c, cfg)| crate::propose::edit(ctx, &cfg, &self.r, &c, "owner"))),
+                    r => done(r.and_then(|(c, cfg)| change(ctx, &cfg, &self.r, &c, op))),
                 }
             }
             ("POST", Some("timings")) => self.timings(ctx.now, body),
@@ -295,19 +300,9 @@ impl Server<'_> {
     }
 
     fn lesson(&self, ctx: &Ctx, f: &BTreeMap<String, String>, by: &str) -> Result<String> {
-        let (cfg, mut out) = (Config::kept(ctx)?, vec![]);
+        let cfg = Config::kept(ctx)?;
         let fleet = f.get("fleet").map_or("", String::as_str);
-        let how = crate::jobs::Trigger::Hand { by: Some(by) };
-        let (confirmed, why) = match crate::jobs::run(ctx, &cfg, &self.r, &mut out, (fleet, "lesson"), how)? {
-            crate::jobs::Ran::Filed { confirmed, .. } => (confirmed, String::new()),
-            crate::jobs::Ran::Nothing(why) => (true, format!("{fleet} lesson: {why}")),
-        };
-        let out = String::from_utf8_lossy(&out);
-        let filed = out.lines().next().unwrap_or(&why);
-        Ok(format!(
-            "{filed}{}",
-            if confirmed { "" } else { " (lane prompt not confirmed)" }
-        ))
+        crate::jobs::by_hand(ctx, &cfg, &self.r, (fleet, "lesson"), (by, "web"))
     }
 
     fn chat_defaults(&self, ctx: &Ctx, f: &BTreeMap<String, String>) -> Result<String> {
@@ -730,7 +725,102 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
     }
 }
 
-const DESK: [&str; 6] = ["issue/", "pr/", "commit/", "issues", "gates", "designs"];
+const DESK: [&str; 8] = [
+    "issue/", "pr/", "commit/", "issues", "gates", "designs", "ops/", "code/",
+];
+
+const KEPT: [&str; 3] = ["pipelines", "mirrors", "followups"];
+
+fn unread(cfg: &Config, (part, fleet): (&str, &str), why: &str) -> Value {
+    match part {
+        "mirrors" => {
+            let all = cfg.fleet.get(fleet).map_or(&[][..], |f| f.mirror.as_slice());
+            (all.iter())
+                .map(|m| {
+                    json!({"mirror": m.name, "url": m.url, "public": m.public, "refs": [], "pushing_since": null,
+                    "unreachable": why, "pushed_at": null, "error": null, "error_at": null})
+                })
+                .collect()
+        }
+        "pipelines" => {
+            json!({"fleet": fleet, "at": "", "pipelines": [], "check_hosts": [], "invalid": [], "error": why})
+        }
+        _ => json!({"fleet": fleet, "issue": null, "dropped": 0, "lines": [], "error": why}),
+    }
+}
+
+impl Server<'_> {
+    fn kept(&self, ctx: &Ctx, cfg: &Config, at: (&str, &str)) -> Value {
+        let mut all = lock(&self.r.kept);
+        let k = all.entry(format!("{}/{}", at.0, at.1)).or_default();
+        k.asked = ctx.now;
+        (k.read.clone()).unwrap_or_else(|| unread(cfg, at, "not read yet: the board reads it in the background"))
+    }
+
+    fn read_part(&self, cfg: &Config, (part, fleet): (&str, &str)) -> Value {
+        let (ctx, r) = (self.ctx, &self.r);
+        let read = match part {
+            "mirrors" => crate::forge::mirror::standings(ctx, cfg, r, fleet).map(Value::Array),
+            "pipelines" => crate::pipelines::cmd::listed(ctx, cfg, r, fleet)
+                .map(|v| v.unwrap_or_else(|| unread(cfg, (part, fleet), "no pipeline home yet"))),
+            _ => crate::digest::open_lines(ctx, cfg, r, fleet)
+                .map(|v| v.unwrap_or_else(|| json!({"fleet": fleet, "issue": null, "dropped": 0, "lines": []}))),
+        };
+        read.unwrap_or_else(|e| unread(cfg, (part, fleet), &crate::lanes::mask(&format!("{e:#}"))))
+    }
+
+    pub(super) fn read_kept(&self, now: u64) {
+        let Ok(cfg) = Config::kept(self.ctx) else { return };
+        let due: Vec<String> = (lock(&self.r.kept).iter())
+            .filter(|(_, k)| k.asked + 600 >= now && (k.read.is_none() || k.at + 30 <= now))
+            .map(|(at, _)| at.clone())
+            .collect();
+        for at in due {
+            let Some(part) = at.split_once('/') else { continue };
+            let read = self.read_part(&cfg, part);
+            if let Some(k) = lock(&self.r.kept).get_mut(&at) {
+                if k.read.as_ref() != Some(&read) {
+                    self.r.changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                (k.read, k.at) = (Some(read), now);
+            }
+        }
+        lock(&self.r.kept).retain(|_, k| k.asked + 600 >= now);
+    }
+}
+
+pub(super) fn ops_part(
+    s: &Server<'_>,
+    ctx: &Ctx,
+    cfg: &Config,
+    (fleet, part): (&str, &str),
+    q: &BTreeMap<String, String>,
+) -> Result<Value> {
+    Ok(match part {
+        p if KEPT.contains(&p) => s.kept(ctx, cfg, (p, fleet)),
+        "runs" => {
+            let only = q.get("pipeline").map(String::as_str);
+            serde_json::to_value(crate::pipelines::runs::list(ctx, fleet, only)?)?
+        }
+        "jobs" => serde_json::to_value(crate::jobs::listed(ctx, cfg, fleet)?)?,
+        p => match p.strip_prefix("runs/").and_then(|n| n.parse().ok()) {
+            Some(id) => crate::pipelines::cmd::shown(ctx, fleet, id)?,
+            None => bail!("no Ops part `{p}`: pipelines, runs, runs/<id>, mirrors, jobs or followups"),
+        },
+    })
+}
+
+pub(super) fn search_hits(ctx: &Ctx, q: &BTreeMap<String, String>) -> Result<Vec<Value>> {
+    let pick = |k: &str| q.get(k).filter(|v| !v.is_empty()).cloned();
+    let a = crate::search::Args {
+        query: vec![q.get("q").cloned().unwrap_or_default()],
+        fleet: pick("fleet"),
+        kind: pick("kind"),
+        since: pick("since"),
+        json: true,
+    };
+    crate::search::hits(ctx, &a)
+}
 
 fn at_fleet<'a>(cfg: Option<&'a Config>, at: &'a str) -> Option<(&'a crate::config::Fleet, &'a str)> {
     let (f, rest) = at.split_once('/')?;
@@ -741,6 +831,9 @@ impl Server<'_> {
     fn desk_api(&self, ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
         let cfg = Config::kept(ctx).ok();
         let fleet = |at| at_fleet(cfg.as_ref(), at);
+        if let Some((fc, at)) = x.strip_prefix("code/").and_then(fleet) {
+            return self.code_api(ctx, cfg.as_ref(), fc, at, f);
+        }
         let found = if x == "issues" {
             serde_json::to_value(super::screens::issues(ctx, f)).ok()
         } else if x == "gates" {
@@ -749,6 +842,13 @@ impl Server<'_> {
             (run.parse().ok())
                 .and_then(|id| super::screens::gate_run(ctx, &fc.name, id))
                 .and_then(|v| serde_json::to_value(v).ok())
+        } else if let Some((fc, part)) = x.strip_prefix("ops/").and_then(fleet) {
+            let read = cfg.as_ref().map(|c| ops_part(self, ctx, c, (&fc.name, part), f));
+            return match read {
+                Some(Ok(v)) => out("200 OK", &v),
+                Some(Err(e)) => done(Err(e)),
+                None => reply("404 Not Found", "NOT_FOUND", format!("no {x}")),
+            };
         } else if x == "designs" {
             serde_json::to_value(self.designs(ctx)).ok()
         } else if let Some((fc, folder)) = x.strip_prefix("designs/").and_then(fleet) {
@@ -788,6 +888,45 @@ impl Server<'_> {
         };
         out("200 OK", &view)
     }
+
+    fn code_api(
+        &self,
+        ctx: &Ctx,
+        cfg: Option<&Config>,
+        fc: &crate::config::Fleet,
+        at: &str,
+        f: &BTreeMap<String, String>,
+    ) -> Res {
+        use super::screens::CodeMiss as Miss;
+        let q = |k: &str| f.get(k).map_or("", String::as_str);
+        let rf = Some(q("ref")).filter(|r| !r.is_empty()).unwrap_or(&fc.integration);
+        let wire = |v: std::result::Result<Value, Miss>| match v {
+            Ok(v) => out("200 OK", &v),
+            Err(Miss::Bad(code, why)) => reply("400 Bad Request", code, why),
+            Err(Miss::Gone(why)) => reply("404 Not Found", "NOT_FOUND", why),
+        };
+        match (at, cfg) {
+            ("tree", _) => wire(self.code_tree(fc, rf, q("path")).map(val)),
+            ("file", _) => wire(self.code_file(fc, rf, q("path")).map(val)),
+            ("log", _) => wire(
+                self.code_log(fc, rf, q("path"), q("skip").parse().unwrap_or_default())
+                    .map(val),
+            ),
+            ("branches", _) => {
+                let ev = working(&ctx.state).unwrap_or_default();
+                wire(self.code_branches(fc, &ev.states).map(val))
+            }
+            ("why", Some(cfg)) => wire(self.code_why(ctx, cfg, fc, (rf, q("path"), q("line")))),
+            (x, _) => match x.strip_prefix("commit/") {
+                Some(sha) => wire(self.code_show(fc, sha).map(val)),
+                None => reply("404 Not Found", "NOT_FOUND", format!("no code/{}/{x}", fc.name)),
+            },
+        }
+    }
+}
+
+fn val(v: impl Serialize) -> Value {
+    serde_json::to_value(v).unwrap_or_default()
 }
 
 fn start(p: crate::pending::Pending) -> PendingStart {
@@ -871,6 +1010,25 @@ fn fields(body: &str) -> BTreeMap<String, String> {
         |_| form(body.trim()),
         |m| m.into_iter().map(|(k, v)| (k, flat(v))).collect(),
     )
+}
+
+fn paired_op(op: &str) -> bool {
+    [PAIRED_OPS, LANE_OPS, V1_PAIRED, &writes::NAMES]
+        .iter()
+        .any(|l| l.contains(&op))
+}
+
+fn change(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn crate::runner::Runner,
+    c: &crate::propose::ConfigChange,
+    op: &str,
+) -> Result<String> {
+    if op == "config-edit" {
+        return crate::propose::edit(ctx, cfg, r, c, "owner");
+    }
+    crate::propose::file(ctx, cfg, c, &crate::propose::repo_of(c), "web")
 }
 
 fn done(r: Result<String>) -> Res {

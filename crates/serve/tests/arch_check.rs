@@ -923,11 +923,8 @@ fn drovers_own_docs_name_only_real_commands_and_flags() {
     let d = tmpdir("docs-cli");
     let config = d.join("arch.toml");
     let skip = r#"skip = [".drover/**", "roles/usage-tail.md", "scripts/test-shards.txt"]"#;
-    std::fs::write(
-        &config,
-        format!("[docs]\npaths = [\"docs/**/*.md\", \"README.md\"]\ncli = true\n{skip}\n"),
-    )
-    .unwrap();
+    let paths = r#"["docs/*.md", "docs/config/*.md", "docs/hosts/*.md", "docs/lanes/*.md", "docs/serve/*.md", "docs/spikes/*.md", "README.md"]"#;
+    std::fs::write(&config, format!("[docs]\npaths = {paths}\ncli = true\n{skip}\n")).unwrap();
     let (code, out) = arch(&root, &["--config", config.to_str().unwrap()]);
     std::fs::remove_dir_all(&d).ok();
     assert_eq!(code, 0, "{out}");

@@ -3,7 +3,7 @@ use crate::api::Job;
 use crate::events::Event;
 use serde_json::json;
 
-pub(super) const OPS: [&str; 9] = [
+pub(super) const OPS: [&str; 10] = [
     "drive",
     "override",
     "park",
@@ -13,6 +13,7 @@ pub(super) const OPS: [&str; 9] = [
     "config",
     "forge-rerun",
     "pipeline-rerun",
+    "job-run",
 ];
 const KEEP: u64 = 900;
 
@@ -63,7 +64,8 @@ fn ended(j: &Job) -> bool {
 
 pub(super) fn ready(ctx: &Ctx, f: &BTreeMap<String, String>) -> Result<()> {
     let g = |k: &str| f.get(k).map_or("", String::as_str);
-    if !["card", "card-send", "config", "handoff-move"].contains(&g("op")) && g("mtime") != mtime(ctx) {
+    let exempt = ["card", "card-send", "config", "handoff-move"].contains(&g("op"));
+    if !exempt && !super::v1::writes::NAMES.contains(&g("op")) && g("mtime") != mtime(ctx) {
         return refused(
             "STALE",
             "fleet.toml changed since the page was rendered; reload and retry",
@@ -154,6 +156,11 @@ impl Server<'_> {
                 let run = g("run").parse().map_err(|_| anyhow::anyhow!("no run"))?;
                 crate::pipelines::cmd::rerun(ctx, g("fleet"), run, "web")
             }
+            "job-run" => {
+                let by = Some(g("by")).filter(|b| !b.is_empty()).unwrap_or("web");
+                crate::jobs::by_hand(ctx, &Config::kept(ctx)?, &self.r, (g("fleet"), g("job")), (by, "web"))
+            }
+            op if super::v1::writes::NAMES.contains(&op) => super::v1::writes::run(self, ctx, f, "web"),
             _ => self.write(ctx, f),
         }
     }

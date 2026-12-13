@@ -10,16 +10,16 @@ pub(crate) fn progressed(
     live: &[&Session],
     key: (&str, u64, &str),
 ) -> Option<u64> {
-    since_progress(ctx, stall, events, live, key).filter(|a| *a < stall)
+    progress_at(ctx, stall, events, live, key).0.filter(|a| *a < stall)
 }
 
-fn since_progress(
+fn progress_at(
     ctx: &Ctx,
     stall: u64,
     events: &[Event],
     live: &[&Session],
     (fleet, issue, agent): (&str, u64, &str),
-) -> Option<u64> {
+) -> (Option<u64>, Option<u64>) {
     let from = last_spawn(events, agent).map_or(0, |e| e.ts);
     let mine = |e: &&Event| {
         e.ts >= from
@@ -32,14 +32,20 @@ fn since_progress(
     let heard = |a: &&Session| {
         let pulse = crate::session::pulse::of(ctx, &a.name).map_or(0, |p| p.heard);
         let stamp = crate::session::stamp::since(events, &a.name).unwrap_or(0);
-        ctx.now.saturating_sub(pulse.max(stamp).max(from)) < stall
+        pulse.max(stamp).max(from)
     };
-    let at = if live.iter().any(|a| a.busy() && heard(a)) {
-        Some(ctx.now)
+    let busy = live
+        .iter()
+        .filter(|a| a.busy())
+        .map(heard)
+        .filter(|t| ctx.now.saturating_sub(*t) < stall)
+        .max();
+    if let Some(t) = busy {
+        (Some(0), Some(t + stall))
     } else {
-        events.iter().rfind(mine).map(|e| e.ts)
-    };
-    at.map(|t| ctx.now.saturating_sub(t))
+        let ev = events.iter().rfind(mine).map(|e| e.ts);
+        (ev.map(|t| ctx.now.saturating_sub(t)), ev.map(|t| t + stall))
+    }
 }
 
 pub(super) struct Judged {
@@ -70,17 +76,23 @@ pub(super) fn judge(
         .any(|e| e.is("design-review", key.0, key.1) || e.is("turn-end", key.0, key.1) && ended_turn(e));
     let idle = live.iter().all(|a| !a.busy());
     let rested = check && live.iter().all(|a| a.status().is_some_and(Status::quiet));
-    let lane = match () {
-        () if live.is_empty() => Lane::NoPane,
-        () if sp.is_some_and(|e| e.data.get("confirmed") == Some(&false.into())) => Lane::Unstarted,
-        () if over || idle && (turned || rested) => Lane::Finished,
-        () => Lane::Since(since_progress(ctx, window, events, live, key)),
+    let (lane, until) = match () {
+        () if live.is_empty() => (Lane::NoPane, None),
+        () if sp.is_some_and(|e| e.data.get("confirmed") == Some(&false.into())) => (Lane::Unstarted, None),
+        () if over || idle && (turned || rested) => (Lane::Finished, None),
+        () => {
+            let (age, until) = progress_at(ctx, window, events, live, key);
+            (Lane::Since(age), until)
+        }
     };
     let why = why.or_else(|| extended(events, key));
     let progressing = match lane {
         Lane::Since(Some(a)) if a < window && why.is_none() && !orphan && !ended => Some(a),
         _ => None,
     };
+    if let Some(at) = progressing.and(until) {
+        crate::clock::due(at, "LANE_PROGRESSING");
+    }
     let age = |a: &u64| crate::events::age(*a);
     let word = match &lane {
         _ if ended => "lane errored".into(),

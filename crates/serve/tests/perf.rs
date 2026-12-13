@@ -708,7 +708,7 @@ fn parity_r7_no_board_request_starts_a_process() {
     );
     let v: serde_json::Value = serde_json::from_str(&api_body(&fetch(addr, "/api/v1/state").1)).unwrap();
     assert_eq!(v["lanes"].as_array().unwrap().len(), 30, "{}", v["lanes"]);
-    assert!(v["sources"]["remote"].is_u64(), "{}", v["sources"]);
+    assert!(v["sources"]["host"].is_u64(), "{}", v["sources"]);
 }
 
 fn api_body(res: &str) -> String {

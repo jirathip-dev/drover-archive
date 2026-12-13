@@ -31,10 +31,24 @@ impl Blamed {
     }
 }
 
-fn blamed(ctx: &Ctx, r: &dyn Runner, dir: &str, (name, line): (&str, u64), events: &[Event]) -> Result<Blamed> {
+/// A line to explain: `name` under the git folder `dir`, at `rev` (the work tree when none), in `fleet` (by origin's url when none).
+pub struct Line<'a> {
+    pub dir: &'a str,
+    pub name: &'a str,
+    pub line: u64,
+    pub rev: Option<&'a str>,
+    pub fleet: Option<&'a str>,
+}
+
+fn blamed(ctx: &Ctx, r: &dyn Runner, at: &Line<'_>, events: &[Event]) -> Result<Blamed> {
+    let (dir, name, line) = (at.dir, at.name, at.line);
     let git = |d: &str, a: &[&str]| ok(r, "git", &[&["-C", d][..], a].concat());
     let lines = format!("{line},{line}");
-    let blame = git(dir, &["blame", "--porcelain", "-L", &lines, "--", name])?;
+    let rev: Vec<&str> = at.rev.into_iter().collect();
+    let blame = git(
+        dir,
+        &[&["blame", "--porcelain", "-L", &lines][..], &rev, &["--", name]].concat(),
+    )?;
     let shas = crate::reroot::Shas::of(events);
     let first = blame.split_whitespace().next().unwrap_or_default();
     let Some(run) = shas.root(first) else {
@@ -79,6 +93,27 @@ pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, at: &s
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let dir = dir.to_string_lossy();
+    let l = Line {
+        dir: &dir,
+        name: &name,
+        line,
+        rev: None,
+        fleet: None,
+    };
+    let mut v = read(ctx, cfg, r, &l)?;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("file".into(), json!(file));
+    }
+    if as_json {
+        return Ok(writeln!(out, "{v}")?);
+    }
+    print(out, at, &v)
+}
+
+/// `drover why --json`'s answer for one line, its `file` the `name` given.
+pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, at: &Line<'_>) -> Result<Value> {
+    let (name, line) = (at.name, at.line);
     let kinds = [
         "compacted",
         "compact-undone",
@@ -88,17 +123,22 @@ pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, at: &s
         "thread-new",
     ];
     let events = crate::events::history_of(&ctx.state, &kinds)?;
-    let b = blamed(ctx, r, &dir.to_string_lossy(), (&name, line), &events)?;
+    let b = blamed(ctx, r, at, &events)?;
     let git = |a: &[&str]| ok(r, "git", &[&["-C", &b.dir][..], a].concat());
     let sha = b.blame.split_whitespace().next().unwrap_or_default().to_string();
     let text = b.blame.lines().find_map(|l| l.strip_prefix('\t')).unwrap_or_default();
     let subject = (b.blame.lines())
         .find_map(|l| l.strip_prefix("summary "))
         .unwrap_or_default();
-    let url = git(&["remote", "get-url", "origin"]).unwrap_or_default();
-    let (fleet, f) = (cfg.fleet.iter().find(|(_, f)| url.contains(&f.repo)))
-        .or_else(|| cfg.fleet.iter().next())
-        .context("no fleet in fleet.toml")?;
+    let named = at.fleet.and_then(|n| cfg.fleet.get_key_value(n));
+    let (fleet, f) = if let Some(x) = named {
+        x
+    } else {
+        let url = git(&["remote", "get-url", "origin"]).unwrap_or_default();
+        (cfg.fleet.iter().find(|(_, f)| url.contains(&f.repo)))
+            .or_else(|| cfg.fleet.iter().next())
+            .context("no fleet in fleet.toml")?
+    };
     let since = git(&["log", "--merges", "--ancestry-path", "--format=%H", &b.since(&sha, f)]);
     let since = since.unwrap_or_default();
     let by_sha = |m: &str| {
@@ -133,13 +173,21 @@ pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, at: &s
         let rounds = st.as_ref().map(|s| s.rounds);
         json!({"fleet": fleet, "number": n, "title": title, "pr": m("pr"), "merge_sha": m("merge_sha"), "into": m("into"), "rounds": rounds})
     });
-    let v = json!({"file": file, "line": line, "text": text, "commit": {"sha": sha, "subject": subject},
-        "issue": issue, "asks": asks});
-    if as_json {
-        return Ok(writeln!(out, "{v}")?);
-    }
+    Ok(
+        json!({"file": name, "line": line, "text": text, "commit": {"sha": sha, "subject": subject},
+        "issue": issue, "asks": asks}),
+    )
+}
+
+fn print(out: &mut dyn Write, at: &str, v: &Value) -> Result<()> {
     let s = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
-    writeln!(out, "line    {at}  {}\ncommit  {sha:.9}  {subject}", text.trim())?;
+    let c = v.at("commit");
+    let (sha, subject) = (s(c.at("sha")), s(c.at("subject")));
+    writeln!(
+        out,
+        "line    {at}  {}\ncommit  {sha:.9}  {subject}",
+        s(v.at("text")).trim()
+    )?;
     match v.at("issue") {
         Value::Null => writeln!(out, "issue   none")?,
         i => {
@@ -154,10 +202,11 @@ pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, at: &s
             }
         }
     }
+    let asks = v.at("asks").as_array().map_or(&[][..], Vec::as_slice);
     if !asks.is_empty() {
         writeln!(out, "asks")?;
     }
-    for a in &asks {
+    for a in asks {
         writeln!(out, "  {} {} · {}", s(&a["id"]), s(&a["kind"]), s(&a["question"]))?;
         let ans = &a["answer"];
         match ans {

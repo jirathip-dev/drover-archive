@@ -104,6 +104,18 @@
           },
           "id": "view-6",
           "tap": {
+            "url": "#ops"
+          },
+          "title": "Ops",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-7",
+          "tap": {
             "url": "#scene"
           },
           "title": "Scene",
@@ -114,7 +126,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-7",
+          "id": "view-8",
           "tap": {
             "url": "#issues"
           },
@@ -126,7 +138,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-8",
+          "id": "view-9",
           "tap": {
             "url": "#issues?view=queued"
           },
@@ -138,7 +150,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-9",
+          "id": "view-10",
           "tap": {
             "url": "#issues?view=done"
           },
@@ -150,7 +162,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-10",
+          "id": "view-11",
           "tap": {
             "url": "#threads"
           },
@@ -162,7 +174,19 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-11",
+          "id": "view-12",
+          "tap": {
+            "url": "#settings"
+          },
+          "title": "Settings",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-13",
           "tap": {
             "url": "#fleets"
           },
@@ -174,7 +198,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-12",
+          "id": "view-14",
           "tap": {
             "url": "#hosts"
           },
@@ -186,7 +210,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-13",
+          "id": "view-15",
           "tap": {
             "url": "#notify"
           },

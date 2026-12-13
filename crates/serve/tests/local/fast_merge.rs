@@ -136,7 +136,7 @@ fn a_fast_pr_merges_on_pass_and_its_fast_tier_while_the_full_tier_still_runs() {
     drop(cfg);
     let out = waiting(&w, &r);
     assert!(
-        out.contains("PASS · CI green") && out.contains("waits on: merge"),
+        out.contains("PASS and CI green: merge") && out.contains("waits on: merge"),
         "{out}"
     );
     let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();

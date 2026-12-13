@@ -40,7 +40,7 @@ pub struct Waiting {
 }
 
 thread_local! {
-    static ACTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static ACTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(crate) struct Acting(bool);
@@ -117,10 +117,10 @@ pub const NO_PUSH: &str = ", no push: ";
 pub(crate) const WAITING_CI: &str = "waiting CI";
 pub(crate) const CI_RED: &str = "CI red at ";
 pub(crate) const BASE_RED: &str = "base red ";
-const HELD_UNTIL: &str = "held until ";
+pub(crate) const HELD_UNTIL: &str = "held until ";
 const HELD: &str = "held: ";
 pub(crate) const LANE_GONE: &str = "lane gone";
-const BLOCKED_BY: &str = "blocked by ";
+pub(crate) const BLOCKED_BY: &str = "blocked by ";
 
 /// A row that waits on a blocker or a hold outside drive's pass: no kick can move it.
 pub fn outside(w: &Waiting) -> bool {
@@ -308,7 +308,7 @@ fn waited(events: &[Event], t: &Event, now: u64, wait_max: u64, why: &str) -> (W
     }
 }
 
-fn turned(events: &[Event], t: &Event, lane: &str, now: u64, (stall, wait_max): (u64, u64)) -> (Who, String) {
+pub(crate) fn turned(events: &[Event], t: &Event, lane: &str, now: u64, (stall, max): (u64, u64)) -> (Who, String) {
     let why = t.str("why").map_or(String::new(), |y| format!(" ({y})"));
     let state = t.str("state").unwrap_or_default();
     let told = |e: &&Event| e.kind == "turn-prompted" && e.str("agent") == Some(lane) && e.str("state") == Some(state);
@@ -325,7 +325,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, (stall, wait_max): 
                 format!("reported done, nothing pushed: nudged {} ago", age(now - p.ts)),
             ),
         },
-        "waiting" => waited(events, t, now, wait_max, &why),
+        "waiting" => waited(events, t, now, max, &why),
         "blocked" => (
             "drive",
             format!("{TURN_BLOCKED}{}", t.str("why").unwrap_or("no reason given")),
@@ -528,7 +528,7 @@ fn on_ask(events: &[Event], s: &IssueState, a: &Event, id: &str) -> String {
     format!("waiting on your answer ({id})")
 }
 
-fn holds(ask: &Event, s: &IssueState) -> bool {
+pub(crate) fn holds(ask: &Event, s: &IssueState) -> bool {
     ask.data.get("extend").is_none() || s.state == "needs-human"
 }
 
@@ -551,7 +551,6 @@ fn waits(
     let build = p.stage_of(s.build.as_deref().unwrap_or(p.start()));
     let passed = s.verdicts.last().filter(|v| v.1 == "PASS").map(|v| v.2.as_str());
     let then = passed.and_then(|c| p.next(c, "PASS")).map(|t| t.0);
-    let next_check = then.filter(|t| p.get(t).is_some_and(|c| c.kind == "check"));
     let gate = then
         .filter(|t| p.get(t).is_some_and(|g| g.kind == "gate"))
         .unwrap_or(p.gate());
@@ -652,7 +651,7 @@ fn waits(
         .filter(|v| v.0.eq_ignore_ascii_case(pushed))
         .map(|v| &v.2);
     let more = outcomes.next().is_some_and(|c| outcomes.any(|o| o != c));
-    let next_check = next_check.filter(|_| !done);
+    let next_check = crate::flow::facts::due_check(fc, s, pushed);
     let st = match block {
         _ if retry && here && next_check.is_some() => "ready",
         Some("CI_NOT_GREEN" | "NOT_MERGEABLE" | "HOST_BUSY") if retry => "ready",
@@ -971,10 +970,7 @@ pub fn scan_where(
                 && !mine.iter().any(updated)
                 && crate::overlap::carries(ctx, r, f, x, pushed)
         });
-        let ev = carry.map(|(x, _)| {
-            let d = serde_json::json!({"from": x, "to": pushed});
-            [mine, &[Event::new(ctx.now, &s.fleet, Some(s.issue), "auto-updated", d)]].concat()
-        });
+        let ev = carry.map(|(x, _)| [mine, &[crate::overlap::carried_update(ctx, &s, x, pushed)]].concat());
         let ev = ev.as_deref().unwrap_or(mine);
         let mut w = waiting_on(&log, ev, &s, at.or(head), &pr, f, path.as_deref().zip(word.as_deref()));
         if w.what.starts_with("PASS · behind ") && !gh::update_ready(ctx, None, f, &s.fleet) {

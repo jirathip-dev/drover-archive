@@ -1,0 +1,1 @@
+- MAIN_PROTECTED: release (#2897): pushing the fast-forward to `main` on the remote forge was rejected (branch protection); no tag was created; resolve protection and rerun `drover release <fleet> resume`

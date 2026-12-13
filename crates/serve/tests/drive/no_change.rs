@@ -121,10 +121,15 @@ fn a_no_change_round_is_reviewed_while_a_check_that_waits_for_the_label_is_absen
         &["done", "sendmeter", "12", "--no-change", "PR body rewritten"],
     );
     assert_eq!(code, 0, "{out}");
+    ev(
+        &c,
+        c.now - 3 * 3600,
+        "row-entered",
+        json!({"row": "issue/build/no-change"}),
+    );
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    let want =
-        format!("sendmeter #12 drive: no change at {head:.7}, waiting for drive (next pass ≤ 5 min) to spawn review");
-    assert!(out.contains(&want), "{out}");
+    let row = "sendmeter #12 drive: done with no change: review the same head";
+    assert!(out.contains(row), "{out}");
     assert_eq!(run(&c, &r, &["check"]).0, 0, "shed's idle, first heard now");
     let (code, out) = run(&at(&c, 1800), &r, &["check"]);
     assert_eq!(code, 0, "{out}");

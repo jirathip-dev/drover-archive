@@ -36,9 +36,13 @@ pub(crate) fn is_cleanup(events: &[Event], fleet: &str, n: u64) -> bool {
         .any(|e| e.is("job-filed", fleet, n) && e.str("job") == Some(JOB))
 }
 
+pub(crate) fn is_cleanup_issue(ctx: &Ctx, fleet: &str, n: u64) -> bool {
+    crate::events::issue(&ctx.state, (fleet, n), &["job-filed"]).is_ok_and(|ev| is_cleanup(&ev, fleet, n))
+}
+
 /// After `fleet` #`n` merged: a cleanup issue's merge asks for a sweep of the new head at once, not after `sweep_hours`.
 pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, n): (&str, u64)) -> Result<()> {
-    if is_cleanup(&working(&ctx.state)?, fleet, n) {
+    if is_cleanup(&crate::events::issue(&ctx.state, (fleet, n), &["job-filed"])?, fleet, n) {
         look(ctx, cfg, (r, out), fleet, true)?;
     }
     Ok(())
@@ -136,8 +140,22 @@ fn ask(
     Ok(0)
 }
 
+fn scope_skipped(s: &StepRun) -> bool {
+    let Ok(log) = std::fs::read_to_string(&s.log_path) else {
+        return false;
+    };
+    gatekeeper::scope_skip(&s.name, &log).is_some()
+}
+
 fn found(s: &StepRun) -> Vec<Finding> {
     let log = std::fs::read_to_string(&s.log_path).unwrap_or_default();
+    if let Some(why) = gatekeeper::scope_skip(&s.name, &log) {
+        return vec![Finding {
+            gate: s.name.clone(),
+            at: String::new(),
+            what: format!("skipped for scope: {why}"),
+        }];
+    }
     let mut all = gatekeeper::findings(&s.name, &log);
     if all.is_empty() {
         let own: Vec<&str> = log
@@ -166,7 +184,7 @@ fn ended(
 ) -> Result<i32> {
     let mut steps = runs::steps(ctx, run.id)?;
     steps.retain(|s| s.name != plan::NIGHTLY);
-    let red: Vec<(&StepRun, Vec<Finding>)> = (steps.iter().filter(|s| s.state == "failure"))
+    let red: Vec<(&StepRun, Vec<Finding>)> = (steps.iter().filter(|s| s.state == "failure" || scope_skipped(s)))
         .map(|s| (s, found(s)))
         .collect();
     let clean = checks(events, fleet).rfind(|e| green(e)).and_then(|e| e.str("sha"));
@@ -249,6 +267,30 @@ pub fn line(now: u64, events: &[Event], st: &States, fleet: &str) -> Option<Stri
         .rfind(|n| st.get(&(fleet.to_string(), *n)).is_none_or(|s| !s.done()));
     let issue = open.map_or_else(String::new, |n| format!(" · cleanup #{n}"));
     Some(format!("sweep {:.7} {result} {age} ago{issue}", e.str("sha")?))
+}
+
+/// Fleet `fleet`'s latest sweep verdict: `Ok(())` when green, `Err(why)` when none was read or it was red.
+pub fn standing(events: &[Event], fleet: &str) -> std::result::Result<(), String> {
+    let Some(e) = checks(events, fleet).next_back() else {
+        return Err(format!("no sweep recorded yet; run `drover integration {fleet} sweep`"));
+    };
+    if green(e) {
+        return Ok(());
+    }
+    let sha = e.str("sha").unwrap_or("?");
+    let gates: Vec<&str> = e
+        .val("red")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g.get("gate")?.as_str())
+        .collect();
+    let red = if gates.is_empty() {
+        "red".into()
+    } else {
+        format!("red ({})", gates.join(", "))
+    };
+    Err(format!("latest sweep at {sha:.7} is {red}"))
 }
 
 /// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.

@@ -420,7 +420,7 @@ fn the_new_thread_screen_lists_sheds_agents_and_a_thread_on_antigravity_runs_its
     let b = FakeShed::new();
     let c = acp_ctx("pick-agent", "", &b);
     b.lock().models = Some(seen_models());
-    (b.lock().accounts).push(json!({"provider": "antigravity", "name": "work", "state": "ready"}));
+    (b.lock().accounts).push(common::fake_shed::account("antigravity", "work", "signed_in"));
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
         {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}},
@@ -472,7 +472,7 @@ fn a_claude_acp_thread_on_a_fleet_whose_orchestrator_role_runs_a_judged_agent_st
     let mut c = ctx(&tmpdir("pick-t427"), &cfg);
     c.exe = crate::common::drover_bin().into();
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    (b.lock().accounts).push(json!({"provider": "antigravity", "name": "work", "state": "ready"}));
+    (b.lock().accounts).push(common::fake_shed::account("antigravity", "work", "signed_in"));
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
         {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}}
@@ -514,7 +514,7 @@ const AGY_ROLE: &str = "[fleet.sendmeter.role.design]\nharness = \"claude\"\npro
 fn two_agents(b: &FakeShed) -> Fake {
     b.lock().models = Some(seen_models());
     for n in ["work", "work-syn"] {
-        (b.lock().accounts).push(json!({"provider": "antigravity", "name": n, "state": "ready"}));
+        (b.lock().accounts).push(common::fake_shed::account("antigravity", n, "signed_in"));
     }
     let agents = json!([
         {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
@@ -687,4 +687,115 @@ fn a_gemini_model_on_a_claude_thread_is_refused_as_a_pick_and_never_run_by_claud
         show.contains("system: model gemini-4-neon is no longer offered: model the agent's default"),
         "{show}"
     );
+}
+
+#[test]
+fn switching_to_a_catalog_acp_agent_clears_harness_and_shows_the_agent_in_thread_headers() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-acp-headers", AGY_ROLE, &b);
+    let f = two_agents(&b);
+    let cli = b.cli(&f);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+
+    let new = screen(&s, "/screens/threads/new/sendmeter", &cookie).to_string();
+    assert!(new.contains("sendmeter · claude · opus"), "{new}");
+
+    let pick = json!({"repo": "sendmeter", "agent": "antigravity-acp", "req": "r1"});
+    let a = json!({"screen": "thread-new-sendmeter", "block": "say", "action": "thread-pick", "values": pick});
+    let res = req(&s, "/action", &a.to_string(), &cookie);
+    assert!(res.contains("sendmeter · antigravity-acp"), "{res}");
+    assert!(!res.contains("sendmeter · claude"), "{res}");
+
+    let pick = json!({"repo": "sendmeter", "agent": "antigravity-acp", "model": "gemini-4-neon", "req": "r1"});
+    let a = json!({"screen": "thread-new-sendmeter", "block": "say", "action": "thread-pick", "values": pick});
+    let res = req(&s, "/action", &a.to_string(), &cookie);
+    assert!(res.contains("sendmeter · antigravity-acp · gemini-4-neon"), "{res}");
+
+    let args = [
+        "thread",
+        "new",
+        "sendmeter",
+        "Gem",
+        "--agent",
+        "antigravity-acp",
+        "--model",
+        "gemini-4-neon",
+    ];
+    let (code, out) = run(&c, &cli, &args);
+    assert_eq!((code, out.as_str()), (0, "t1\n"));
+    let t1_new = &kind(&c, "thread-new")[0];
+    assert_eq!(t1_new.str("harness"), Some(""));
+    assert_eq!(t1_new.str("acp"), Some("antigravity-acp"));
+    let page = chat(&s, &cookie);
+    assert_eq!(thread(&page, "t1")["ds"], "sendmeter · antigravity-acp · gemini-4-neon");
+    let t1_screen = screen(&s, "/screens/threads/t1", &cookie).to_string();
+    assert!(
+        t1_screen.contains("sendmeter · antigravity-acp · gemini-4-neon"),
+        "{t1_screen}"
+    );
+    assert!(!t1_screen.contains("sendmeter · claude"), "{t1_screen}");
+
+    assert_eq!(run(&c, &cli, &["thread", "say", "t1", "hi"]).0, 0);
+    let st1 = &kind(&c, "orchestrator-start")[0];
+    assert_eq!(st1.str("harness"), Some(""));
+    assert_eq!(st1.str("acp"), Some("antigravity-acp"));
+    assert_eq!(st1.str("vendor"), Some("antigravity"));
+
+    let res = thread_op(
+        &s,
+        "new",
+        &json!({"repo": "sendmeter", "text": "Claude first"}),
+        &cookie,
+    );
+    assert!(res.contains(r#""toast":"t2 started""#), "{res}");
+    let page = chat(&s, &cookie);
+    assert!(
+        thread(&page, "t2")["ds"]
+            .as_str()
+            .unwrap()
+            .starts_with("sendmeter · claude · opus"),
+        "{page}"
+    );
+    let res = thread_op(
+        &s,
+        "model",
+        &json!({"thread": "t2", "agent": "antigravity-acp", "model": "gemini-4-neon"}),
+        &cookie,
+    );
+    assert!(res.contains(r#""toast":"picked""#), "{res}");
+    let page = chat(&s, &cookie);
+    assert!(
+        thread(&page, "t2")["ds"]
+            .as_str()
+            .unwrap()
+            .starts_with("sendmeter · antigravity-acp · gemini-4-neon"),
+        "{page}"
+    );
+    let t2_screen = screen(&s, "/screens/threads/t2", &cookie).to_string();
+    assert!(
+        t2_screen.contains("sendmeter · antigravity-acp · gemini-4-neon"),
+        "{t2_screen}"
+    );
+    assert_eq!(run(&c, &cli, &["thread", "say", "t2", "switched"]).0, 0);
+    let st2 = kind(&c, "orchestrator-start")
+        .into_iter()
+        .rfind(|e| e.str("thread") == Some("t2"))
+        .unwrap();
+    assert_eq!(st2.str("harness"), Some(""));
+    assert_eq!(st2.str("acp"), Some("antigravity-acp"));
+    assert_eq!(st2.str("vendor"), Some("antigravity"));
+
+    let cfg = Config::load(&c.config).unwrap();
+    let stale = Event::new(
+        T,
+        "sendmeter",
+        None,
+        "thread-new",
+        json!({"thread": "t99", "title": "Stale", "harness": "claude", "acp": "antigravity-acp"}),
+    );
+    let (_, role) = drover::orchestrator::thread_role(&cfg, &[], &stale).unwrap();
+    assert_eq!(role.harness, "");
+    assert_eq!(role.agent.as_deref(), Some("antigravity-acp"));
 }

@@ -25,6 +25,10 @@
     {
       "footer": [
         {
+          "href": "#settings",
+          "label": "Settings"
+        },
+        {
           "href": "#fleets",
           "label": "Fleets"
         },
@@ -75,6 +79,10 @@
               "label": "Gates"
             },
             {
+              "href": "#ops",
+              "label": "Ops"
+            },
+            {
               "href": "#scene",
               "label": "Scene"
             }
@@ -105,6 +113,27 @@
             }
           ],
           "title": "Issues"
+        },
+        {
+          "links": [
+            {
+              "href": "#code/acme-api",
+              "label": "acme-api"
+            },
+            {
+              "href": "#code/acme-ios",
+              "label": "acme-ios"
+            },
+            {
+              "href": "#code/acme-web",
+              "label": "acme-web"
+            },
+            {
+              "href": "#code/docs",
+              "label": "docs"
+            }
+          ],
+          "title": "Code"
         },
         {
           "links": [

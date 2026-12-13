@@ -47,6 +47,11 @@ pub(super) fn run_hook(
         }
     }
     let mark = hook::turn_mark(&ctx.state, &lane);
+    let builds = || hook::lane_rules(ctx, &lane).is_ok_and(|r| r.builds);
+    if let Some(v) = hook::turn_end(&input, &mark, builds) {
+        writeln!(out, "{v}")?;
+        return Ok(());
+    }
     let turned = || std::fs::read_to_string(&mark).is_ok_and(|m| m == "turn");
     if let Some(why) = hook::kick_why(&input).filter(|_| !turned()) {
         let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
@@ -54,11 +59,6 @@ pub(super) fn run_hook(
         if let (Some(f), Some(n)) = (it.next(), it.next().and_then(|n| n.parse().ok())) {
             crate::drive::kick_once(ctx, r, (f, n), why, None);
         }
-    }
-    let builds = || hook::lane_rules(ctx, &lane).is_ok_and(|r| r.builds);
-    if let Some(v) = hook::turn_end(&input, &mark, builds) {
-        writeln!(out, "{v}")?;
-        return Ok(());
     }
     let thread = crate::config::env("DROVER_THREAD").unwrap_or_default();
     if let Some(text) = hook::issue_filed(&input).filter(|_| !thread.is_empty()) {

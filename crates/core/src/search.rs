@@ -210,8 +210,8 @@ fn matching(words: &[String]) -> Option<String> {
         .filter(|q| !q.is_empty())
 }
 
-/// Run `drover search`: the ranked matches, newest first among equal scores; plain lines, or `json`.
-pub fn cli(ctx: &Ctx, out: &mut dyn Write, a: &Args) -> Result<i32> {
+/// `drover search --json`'s rows: the ranked matches of `a`, newest first among equal scores.
+pub fn hits(ctx: &Ctx, a: &Args) -> Result<Vec<Value>> {
     let Some(q) = matching(&a.query) else {
         bail!("drover search: give at least one word");
     };
@@ -234,21 +234,34 @@ pub fn cli(ctx: &Ctx, out: &mut dyn Write, a: &Args) -> Result<i32> {
         Ok(all.collect::<rusqlite::Result<_>>()?)
     })?;
     let day = |at: u64| crate::lesson::ymd(at / 86_400);
+    Ok((hits.into_iter())
+        .map(|(kind, fleet, source, at, snip)| {
+            json!({"kind": kind, "fleet": fleet, "source": source, "at": at, "date": day(at), "snippet": snip})
+        })
+        .collect())
+}
+
+/// Run `drover search`: the ranked matches, newest first among equal scores; plain lines, or `json`.
+pub fn cli(ctx: &Ctx, out: &mut dyn Write, a: &Args) -> Result<i32> {
+    let rows = hits(ctx, a)?;
     if a.json {
-        let rows: Vec<Value> = (hits.iter())
-            .map(|(kind, fleet, source, at, snip)| {
-                json!({"kind": kind, "fleet": fleet, "source": source, "at": at, "date": day(*at), "snippet": snip})
-            })
-            .collect();
         writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
         return Ok(0);
     }
-    if hits.is_empty() {
+    if rows.is_empty() {
         writeln!(out, "no match for {}", a.query.join(" "))?;
     }
-    for (kind, fleet, source, at, snip) in &hits {
-        let snip = snip.split_whitespace().collect::<Vec<_>>().join(" ");
-        writeln!(out, "{} {kind:<8} {fleet} {source}: {snip}", day(*at))?;
+    for h in &rows {
+        let s = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let snip = s("snippet").split_whitespace().collect::<Vec<_>>().join(" ");
+        writeln!(
+            out,
+            "{} {:<8} {} {}: {snip}",
+            s("date"),
+            s("kind"),
+            s("fleet"),
+            s("source")
+        )?;
     }
     Ok(0)
 }

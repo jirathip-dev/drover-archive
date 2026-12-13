@@ -10,7 +10,7 @@ use crate::gate::{gate, refused, Refusal};
 use crate::host::{self, Host};
 use crate::runner::{Out, Runner};
 use crate::snapshot::Snapshot;
-use crate::{devices, gh, lanes, queue, Ctx};
+use crate::{devices, gh, hosts, lanes, queue, Ctx};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::cell::OnceCell;
@@ -1621,19 +1621,12 @@ impl<'a> Server<'a> {
     ) -> LaneRow {
         let (title, tone, shown, a) = view(ctx, l, waits);
         let issue = l.issue.map(|n| format!("#{n}")).unwrap_or_default();
-        let round = s.map(|s| {
-            format!(
-                "round {}",
-                s.state
-                    .split_once('(')
-                    .map_or(s.rounds.to_string(), |r| r.1.replace(')', ""))
-            )
-        });
+        let round = s.map(|s| (s.state.split_once('(')).map_or(s.rounds.to_string(), |r| r.1.replace(')', "")));
         let o = |v: &Option<String>| v.clone().unwrap_or_default();
         let facts = [
             l.role.clone(),
             o(&l.host),
-            o(&round),
+            round.map_or(String::new(), |r| format!("round {r}")),
             l.harness.clone(),
             o(&l.model),
             o(&l.effort),
@@ -1684,6 +1677,7 @@ impl<'a> Server<'a> {
             blocked: l.state.blocked().then(|| Self::blocked(l, paired)),
             unpark: l.fleet.clone().filter(|_| s.is_some_and(|s| s.state == "parked")),
             runs_on: l.runs_on.clone().map(Into::into),
+            usage: screens::lane_usage(ctx.now, l),
         }
     }
 
@@ -1839,7 +1833,7 @@ impl<'a> Server<'a> {
     }
 
     fn cards(&self, ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], hs: &Host) -> Vec<HostCard> {
-        let (seen, hist, now) = (crate::hosts::cached(ctx), crate::hosts::history(ctx), ctx.now);
+        let (seen, hist, now) = (crate::hosts::cached(ctx), hosts::history(ctx, cfg, r, events), ctx.now);
         let mut out = vec![];
         for (name, h) in crate::hosts::cards(cfg, r) {
             let on = h.is_none_or(|h| h.enabled);
@@ -2286,7 +2280,7 @@ fn config_sheet(
         efforts: strs(crate::providers::get(&r.harness).efforts()),
         model_default: r.harness.clone(),
         effort_default: l.effort.clone().unwrap_or_else(|| "none".into()),
-        mcp: r.mcp.clone(),
+        mcp: r.mcp.clone().unwrap_or_default(),
     };
     let conductor = fc.role.get("conductor").map(|r| Conductor {
         default: r.default,

@@ -278,3 +278,11 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: 
     write!(out, "{}", report(fleet, &w, &hot, &covered))?;
     Ok(!hot.is_empty())
 }
+
+pub(crate) fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<String>) -> Result<i32> {
+    let mut hot = false;
+    for name in fleet.map_or_else(|| cfg.fleet.keys().cloned().collect(), |f| vec![f]) {
+        hot |= run(ctx, cfg, r, out, &name)?;
+    }
+    Ok(i32::from(hot))
+}

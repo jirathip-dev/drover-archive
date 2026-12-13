@@ -214,6 +214,7 @@ impl Server<'_> {
                 src: x.src.clone(),
                 alt: Some(x.path.clone()),
                 caption: Some(x.path.clone()),
+                badge: None,
             })
             .collect();
         if !images.is_empty() {

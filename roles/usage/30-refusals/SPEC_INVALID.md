@@ -1,0 +1,1 @@
+- SPEC_INVALID: release (#2897): `.drover/release.toml`, a listed version target, or the changelog failed validation (bad TOML, unknown field, missing file/key, path traversal, or `pattern` match count mismatch); fix the file and rerun

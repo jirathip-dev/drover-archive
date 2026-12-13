@@ -25,8 +25,12 @@ mod card_send_to_desk;
 mod contract_v1;
 #[path = "demo_export.rs"]
 mod demo_export;
+#[path = "desk_code.rs"]
+mod desk_code;
 #[path = "desk_issues.rs"]
 mod desk_issues;
+#[path = "desk_ops.rs"]
+mod desk_ops;
 #[path = "desk_play.rs"]
 mod desk_play;
 #[path = "desk_shell.rs"]
@@ -35,6 +39,8 @@ mod desk_shell;
 mod desk_stream;
 #[path = "desk_wave2.rs"]
 mod desk_wave2;
+#[path = "desk_writes.rs"]
+mod desk_writes;
 #[path = "edge_door.rs"]
 mod edge_door;
 #[path = "events_tab.rs"]
@@ -45,6 +51,8 @@ mod form_only;
 mod handover;
 #[path = "hosts_screen.rs"]
 mod hosts_screen;
+#[path = "lane_details.rs"]
+mod lane_details;
 #[path = "lanes_sheet.rs"]
 mod lanes_sheet;
 #[path = "lifeboat.rs"]

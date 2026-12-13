@@ -147,6 +147,8 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             }
             let branch = branch_of(issue_state(ctx, &fleet, issue)?.as_ref(), issue);
             let url = if f.forge_dir().is_some() {
+                crate::hygiene::pr_text(ctx, r, cfg, &fleet, "pr open --title", title)?;
+                crate::hygiene::pr_text(ctx, r, cfg, &fleet, "pr open --body-file", &body)?;
                 let l = super::local::LocalForge::new(ctx, r, f);
                 let p = l.open(Some(issue), (&f.integration, &branch), (title, &body))?;
                 l.url(p.number)
@@ -169,6 +171,8 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             let branch = branch_of(issue_state(ctx, &fleet, issue)?.as_ref(), issue);
             if f.forge_dir().is_none() {
                 crate::hygiene::fields(ctx, r, cfg, &fleet, "pr edit", &[("--body", body.as_str())])?;
+            } else {
+                crate::hygiene::pr_text(ctx, r, cfg, &fleet, "pr edit --body-file", &body)?;
             }
             f.forge(ctx, r).pr_edit_body(&branch, &body)?;
             crate::gh::forget_pr(ctx, &fleet, issue);
@@ -176,4 +180,27 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
         }
     }
     Ok(0)
+}
+
+/// Run `drover pr <fleet> <issue>`.
+pub fn pr_show(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    json: bool,
+) -> Result<i32> {
+    let branch = branch_of(issue_state(ctx, fleet, issue)?.as_ref(), issue);
+    let pr = crate::gh::pr(ctx, r, cfg.fleet(fleet)?, (fleet, issue), &branch, ctx.now)?;
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&pr)?)?;
+    } else {
+        let summary = crate::gh::summary(&pr, &branch, &cfg.fleet(fleet)?.required_checks);
+        writeln!(out, "{summary}")?;
+        for l in super::checks::lines(ctx, r, cfg.fleet(fleet)?, &pr) {
+            writeln!(out, "{l}")?;
+        }
+    }
+    Ok(i32::from(pr.is_null()))
 }

@@ -1,0 +1,7 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#side/nav#side-nav",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

@@ -29,7 +29,7 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 
 - **Role `orchestrator`, any harness:** `[fleet.<n>.role.orchestrator]` takes the usual role keys (`harness`, `model`,
   `effort`, `mcp`). An `all` thread uses the first fleet that defines one. Without
-  one (#401), a fleet's orchestrator is its `impl` role on profile `lane-orchestrator` (which `profiles sync` writes), without its `account` or `mcp` and, when impl runs an ACP agent no lane harness runs, on the default harness (#2768); only a fleet with neither refuses `NO_ORCHESTRATOR`.
+  one (#401), a fleet's orchestrator is its `impl` role on profile `lane-orchestrator` (which `profiles sync` writes), keeping its `agent`, `model`, `effort` and `account` without its `mcp` (#2768, #2909); only a fleet with neither refuses `NO_ORCHESTRATOR`.
   `drover spawn … orchestrator` refuses `BAD_VALUE`.
 - **[config] → Orchestrator** shows the role in effect (`default: impl` or `set`) with tappable harness, model (the
   models the fleet's roles use) and effort choices. A tap from a paired device writes `[fleet.<n>.role.orchestrator]` in
@@ -217,7 +217,9 @@ Two chores drover raises itself, as an owner card (an alert on the repo's cards,
 
 - **Lessons:** the fleet's second review FAIL since its last lessons nudge or lesson issue: `drover job <fleet> lesson`.
 - **Promotion:** every `[limits] promote_after_merges` (default 10, `0` off) merges into the integration branch since
-  the last promotion nudge: the `gh pr create` that opens the integration→main PR.
+  the last promotion nudge or `promoted` event: `drover promote <fleet>` on `forge = "local"` fleets (guarded by green
+  promotion pipeline, cloud nightly or local nightly sweep; `--force --reason <text>` is owner-only and forbidden on run
+  cards), or the `gh pr create` that opens the integration→main PR on GitHub fleets.
 
 ## Capability groups and run cards (#538)
 

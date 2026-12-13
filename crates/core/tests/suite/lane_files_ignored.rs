@@ -30,7 +30,6 @@ fn a_lane_file_matches_by_name_at_any_depth_and_nothing_else_does() {
         ("app/sub/.mcp.lane.json", Some(".mcp.lane.json")),
         ("app/.claude/settings.local.json", Some(".claude/settings.local.json")),
         (".claude/settings.local.json", Some(".claude/settings.local.json")),
-        ("pkg/.drover/outbox.jsonl", Some(".drover/outbox.jsonl")),
         ("x.mcp.lane.json", None),
         ("settings.local.json", None),
         (".mcp.lane.json.bak", None),

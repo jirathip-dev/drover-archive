@@ -263,12 +263,10 @@ pub fn quarantined(ctx: &Ctx, fleet: &str) -> Result<Vec<Quarantined>> {
     Ok(fold_quarantined(&evs, fleet))
 }
 
-pub(crate) fn skipped_for(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Vec<Quarantined> {
-    let mut list = quarantined(ctx, &f.name).unwrap_or_default();
-    if !list.is_empty() {
-        if let Some(issue) = crate::forge::checks::issue_at(ctx, r, f, sha) {
-            list.retain(|q| q.issue != issue);
-        }
+pub(crate) fn skipped_for_issue(ctx: &Ctx, fleet: &str, issue: Option<u64>) -> Vec<Quarantined> {
+    let mut list = quarantined(ctx, fleet).unwrap_or_default();
+    if let Some(issue) = issue {
+        list.retain(|q| q.issue != issue);
     }
     list
 }

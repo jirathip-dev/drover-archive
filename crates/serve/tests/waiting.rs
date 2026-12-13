@@ -356,33 +356,15 @@ fn waiting_lists_every_open_item_with_its_next_command() {
     let _sh = FakeShed::attached(&c);
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    for (today, row) in [
-        (
-            "sendmeter #42 drive: pushed fix 605297c, waiting for drive (next pass ≤ 5 min) to spawn review (8m) → drover spawn sendmeter 42 rev",
-            "sendmeter #42 drive: pushed, CI green: review starts (8m) → drover spawn sendmeter 42 rev",
-        ),
-        (
-            "sendmeter #1 owner: waiting on your answer (q3) (10m) · waits on: ask\n",
-            "sendmeter #1 owner: an ask is open: the orchestrator thread first, then the owner · with the orchestrator (10m) · waits on: ask\n",
-        ),
-        (
-            "sendmeter #5 ci: PASS · CI running 0/1 (24m) · waits on: CI\n",
-            "sendmeter #5 ci: CI is running (24m) · waits on: CI\n",
-        ),
-        (
-            "sendmeter #10 drive: lane gone, no push: respawning impl (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n",
-            "sendmeter #10 drive: the lane is gone: respawn it (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n",
-        ),
-        (
-            "sendmeter #12 drive: reviewer exited without a verdict: reviewing again",
-            "sendmeter #12 drive: the check is gone: respawn it once it is quiet for stall_minutes (39m) → drover spawn sendmeter 12 rev --supersede",
-        ),
-        (
-            "sendmeter #14 drive: verdict written, waiting for drive (next pass ≤ 5 min) to record it (24m) → ? · waits on: review\n",
-            "sendmeter #14 drive: the check is gone: respawn it once it is quiet for stall_minutes (24m) → ? · waits on: review\n",
-        ),
+    for row in [
+        "sendmeter #42 drive: pushed, CI green: review starts (8m) → drover spawn sendmeter 42 rev",
+        "sendmeter #1 owner: an ask is open: the orchestrator thread first, then the owner · with the orchestrator (10m) · waits on: ask\n",
+        "sendmeter #5 ci: CI is running (24m) · waits on: CI\n",
+        "sendmeter #10 drive: the lane is gone: respawn it (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n",
+        "sendmeter #12 drive: the check is gone: respawn it once it is quiet for stall_minutes (39m) → drover spawn sendmeter 12 rev --supersede",
+        "sendmeter #14 drive: the check is gone: respawn it once it is quiet for stall_minutes (24m) → drive's next pass · waits on: review\n",
     ] {
-        assert!(out.contains(said(&c, today, row)), "{out}");
+        assert!(out.contains(row), "{out}");
     }
     let (_, j) = run(&c, &r, &["waiting", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&j).unwrap();
@@ -1006,6 +988,6 @@ fn a_ci_wait_on_a_running_check_is_driven_never_stuck() {
         .lines()
         .find(|l| l.starts_with("sendmeter #42 "))
         .unwrap_or_default();
-    assert!(line.contains("waiting CI at 605297c"), "{out}");
+    assert!(line.contains("pushed, waiting CI at the head"), "{out}");
     assert!(!line.contains("nothing drives this"), "{out}");
 }

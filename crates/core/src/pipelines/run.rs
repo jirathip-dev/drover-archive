@@ -330,9 +330,11 @@ fn parts(
         skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
         return Ok(End::Stopped(idx, "failure", reds(&whys)));
     }
+    let filtered = steps.iter().any(|s| s.state == "queued" && !s.spec.filter.is_empty());
     let changed = Some(run.base.as_str())
-        .filter(|b| !b.is_empty() && super::reuses(&run.trigger))
+        .filter(|b| filtered && !b.is_empty() && super::reuses(&run.trigger))
         .and_then(|b| super::filter::changed(r, home, b, &run.sha));
+    let meta = std::cell::OnceCell::new();
     for s in steps.iter().filter(|s| s.state == "queued") {
         let tree = super::filter::tree(run, &s.spec, blobs.as_deref());
         if set || !s.spec.filter.is_empty() {
@@ -360,7 +362,15 @@ fn parts(
                 None => continue,
             }
         };
-        match step(ctx, cfg, r, out, f, (run, s, &mut *seen), (co, name, (&base, &tree)))? {
+        match step(
+            ctx,
+            cfg,
+            r,
+            out,
+            f,
+            (run, s, &mut *seen, &meta),
+            (co, name, (&base, &tree)),
+        )? {
             None => {}
             Some(End::Stopped(_, "failure", _)) if all => {}
             Some(End::Stopped(i, "failure", why)) if set => {
@@ -407,11 +417,11 @@ type Reds = (Option<(u32, String)>, Vec<(String, String)>);
 fn failed(steps: &[StepRun]) -> Reds {
     let failed = |s: &&StepRun| s.state == "failure" && !s.spec.optional;
     let red = steps.iter().find(failed).map(|s| (s.idx, s.name.clone()));
-    let whys = steps
-        .iter()
-        .filter(failed)
-        .map(|s| (s.name.clone(), format!("exit {}", s.exit_code.unwrap_or_default())))
-        .collect();
+    let why = |s: &StepRun| match s.exit_code {
+        Some(0) => scope_skip(s).map_or_else(|| "exit 0".into(), |w| format!("skipped for scope: {w}")),
+        c => format!("exit {}", c.unwrap_or_default()),
+    };
+    let whys = steps.iter().filter(failed).map(|s| (s.name.clone(), why(s))).collect();
     (red, whys)
 }
 
@@ -461,20 +471,23 @@ fn reuse_chain(
     Ok(true)
 }
 
+type MetaCell = std::cell::OnceCell<crate::forge::checks::GateMeta>;
+
 fn step(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
     f: &Fleet,
-    (run, s, seen): (&Run, &StepRun, &mut Vec<Seen>),
+    (run, s, seen, meta): (&Run, &StepRun, &mut Vec<Seen>, &MetaCell),
     (co, name, (base, tree)): (&Checkout, String, (&str, &str)),
 ) -> Result<Option<End>> {
     if !runs::step(ctx, run, s.idx, "running", None)? {
         return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
     }
     let at = (co, name.as_str());
-    let part = |p: &StepRun, timed: bool, cfg: &Config| place::run(r, co, timed, || exec(ctx, cfg, r, f, (run, p), at));
+    let part =
+        |p: &StepRun, timed: bool, cfg: &Config| place::run(r, co, timed, || exec(ctx, cfg, r, f, (run, p, meta), at));
     let outcome = match decide(ctx, cfg, r, (run, s, seen), &part)? {
         Ok(Outcome::Red(ran)) => match (ran.at(), co.suspect(Path::new(&s.log_path))) {
             (Where::Mini | Where::Fallback { .. }, Some(sign)) => Ok(Outcome::Infra(Infra::Slot(sign))),
@@ -492,12 +505,11 @@ fn step(
                 let what = format!("sent back by runners, run on the Mini ({why})");
                 super::alerts::down(ctx, cfg, t.word(), run, &what)?;
             }
-            let green = ran.code() == 0;
-            if green {
+            let (state, why) = step_verdict(run, s, &ran);
+            if state == "success" {
                 record(ctx, (run, s), (base, tree), &ran)?;
             }
-            let state = if green { "success" } else { "failure" };
-            (state, ran.why().to_string(), Some(ran.code()))
+            (state, why, Some(ran.code()))
         }
         Ok(Outcome::Infra(i)) => return infra(ctx, cfg, (run, s), (name, co), &i).map(Some),
     };
@@ -522,6 +534,23 @@ fn step(
         return Ok(Some(End::Stopped(s.idx, state, why)));
     }
     Ok(None)
+}
+
+fn scope_skip(s: &StepRun) -> Option<String> {
+    let log = std::fs::read_to_string(&s.log_path).ok()?;
+    crate::gatekeeper::scope_skip(&s.name, &log).map(str::to_string)
+}
+
+fn step_verdict(run: &Run, s: &StepRun, ran: &Ran) -> (&'static str, String) {
+    if ran.code() != 0 {
+        return ("failure", ran.why().to_string());
+    }
+    if run.pipeline == super::plan::DAILY {
+        if let Some(w) = scope_skip(s) {
+            return ("failure", format!("skipped for scope: {w}"));
+        }
+    }
+    ("success", ran.why().to_string())
 }
 
 type Part<'a> = dyn Fn(&StepRun, bool, &Config) -> Result<Outcome, String> + 'a;
@@ -690,7 +719,7 @@ fn exec(
     cfg: &Config,
     r: &dyn Runner,
     f: &Fleet,
-    (run, s): (&Run, &StepRun),
+    (run, s, meta): (&Run, &StepRun, &MetaCell),
     (co, name): (&Checkout, &str),
 ) -> Result<(Exit, Where), String> {
     let name = s
@@ -710,7 +739,7 @@ fn exec(
     if let Some(note) = co.note() {
         append(Path::new(&s.log_path), note).map_err(|e| format!("log: {e:#}"))?;
     }
-    let exit = local(ctx, cfg, r, f, (run, s), co);
+    let exit = local(ctx, cfg, r, f, (run, s, meta), co);
     if let Some(line) = exit.as_ref().ok().and_then(|e| e.1.line()) {
         append(Path::new(&s.log_path), &line).ok();
     }
@@ -873,11 +902,11 @@ fn local(
     cfg: &Config,
     r: &dyn Runner,
     f: &Fleet,
-    (run, s): (&Run, &StepRun),
+    (run, s, meta): (&Run, &StepRun, &MetaCell),
     co: &Checkout,
 ) -> Result<(Exit, Where), String> {
     let dir = co.dir.as_path();
-    if let Some(exit) = crate::forge::checks::gate(ctx, cfg, r, f, (run, s), co) {
+    if let Some(exit) = crate::forge::checks::gate(ctx, cfg, r, f, (run, s, meta), co) {
         keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
         return exit;
     }
@@ -888,7 +917,7 @@ fn local(
         let p = secrets_file(ctx, run, &s.name, &text).map_err(|e| format!("secrets file: {e:#}"))?;
         Some(p)
     };
-    let placed = placed(ctx, cfg, r, f, (run, s), (co, file.as_deref()));
+    let placed = placed(ctx, cfg, r, f, (run, s, meta), (co, file.as_deref()));
     if let Some(p) = &file {
         std::fs::remove_file(p).ok();
     }
@@ -905,7 +934,7 @@ fn placed(
     cfg: &Config,
     r: &dyn Runner,
     f: &Fleet,
-    (run, s): (&Run, &StepRun),
+    (run, s, meta): (&Run, &StepRun, &MetaCell),
     (co, secret): (&Checkout, Option<&Path>),
 ) -> (Exit, Where) {
     let dir = co.dir.as_path();
@@ -930,15 +959,17 @@ fn placed(
     let caches = crate::roots::part_caches(ctx, cfg, f);
     let gated = trust::gated(run);
     let skipped = if gated && s.only_tests.is_empty() {
-        crate::flaky::skipped_for(ctx, r, f, &run.sha)
+        meta.get_or_init(|| crate::forge::checks::gate_meta(ctx, r, f, &run.sha))
+            .skipped
+            .as_slice()
     } else {
-        vec![]
+        &[]
     };
-    if let Some(line) = crate::flaky::skip_line(&skipped) {
+    if let Some(line) = crate::flaky::skip_line(skipped) {
         append(Path::new(log), &line).ok();
     }
     let flaky = if gated {
-        crate::flaky::env_prefix(&s.only_tests, &skipped)
+        crate::flaky::env_prefix(&s.only_tests, skipped)
     } else {
         String::new()
     };

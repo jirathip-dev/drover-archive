@@ -80,11 +80,11 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `ssh_connect_secs` | `10` | a mirror push over ssh gives up connecting after this long (`-oConnectTimeout`) |
 | `cpu_sample_secs` | `5` | a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart |
 | `shed_call_secs` | `30` | a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking |
-| `link_beat_secs` | `5` | a host's watcher with nothing to say writes a beat this often |
-| `link_stale_secs` | `20` | no frame from a host's link for this long: it is cut and dialled again |
-| `link_retry_max_secs` | `30` | the longest wait between a link's dials (1 s, doubling) |
-| `link_poll_millis` | `500` | how often a watcher looks at each outbox, verdict.md and shed session for a change |
-| `link_sample_secs` | `30` | a watcher sends a whole report this often, changed or not |
+| `link_beat_secs` | `5` | the service's link, with no report due, marks itself heard this often while shed's events stream holds |
+| `link_stale_secs` | `20` | no word from a host's link for this long: it reads not live, and each command polls the host itself |
+| `link_retry_max_secs` | `30` | the longest wait before the service follows shed's events again after its stream dropped (1 s, doubling) |
+| `link_poll_millis` | `500` | the least time between two reports of this host the service takes on lanes' state changes in shed's events |
+| `link_sample_secs` | `30` | the service takes a whole report of this host this often, with no state change in shed's events |
 | `link_down_minutes` | `5` | a host with lanes whose link is not live this long alerts `link-down` |
 | `orphan_browser_minutes` | `60` | a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`) |
 | `db_busy_secs` | `60` | the SQLite busy timeout on state.db, in seconds |
@@ -114,6 +114,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `heavy_poll_millis` | `500` | a command waiting for a taken heavy slot looks at the line again after `poll_millis`, doubling each time up to this |
 | `hold_sample_secs` | `10` | `drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load |
 | `tick_beat_secs` | `60` | a running tick writes `tick.beat` this often |
+| `job_retry_millis` | `1000` | a timer job launchd or systemd would not load is tried again after this, then twice it, 3 tries in all |
 | `orchestrator_idle_minutes` | `30` | an orchestrator whose thread is quiet this long closes on the next `check` |
 | `orchestrator_reply_minutes` | `10` | an owner message with no orchestrator reply this long gets a `no reply yet` row |
 | `orchestrator_change_minutes` | `30` | an orchestrator's answer may not change one this long after it |
@@ -151,3 +152,4 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |
 | `mirror_ci_poll_secs` | `300` | #2850: how often `tick` starts `drover mirror watch` to read each watched mirror's CI (`0`: off); one CI call waits `mirror_call_secs` |
 | `desk_triage_cap` | `2` | orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off) |
+| `release_wait_secs` | `1800` | a `drover release` subcommand with `--wait` polls this many seconds for the bump PR to land, promote and tag before timing out |

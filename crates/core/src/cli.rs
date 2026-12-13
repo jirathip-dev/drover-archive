@@ -9,7 +9,9 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 mod lane_hook;
+mod queue_cmd;
 use lane_hook::{run_acp, run_hook};
+pub use queue_cmd::queue_cmd;
 
 #[derive(Parser)]
 #[command(
@@ -336,6 +338,14 @@ enum Cmd {
     )]
     Pipeline(crate::pipelines::cmd::Args),
     #[command(
+        about = "Fast-forward main to the integration head when nightly/promotion checks are green (owner or approved run card; --force --reason is owner-only)"
+    )]
+    Promote(crate::promote::Args),
+    #[command(
+        about = "Cut a release: bump manifest versions, lockfile and changelog via a gated bump PR, promote integration to main, and tag vX.Y.Z"
+    )]
+    Release(crate::cut::Args),
+    #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
@@ -348,8 +358,6 @@ enum Cmd {
         live: bool,
         fleet: Option<String>,
     },
-    #[command(about = "#1649: the flow table's shadow run beside today's drive")]
-    Flow(crate::flow::shadow::Args),
     #[command(
         about = "Poll `drover pr` with backoff (30 s → 5 min); exit 0 reached, 1 failed check/closed PR, 124 timeout"
     )]
@@ -402,6 +410,8 @@ enum Cmd {
     Lesson(LessonCmd),
     #[command(about = "#1100: a triage lane's verbs")]
     Triage(crate::triage::Args),
+    #[command(about = "#2164: a security scan lane's verbs")]
+    Security(crate::security::Args),
     #[command(
         about = "A fleet's issues through its tracker (`tracker = \"local\"`: rows in state.db); `import` copies GitHub's"
     )]
@@ -860,8 +870,9 @@ pub(crate) enum CardCmd {
     Run { id: String },
 }
 
+/// A `drover queue <fleet>` verb.
 #[derive(Subcommand)]
-enum QueueCmd {
+pub enum QueueCmd {
     #[command(about = "Append issues to the queue (or put them on top / after N)")]
     Add {
         issues: Vec<u64>,
@@ -996,8 +1007,6 @@ enum HostsCmd {
     Refresh,
     #[command(hide = true, about = "#1309: this host's lanes as one frame for the main host")]
     Report,
-    #[command(hide = true, about = "#1319: `report` kept open, a frame a change")]
-    Watch,
     #[command(about = "Let new lanes start on the main host again; logs `host-on`")]
     On { name: String },
     #[command(about = "No new lanes on the main host (its running lanes finish); logs `host-off`")]
@@ -1134,7 +1143,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
     };
     let kicks_own = matches!(
         cli.cmd,
-        Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
+        Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. }) | Cmd::Done { .. }
     );
     if let (true, Some(lane)) = (kicks_own, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();
@@ -1177,7 +1186,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             cmd: ConfigCmd::Show { md: true },
         } => crate::config::show_md(out)?,
         Cmd::Diagram { live, fleet } => crate::diagram::run(ctx, live, fleet.as_deref(), out)?,
-        Cmd::Flow(a) => crate::flow::shadow::cli(ctx, a, out)?,
         Cmd::ArchCheck {
             config,
             write_baseline,
@@ -1194,8 +1202,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {
-            cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
-        } => crate::link::watch::answer(r, matches!(c, HostsCmd::Watch), stdin, out)?,
+            cmd: Some(HostsCmd::Report),
+        } => crate::link::watch::serve(r, stdin, out)?,
         Cmd::Hook { acp: true, judge, .. } => run_acp(ctx, r, out, stdin, &judge)?,
         Cmd::Hook { role, .. } => run_hook(ctx, r, out, stdin, role.as_deref() == Some("rev"))?,
         Cmd::Statusline => crate::usage::statusline(&crate::config::env("DROVER_LANE").unwrap_or_default(), out),
@@ -1607,7 +1615,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 },
                 Cmd::Card { cmd } => writeln!(out, "{}", crate::card::run_cmd(ctx, &cfg, r, cmd)?)?,
                 Cmd::Hosts { cmd } => match cmd {
-                    None | Some(HostsCmd::Report | HostsCmd::Watch) => crate::hosts::list(ctx, &cfg, r, out, false)?,
+                    None | Some(HostsCmd::Report) => crate::hosts::list(ctx, &cfg, r, out, false)?,
                     Some(HostsCmd::Refresh) => crate::hosts::list(ctx, &cfg, r, out, true)?,
                     Some(HostsCmd::On { name }) => crate::hosts::toggle(ctx, out, &name, true, "cli")?,
                     Some(HostsCmd::Off { name }) => crate::hosts::toggle(ctx, out, &name, false, "cli")?,
@@ -1835,6 +1843,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::lesson::apply(ctx, &cfg, r, out, &fleet, &rules)?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
+                Cmd::Security(a) => return crate::security::cli(ctx, &cfg, r, out, a),
                 Cmd::Issue(a) => return crate::issue::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
@@ -1856,156 +1865,25 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
                 Cmd::Backup(a) => return crate::backup::cli(ctx, &cfg, r, out, a),
                 Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),
+                Cmd::Promote(a) => return crate::promote::cli(ctx, &cfg, r, out, &a),
+                Cmd::Release(a) => return crate::cut::cli(ctx, &cfg, r, out, a),
                 Cmd::Pr {
                     cmd: None,
                     fleet: Some(fleet),
                     issue: Some(issue),
                     json,
-                } => {
-                    let branch = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
-                    let pr = gh::pr(ctx, r, cfg.fleet(&fleet)?, (&fleet, issue), &branch, ctx.now)?;
-                    if json {
-                        writeln!(out, "{}", serde_json::to_string_pretty(&pr)?)?;
-                    } else {
-                        let summary = gh::summary(&pr, &branch, &cfg.fleet(&fleet)?.required_checks);
-                        writeln!(out, "{summary}")?;
-                        for l in crate::forge::checks::lines(ctx, r, cfg.fleet(&fleet)?, &pr) {
-                            writeln!(out, "{l}")?;
-                        }
-                    }
-                    if pr.is_null() {
-                        return Ok(1);
-                    }
-                }
-                Cmd::Hotspots { fleet } => {
-                    let mut hot = false;
-                    for name in fleet.map_or_else(|| cfg.fleet.keys().cloned().collect(), |f| vec![f]) {
-                        hot |= crate::hotspots::run(ctx, &cfg, r, out, &name)?;
-                    }
-                    if hot {
-                        return Ok(1);
-                    }
-                }
+                } => return crate::forge::cmd::pr_show(ctx, &cfg, r, out, (&fleet, issue), json),
+                Cmd::Hotspots { fleet } => return crate::hotspots::cli(ctx, &cfg, r, out, fleet),
                 Cmd::Wait {
                     fleet,
                     issue,
                     until,
                     timeout,
                 } => {
-                    let branch = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
-                    return gh::wait(
-                        ctx,
-                        r,
-                        out,
-                        cfg.fleet(&fleet)?,
-                        (&fleet, issue),
-                        &branch,
-                        until,
-                        timeout,
-                    );
+                    let b = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
+                    return gh::wait(ctx, r, out, cfg.fleet(&fleet)?, (&fleet, issue), &b, until, timeout);
                 }
-                Cmd::Queue { fleet, cmd } => {
-                    let blockers = |on: &[String]| -> Vec<serde_json::Value> {
-                        on.iter()
-                            .map(|b| b.parse::<u64>().map_or(json!(b), |n| json!(n)))
-                            .collect()
-                    };
-                    let groups = &cfg.fleet(&fleet)?.serial;
-                    let known = |g: &String| g.is_empty() || groups.iter().any(|x| x.name == *g);
-                    let mut link = None;
-                    let mut d = match cmd {
-                        QueueCmd::Add {
-                            mut issues,
-                            top,
-                            after,
-                            serial,
-                            needs,
-                            design,
-                            architect,
-                            verify,
-                            repro,
-                            fast,
-                            perf,
-                            refactor,
-                            epic,
-                            from_pr,
-                        } => {
-                            crate::epic::queueable(ctx, &fleet, &issues, epic)?;
-                            crate::pr_adopt::queued(ctx, &cfg, r, out, (&fleet, &issues), from_pr.as_deref())?;
-                            link = epic.map(|p| (p, issues.clone()));
-                            let g =
-                                serial.map(|g| g.parse().map(|n| issues.insert(0, n)).map_or(g, |()| String::new()));
-                            anyhow::ensure!(
-                                g.iter().all(known),
-                                "no serial group `{}` in fleet.{fleet}",
-                                g.unwrap_or_default()
-                            );
-                            let mut d = queue::op("add", &issues, top, None, after, None);
-                            for &i in &issues {
-                                if gh::spec(ctx, r, cfg.fleet(&fleet)?, &fleet, i, false).is_ok_and(|v| gh::is_pr(&v)) {
-                                    return gate::refused("IS_PR", format!("#{i} is a pull request, not an issue"));
-                                }
-                            }
-                            if let Some(g) = g {
-                                d.put("serial", if g.is_empty() { json!(true) } else { json!(g) });
-                            }
-                            let needs = (!needs.is_empty()).then(|| ("needs", json!(needs)));
-                            let playbook = (perf || refactor).then(|| json!(if perf { "perf" } else { "refactor" }));
-                            let marks = [("design", design), ("architect", architect), ("repro", repro)];
-                            let marks = marks.into_iter().chain([("fast", fast)]).filter(|m| m.1);
-                            let set = marks.map(|m| (m.0, json!(true))).chain(needs);
-                            let set = set.chain(verify.map(|v| ("verify", json!(v))));
-                            for (k, v) in set.chain(playbook.map(|p| ("playbook", p))) {
-                                d.put(k, v);
-                            }
-                            d
-                        }
-                        QueueCmd::Set { issue, key, tags } if key == "from-pr" => {
-                            return crate::pr_adopt::set(ctx, &cfg, r, out, (&fleet, issue), &tags).map(|()| 0);
-                        }
-                        QueueCmd::Set { issue, key, tags } => {
-                            anyhow::ensure!(
-                                key != "serial" || tags.iter().all(known),
-                                "no such serial group: {tags:?}"
-                            );
-                            let on = ["on", "off"].iter().any(|o| tags == [*o]);
-                            anyhow::ensure!(
-                                !["design", "architect", "verify", "repro", "fast"].contains(&&*key) || on,
-                                "{key} is `on` or `off`"
-                            );
-                            anyhow::ensure!(
-                                key != "playbook" || ["refactor", "perf", "off"].iter().any(|p| tags == [*p]),
-                                "playbook is `refactor`, `perf` or `off`"
-                            );
-                            let mut d = queue::op("set", &[issue], false, None, None, None);
-                            d.put(key.as_str(), json!(tags));
-                            d
-                        }
-                        QueueCmd::Mv {
-                            issue,
-                            top,
-                            before,
-                            after,
-                        } => queue::op("mv", &[issue], top, before, after, None),
-                        QueueCmd::Rm { issue } => queue::op("rm", &[issue], false, None, None, None),
-                        QueueCmd::Block { issue, on } => json!({"op": "block", "issues": [issue], "on": blockers(&on)}),
-                        QueueCmd::Unblock { issue, on } => {
-                            json!({"op": "unblock", "issues": [issue], "on": blockers(&on)})
-                        }
-                        QueueCmd::Ls { .. } => unreachable!(),
-                    };
-                    if let Some(t) = crate::config::env("DROVER_THREAD")
-                        .filter(|_| d.get("design").is_some() || d.get("architect").is_some())
-                    {
-                        d.put("design_thread", json!(t));
-                    }
-                    crate::callers::stamp(ctx, &mut d);
-                    writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
-                    if let Some((p, issues)) = link {
-                        let said = crate::epic::change(ctx, &cfg, r, &fleet, p, crate::epic::Op::Add { issues })?;
-                        writeln!(out, "{said}")?;
-                    }
-                }
+                Cmd::Queue { fleet, cmd } => queue_cmd(ctx, &cfg, r, out, &fleet, cmd, None)?,
                 _ => unreachable!(),
             }
         }

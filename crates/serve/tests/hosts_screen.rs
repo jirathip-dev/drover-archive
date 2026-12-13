@@ -137,10 +137,9 @@ fn the_hosts_sheet_shows_each_logins_usage_and_its_extra_usage_flag_whose_allow_
     let (reset, week) = (1_010_000, 1_500_000);
     let windows =
         json!([{"id": "5h", "used_pct": 100, "resets_at": reset}, {"id": "7d", "used_pct": 40, "resets_at": week}]);
-    sh.lock().accounts = vec![
-        json!({"provider": "claude", "name": "work", "state": "ready", "usage": {"windows": windows, "read_at": 999_000, "extra": true}}),
-        json!({"provider": "claude", "name": "home", "state": "ready"}),
-    ];
+    let mut work = fake_shed::account("claude", "work", "signed_in");
+    work["usage"] = json!({"windows": windows, "read_at": 999_000, "extra": true});
+    sh.lock().accounts = vec![work, fake_shed::account("claude", "home", "signed_in")];
     let r = runner(&wt).reply(&format!("date -r {reset} +%a %H:%M"), "Tue 12:00");
     let w = sh.on(&r);
     let s = Server::new(&c, &w, Some(ADDR.into()));

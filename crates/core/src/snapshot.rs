@@ -167,6 +167,9 @@ impl Runner for Snap<'_> {
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.r.cpu_ticks()
     }
+    fn load(&self) -> Option<(f64, f64)> {
+        self.r.load()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
     }

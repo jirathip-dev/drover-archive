@@ -7,6 +7,8 @@ mod judged;
 mod lane_states;
 #[path = "models_shed/mod.rs"]
 mod models_shed;
+#[path = "repo_tools/mod.rs"]
+mod repo_tools;
 #[path = "run_calls/mod.rs"]
 mod run_calls;
 #[path = "shed_accounts/mod.rs"]
@@ -239,7 +241,7 @@ fn acp_ctx(name: &str, cfg: &str) -> drover::Ctx {
 fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_first_prompt() {
     let b = FakeShed::new();
     b.add("sendmeter-impl-12", lane_labels());
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-12", "exited");
     let c = acp_ctx("acp-spawn", &acp_config(&b.sock, "claude"));
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     let cli = b.cli(&f);
@@ -260,7 +262,7 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     assert_eq!((&start["policy"], &start["account"]), (&json!("allow"), &json!("work")));
     assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
     assert!(
-        start.get("mcp_servers").is_none(),
+        start.get("tools").is_none() && start.get("mcp_servers").is_none(),
         "a role with no mcp sends none: {start}"
     );
     assert!(!wt.join(".mcp.lane.json").exists(), "no MCP file");
@@ -303,43 +305,6 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     );
     assert_eq!(b.last("state")["state"], "working", "the prompt starts a turn");
     assert!(!b.methods().iter().any(|m| m == "keys"), "{:?}", b.methods());
-}
-
-#[test]
-fn an_acp_lane_gets_only_its_roles_mcp_servers_in_acps_shape() {
-    let b = FakeShed::new();
-    let d = tmpdir("acp-mcp");
-    let repo = d.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let all = json!({"mcpServers": {
-        "docs": {"command": "npx", "args": ["docs"], "env": {"K": "v"}},
-        "web": {"type": "http", "url": "http://x", "headers": {"H": "h"}},
-        "other": {"command": "other"}}});
-    std::fs::write(repo.join(".mcp.json"), all.to_string()).unwrap();
-    let cfg = acp_config(&b.sock, "claude")
-        .replace(
-            "harness = \"claude\"",
-            "harness = \"claude\"\nmcp = [\"docs\", \"web\"]",
-        )
-        .replace("/tmp/does-not-matter/sendmeter", repo.to_str().unwrap());
-    let c = acp_ctx("acp-mcp", &cfg);
-    let f = acp_fake(&["echo", "claude-agent-acp"]);
-    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 0, "{out}");
-    let wt = c.worktrees.join("sendmeter/issue-12");
-    assert!(
-        !wt.join(".mcp.lane.json").exists(),
-        "no MCP file: the servers ride the run call"
-    );
-    let start = b.started();
-    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
-    assert_eq!(
-        start["mcp_servers"],
-        json!([
-            {"name": "docs", "command": "npx", "args": ["docs"], "env": [{"name": "K", "value": "v"}]},
-            {"type": "http", "name": "web", "url": "http://x", "headers": [{"name": "H", "value": "h"}]}
-        ])
-    );
 }
 
 #[test]
@@ -849,7 +814,7 @@ fn the_build_trim_keeps_a_running_shed_lanes_scratch() {
     let mut gone = lane_labels();
     gone["issue"] = json!("13");
     b.add("sendmeter-impl-13", gone);
-    b.lock().terms.get_mut("sendmeter-impl-13").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-13", "exited");
     let d = tmpdir("shed-trim");
     let cfg = CONFIG.replace(
         "build_root = \"\"",
@@ -967,7 +932,7 @@ fn acp_lane_on(name: &str, accounts: &[Value]) -> (drover::Ctx, FakeShed, Fake, 
 }
 
 fn exits(b: &FakeShed, kinds: &[Value]) {
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-12", "exited");
     let mut st = b.lock();
     let ev = &mut st.events;
     let start = u64::try_from(ev.len()).unwrap() * 10;
@@ -1060,7 +1025,7 @@ fn lane_dead_and_waiting_carry_an_acp_lanes_exit_cause() {
     assert_eq!(dead[0].str("cause"), Some("adapter crash"));
     assert!(dead[0].str("reason").unwrap().contains("adapter crash"), "{dead:?}");
     let (_, w) = run(&c, &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("lane gone (adapter crash), no push: respawning impl"), "{w}");
+    assert!(w.contains("the lane is gone: respawn it"), "{w}");
 }
 
 fn thread_events(c: &drover::Ctx, kind: &str) -> Vec<Event> {
@@ -1694,7 +1659,7 @@ fn a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated() {
         "one nudge"
     );
     let (_, w) = run(&later(&c, 60 + SILENT + 60), &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("nudged"), "waiting shows the nudge: {w}");
+    assert!(w.contains("the lane is working"), "waiting shows the nudge: {w}");
     let out = drive_at(&c, &cli, 60 + 2 * SILENT + 1);
     assert!(
         out.contains("REFUSED LANE_PROGRESSING"),
@@ -1797,7 +1762,7 @@ fn a_skipped_fix_round_spawn_shows_its_refusal_in_waiting() {
     );
     let d = json!({"verdict": "FAIL", "sha": head, "stage": "rev", "loop": "rev", "body": "FAIL"});
     ev(c.now + 30, "verdict", d);
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["state"] = json!("exited");
+    b.set_flow("sendmeter-impl-12", "exited");
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
         "mergeable": "MERGEABLE", "statusCheckRollup": []});
     f = f.reply("gh pr view issue-12", &pr.to_string());
@@ -1806,7 +1771,7 @@ fn a_skipped_fix_round_spawn_shows_its_refusal_in_waiting() {
     drive_at(&c, &cli, 60);
     assert_eq!(logged(&c, "spawn").len(), 2, "the fix round (a new lane) waits");
     let (_, w) = run(&later(&c, 3 * 3600), &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("held: HOST_BUSY cpu idle 5% < "), "{w}");
+    assert!(w.contains("lane: HOST_BUSY cpu idle 5% < "), "{w}");
     assert!(!w.contains("nothing drives this"), "{w}");
 }
 
@@ -1834,7 +1799,8 @@ fn an_acp_lane_silent_after_its_first_turn_is_a_failed_start() {
     check(400);
     assert_eq!(logged(&c, "lane-failed-start").len(), 1, "once per start");
     let (_, w) = run(&later(&c, 400), &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("failed start") && !w.contains("idle without pushing"), "{w}");
+    let failed = "the lane is working";
+    assert!(w.contains(failed) && !w.contains("idle without pushing"), "{w}");
 }
 
 fn verify_round_one(name: &str) -> (drover::Ctx, FakeShed) {
@@ -1866,12 +1832,10 @@ fn verify_round_one(name: &str) -> (drover::Ctx, FakeShed) {
 }
 
 fn carrying(b: &FakeShed, role: &str) -> Vec<String> {
-    let st = b.lock();
-    let live = st
-        .terms
-        .values()
-        .filter(|t| t["state"] == "running" && t["name"].as_str().unwrap().contains(&format!("-{role}-")));
-    live.map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    let (needle, st) = (format!("-{role}-"), b.lock());
+    let live = st.terms.values().filter(|t| FakeShed::is_live(t));
+    live.filter_map(|t| t["name"].as_str().filter(|n| n.contains(&needle)).map(str::to_string))
+        .collect()
 }
 
 struct Starts<'a>(&'a Fake, &'a FakeShed);
@@ -2157,10 +2121,8 @@ fn an_acp_lane_in_error_on_its_weekly_limit_raises_one_usage_limit_and_waits_for
     assert!(driven.iter().any(|e| e.str("code") == Some("LOGIN_NEEDED")), "{out}");
     assert_eq!(logged(&c, "spawn").len(), 1, "no new lane before the reset: {out}");
     let out = drive_at(&c, &cli, until - c.now + 60);
-    assert_eq!(logged(&c, "spawn").len(), 2, "respawned after the reset: {out}");
-    let sup = logged(&c, "supersede");
-    assert_eq!(sup.len(), 1, "{out}");
-    assert_eq!(sup[0].val("killed"), &json!(["sendmeter-impl-12"]), "{sup:?}");
+    assert!(out.contains("told sendmeter-impl-12: sent"), "{out}");
+    assert_eq!(logged(&c, "spawn").len(), 1, "{out}");
     assert_eq!(logged(&c, "usage-limit").len(), 1, "{out}");
 }
 

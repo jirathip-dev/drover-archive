@@ -155,9 +155,8 @@ dependencies = [
 
 [[package]]
 name = "blocks"
-version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5c47266e420923d2b62e3243099002a6220a21ca2e293aa4105ec2dfeb3c087"
+version = "3.2.0"
+source = "git+https://gitlab.com/guyjrt/blocks?rev=77f160d6ed9a3377e3aafdb9529df49992af074f#77f160d6ed9a3377e3aafdb9529df49992af074f"
 dependencies = [
  "serde",
  "serde_json",
@@ -165,9 +164,8 @@ dependencies = [
 
 [[package]]
 name = "blocks-cli"
-version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a6c479040af84753fb1d6c45b816b32b84d3a640ad739acd69390b284706501"
+version = "3.2.0"
+source = "git+https://gitlab.com/guyjrt/blocks?rev=77f160d6ed9a3377e3aafdb9529df49992af074f#77f160d6ed9a3377e3aafdb9529df49992af074f"
 dependencies = [
  "blocks",
  "serde",
@@ -545,6 +543,7 @@ dependencies = [
  "base64",
  "clap",
  "drover-sys",
+ "farrier-service",
  "flate2",
  "hkdf",
  "p256",
@@ -554,6 +553,7 @@ dependencies = [
  "sha2",
  "shed-client",
  "shed-skills",
+ "shed-tools",
  "toml",
  "ts-rs",
 ]
@@ -679,6 +679,12 @@ name = "fallible-streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
+
+[[package]]
+name = "farrier-service"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb83c809367e8ea5f05ea9ade89f6cefd976bb13d00cac76005194ddc563ea"
 
 [[package]]
 name = "ff"
@@ -1426,9 +1432,9 @@ dependencies = [
 
 [[package]]
 name = "shed-client"
-version = "0.2.2"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6fa4ec6e3d6d53dd59b711b966bb32fef134aebf3e379b1128eb3747214ec474"
+checksum = "99bccd4fabf864514c4faee1cbf6fc7d156fd7f8f042047e390df49d44398d5b"
 dependencies = [
  "serde",
  "serde_json",
@@ -1438,12 +1444,13 @@ dependencies = [
 
 [[package]]
 name = "shed-proto"
-version = "0.2.2"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b7c4650abbdc9f7322c1f70836fcd13cba8c8563f21264d456229e7e9321e59"
+checksum = "ff742fa0c760c16cebaee747284b3efdd078f201a95fac75d3bfd17b1984d41c"
 dependencies = [
  "serde",
  "serde_json",
+ "shed-tools",
 ]
 
 [[package]]
@@ -1455,6 +1462,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "shed-tools"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "947c24501ca6574f894598e2f6b8145b0f88f6817924a383e940f7b6ff86d2b4"
+dependencies = [
+ "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]

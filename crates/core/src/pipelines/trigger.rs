@@ -3,7 +3,7 @@ use super::runs::{self, Run};
 use super::spec::{self, Coalesce, Loaded, On, CHECK};
 use super::Wanted;
 use crate::config::{Config, Fleet};
-use crate::events::{append, emit, fold, working, Event};
+use crate::events::{append, emit, issue, since, Event};
 use crate::forge::git;
 use crate::runner::{argv, Runner};
 use crate::Ctx;
@@ -153,7 +153,7 @@ pub fn done(
     };
     let home = super::home(f);
     let loaded = home.as_deref().map(|d| spec::load(r, f, d)).unwrap_or_default();
-    let st = fold(&working(&ctx.state)?).remove(&(fleet.to_string(), n));
+    let st = crate::db::issues(&ctx.state)?.remove(&(fleet.to_string(), n));
     let branch = crate::gate::branch_of(st.as_ref(), n);
     for q in queue_on(
         ctx,
@@ -219,7 +219,7 @@ fn invalid(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str, loaded: &L
     if loaded.invalid.is_empty() {
         return Ok(());
     }
-    let events = working(&ctx.state)?;
+    let events = since(&ctx.state, &["pipeline-invalid"], 0)?;
     for i in &loaded.invalid {
         let key = format!("{}:{}: {}", i.file, i.line, i.error);
         let told = |e: &Event| e.kind == "pipeline-invalid" && e.fleet == fleet && e.str("key") == Some(&key);
@@ -242,12 +242,15 @@ fn heads(
     f: &Fleet,
     loaded: &Loaded,
 ) -> Result<()> {
-    let ev = working(&ctx.state)?;
     let forge = crate::forge::local::LocalForge::new(ctx, r, f);
-    for s in fold(&ev).into_values().filter(|s| s.fleet == f.name && !s.done()) {
+    for s in crate::db::issues(&ctx.state)?
+        .into_values()
+        .filter(|s| s.fleet == f.name && !s.done())
+    {
+        let ev = issue(&ctx.state, (&f.name, s.issue), &["turn-end"])?;
         let done = ev
             .iter()
-            .rfind(|e| e.is("turn-end", &f.name, s.issue) && e.str("state") == Some("done") && e.str("sha").is_some());
+            .rfind(|e| e.str("state") == Some("done") && e.str("sha").is_some());
         let Some(sha) = done.and_then(|e| e.str("sha")).filter(|h| !h.is_empty()) else {
             continue;
         };
@@ -411,7 +414,7 @@ fn approvals(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<()> {
     if waiting.is_empty() {
         return Ok(());
     }
-    let events = working(&ctx.state)?;
+    let events = since(&ctx.state, &["run-card", "run-settled"], 0)?;
     for run in waiting {
         let steps = runs::steps(ctx, run.id)?;
         let Some(card) = steps

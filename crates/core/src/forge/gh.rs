@@ -168,6 +168,10 @@ impl Forge for GhForge<'_> {
         self.ok(&["pr", "ready", pr, "-R", &self.repo]).map(drop)
     }
 
+    fn pr_close(&self, pr: &str) -> Result<()> {
+        self.ok(&["pr", "close", pr, "-R", &self.repo]).map(drop)
+    }
+
     fn merge(&self, pr: &str, flags: &[&str]) -> Result<()> {
         self.ok(&[&["pr", "merge", pr, "-R", &self.repo][..], flags].concat())
             .map(drop)

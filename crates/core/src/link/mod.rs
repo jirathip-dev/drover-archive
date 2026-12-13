@@ -6,11 +6,13 @@ pub mod watch;
 use crate::config::Config;
 use crate::events::{fold, last_spawn, working, Event};
 use crate::runner::Runner;
+use crate::shed::proto::EventKind;
+use crate::shed::Streamed;
 use crate::Ctx;
 use anyhow::{Context, Result};
-use frame::{Frame, Watch};
-use std::io::Write;
+use frame::{Body, Frame, Watch};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// Why a host's link is down while every report arrives: nothing holds a link open yet (#1309 step 2).
 pub const NO_SERVICE: &str = "no service";
@@ -41,13 +43,9 @@ fn watch(ctx: &Ctx, cfg: &Config, events: &[Event], name: &str) -> Watch {
         .map(crate::config::HostCfg::roots)
         .unwrap_or_default();
     let roots = set.iter().map(|p| crate::config::expand(p).display().to_string());
-    let l = &cfg.limits;
     Watch {
         roots: roots.collect(),
         worktrees,
-        beat_secs: l.link_beat_secs,
-        poll_millis: l.link_poll_millis,
-        sample_secs: l.link_sample_secs,
     }
 }
 
@@ -73,7 +71,7 @@ fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, due: bool) -> Result<view::View
     }
     let f = watch::frame(r, &watch(ctx, cfg, &events, &name));
     if let Ok(Frame {
-        body: frame::Body::Report(rep @ frame::Report { shed: None, .. }),
+        body: Body::Report(rep @ frame::Report { shed: None, .. }),
         ..
     }) = &f
     {
@@ -89,7 +87,7 @@ fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, due: bool) -> Result<view::View
     Ok(v)
 }
 
-/// The service's link to this host, `name`: `drover hosts watch` kept open, each frame applied as it comes, dialled again after 1 s, doubling to `link_retry_max_secs`; it never returns.
+/// The service's link to this host, `name`: shed's `events` followed, a report taken here and applied at each lane's state change (at most one a `link_poll_millis`) and every `link_sample_secs`, a beat when quiet; down when shed's stream drops, followed again after 1 s, doubling to `link_retry_max_secs`; it never returns.
 pub fn run(ctx: &Ctx, r: &dyn Runner, name: &str, clock: fn() -> u64) {
     let mut wait = 1;
     loop {
@@ -100,57 +98,77 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, name: &str, clock: fn() -> u64) {
         let mut most = wait;
         if let Ok(cfg) = Config::load(&c.config) {
             most = cfg.limits.link_retry_max_secs;
-            let (heard, why) = dial(&c, &cfg, r, name, clock);
+            let (heard, why) = follow(&c, &cfg, r, name, clock);
             wait = if heard { 1 } else { wait };
             let c = Ctx { now: clock(), ..c };
             intake::apply(&c, &cfg, name, (Err(why), true)).ok();
         }
-        crate::clock::sleep(std::time::Duration::from_secs(wait));
+        crate::clock::sleep(Duration::from_secs(wait));
         wait = (wait * 2).min(most.max(1));
     }
 }
 
-fn dial(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str, clock: fn() -> u64) -> (bool, anyhow::Error) {
+fn moved(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::State(_)
+            | EventKind::Started
+            | EventKind::Exited { .. }
+            | EventKind::Killed
+            | EventKind::Turn { .. }
+    )
+}
+
+fn follow(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str, clock: fn() -> u64) -> (bool, anyhow::Error) {
     let mut heard = false;
     let why = (|| -> Result<std::convert::Infallible> {
-        let mut w = watch(ctx, cfg, &working(&ctx.state)?, name);
-        let args = crate::runner::argv(&["hosts", "watch"]);
-        let (mut tx, rx) = r.pipe(&ctx.exe, &args)?;
-        let (got, lines) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let rx = std::io::BufRead::lines(std::io::BufReader::new(rx));
-            rx.map_while(Result::ok).try_for_each(|l| got.send(l))
-        });
-        let mut send = |text: &str| -> Result<()> { Ok(writeln!(tx, "{text}").and_then(|()| tx.flush())?) };
-        send(&serde_json::to_string(&w)?)?;
-        let stale = std::time::Duration::from_secs(cfg.limits.link_stale_secs);
-        let mut at: Option<(String, u64)> = None;
-        loop {
-            let line = lines.recv_timeout(stale).map_err(|e| match e {
-                std::sync::mpsc::RecvTimeoutError::Timeout => anyhow::anyhow!("no frame for {} s", stale.as_secs()),
-                std::sync::mpsc::RecvTimeoutError::Disconnected => anyhow::anyhow!("the link closed"),
-            })?;
-            let f: Frame = serde_json::from_str(&line).context("a line that is no frame")?;
-            let report = matches!(f.body, frame::Body::Report(_));
-            let next = at.as_ref().map_or(report, |(b, n)| *b == f.boot && f.n == n + 1);
-            anyhow::ensure!(next, "frame {} of boot {} came out of order", f.n, f.boot);
-            at = Some((f.boot.clone(), f.n));
-            heard = true;
+        let sh = r.shed().or_else(|| cfg.shed()).context("no shed runtime")?;
+        let with = r.shed().is_none().then(|| crate::shed::With(r, sh.clone()));
+        let r: &dyn Runner = with.as_ref().map_or(r, |w| w);
+        let l = &cfg.limits;
+        let (beat, poll, sample) = (
+            Duration::from_secs(l.link_beat_secs),
+            Duration::from_millis(l.link_poll_millis),
+            Duration::from_secs(l.link_sample_secs),
+        );
+        let stream = crate::shed::follow(&sh.wire, (None, beat), beat)?;
+        let boot = format!("{:016x}", crate::clock::nanos() % (1 << 64));
+        let (mut n, mut due, mut said, mut sampled) = (0, true, None::<Instant>, None::<Instant>);
+        for got in std::iter::once(None).chain(stream.map(Some)) {
+            due |= matches!(&got, Some(Streamed::Item(e)) if moved(&e.kind));
+            let now = crate::clock::instant();
+            let ago = |t: Option<Instant>| t.map_or(Duration::MAX, |t| now.duration_since(t));
+            let report = due && ago(sampled) >= poll || ago(sampled) >= sample;
+            if !report && ago(said) < beat {
+                continue;
+            }
             let c = Ctx {
                 now: clock(),
                 ..ctx.clone()
             };
+            let body = if report {
+                (due, sampled) = (false, Some(now));
+                Body::Report(watch::report(r, &watch(&c, cfg, &working(&c.state)?, name)))
+            } else {
+                Body::Beat
+            };
+            n += 1;
+            let at = u64::try_from(crate::clock::nanos() / 1_000_000)?;
+            let f = Frame {
+                v: frame::V,
+                boot: boot.clone(),
+                n,
+                at,
+                body,
+            };
             intake::apply(&c, cfg, name, (Ok(f), true))?;
+            (heard, said) = (true, Some(now));
             if report {
                 let seen = view::View::load(&c, cfg)?.sessions();
                 crate::session::stamp::observe(&c, cfg, r, &seen)?;
-                let now = watch(&c, cfg, &working(&c.state)?, name);
-                if now != w {
-                    send(&serde_json::to_string(&now)?)?;
-                    w = now;
-                }
             }
         }
+        anyhow::bail!("shed's events stream closed")
     })();
     let Err(why) = why;
     (heard, why)

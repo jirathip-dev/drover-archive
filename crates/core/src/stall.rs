@@ -126,7 +126,7 @@ pub(crate) fn ladders(s: &IssueState, role: &str) -> bool {
     s.build.as_deref() == Some(role) || s.check.as_deref() == Some(role) && role != "verify"
 }
 
-fn round<'a>(ev: &'a [Event], s: &IssueState) -> Vec<&'a Event> {
+pub(crate) fn round<'a>(ev: &'a [Event], s: &IssueState) -> Vec<&'a Event> {
     let reset = [
         "pushed",
         "verdict",

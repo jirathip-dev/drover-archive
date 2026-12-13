@@ -301,25 +301,33 @@ fn thread(
         q: *q,
         text: e.str("text").unwrap_or_default().into(),
     };
-    let role = conductor::thread_role(cfg, events, t).ok().map(|r| r.1);
-    let role = role.as_ref();
-    let (h, model) = (
-        role.map_or("", |r| r.harness.as_str()),
-        role.and_then(|r| r.model.as_deref()),
-    );
+    let role = conductor::thread_role(cfg, events, t).ok();
+    let (h, model) = match role.as_ref() {
+        Some((fleet, ro)) => (role_who(cfg, fleet, ro), ro.model.as_deref()),
+        None => (String::new(), None),
+    };
     let shown = or(st == "choose", "awake", or(st == "new", "", st));
     ThreadView {
         id: id.into(),
         title: conductor::title(events, id).into(),
-        ds: super::join(&[t.fleet.as_str(), h, model.unwrap_or_default(), shown]),
+        ds: super::join(&[t.fleet.as_str(), h.as_str(), model.unwrap_or_default(), shown]),
         state: st.into(),
         waiting: waiting(ctx, events, id),
         since: (st == "working").then_some(turn.1),
         queued: queued(events, id).iter().map(q).collect(),
-        chips: conductor::thread_role(cfg, events, t)
-            .map(|(fleet, ro)| chips(cfg, r, fleet, &ro))
+        chips: role
+            .as_ref()
+            .map(|(fleet, ro)| chips(cfg, r, fleet, ro))
             .unwrap_or_default(),
         page: page(ctx, cfg, events, t, (u64::MAX, at, 30), open),
+    }
+}
+
+fn role_who(cfg: &Config, fleet: &str, ro: &crate::config::Role) -> String {
+    if ro.harness.is_empty() {
+        crate::shed::models::agent(cfg, fleet, ro).unwrap_or_default()
+    } else {
+        ro.harness.clone()
     }
 }
 
@@ -850,6 +858,7 @@ fn composer_chips(chips: &[Chip]) -> Vec<k::ComposerChip> {
             name: c.name.clone(),
             cur: c.cur.clone(),
             all: c.all.clone(),
+            icon: None,
         })
         .collect()
 }
@@ -953,6 +962,7 @@ fn msg_card(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
             src: src(f),
             alt: Some(f.name.clone()),
             caption: None,
+            badge: None,
         })
         .collect();
     let rows: Vec<k::Block> = docs
@@ -1398,7 +1408,11 @@ pub fn new_screen(cfg: &Config, r: &dyn Runner, repo: &str, now: u64, picks: con
     let (fleet, mut role) = conductor::new_role(cfg, repo, picks).ok()?;
     let offered = conductor::offered(cfg, &crate::shed::models::Seen::read(r), fleet, &role).models;
     role.model = role.model.filter(|m| offered.is_empty() || offered.contains(m));
-    let who = super::join(&[repo, role.harness.as_str(), role.model.as_deref().unwrap_or_default()]);
+    let who = super::join(&[
+        repo,
+        role_who(cfg, fleet, &role).as_str(),
+        role.model.as_deref().unwrap_or_default(),
+    ]);
     let cur = crate::shed::models::agent(cfg, fleet, &role);
     let agents = installed(r, cur.as_deref());
     let chips = [

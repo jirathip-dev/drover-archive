@@ -41,8 +41,17 @@ to = ["fix", "needs-human"]
 say = "the PR conflicts with or is behind integration: update it"
 
 [[row]]
+id = "stale"
+when = { pr = ["open", "pending", "red", "green", "conflicting"], verdict = ["none"] }
+do = "respawn-check"
+owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "no verdict for the PR head: review again"
+
+[[row]]
 id = "back"
-when = { pr = ["none", "open", "pending", "red", "green", "conflicting"], verdict = ["none", "written", "PASS", "FAIL", "refused"] }
+when = { pr = ["none", "open", "pending", "red", "green", "conflicting"], verdict = ["none", "written", "PASS", "FAIL", "refused", "verify"] }
 do = "reconcile"
 owner = "drive"
 timeout = "act_minutes"

@@ -211,7 +211,7 @@ pub(crate) fn local_load() -> Option<(f64, f64)> {
     Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))
 }
 
-pub(crate) fn load_on(r: &dyn Runner) -> Option<(f64, f64)> {
+pub(crate) fn load_on<R: Runner + ?Sized>(r: &R) -> Option<(f64, f64)> {
     let o = r.run("sh", &argv(&["-c", LOAD])).ok().filter(|o| o.code == 0)?;
     let mut lines = o.stdout.lines();
     let load = lines.next()?.split_whitespace().find_map(|w| w.parse().ok())?;
@@ -266,7 +266,8 @@ impl<'a> Watch<'a> {
                 self.clock.borrow_mut().sample(l, c);
             }
         }
-        let over = self.clock.borrow().over(now, &self.waits());
+        let clock = self.clock.borrow();
+        let over = clock.over(now, "") && clock.over(now, &self.waits());
         self.stopped.set(over);
         over
     }

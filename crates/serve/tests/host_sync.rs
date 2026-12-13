@@ -45,20 +45,26 @@ fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
 
 fn rollout(c: &drover::Ctx) -> Fake {
     let tag = drover::release::tag("main", NEW);
+    let serve = Path::new(&c.exe).with_file_name("drover-serve");
     let sums = format!(
-        "{}  drover-x86_64-unknown-linux-gnu\n{}  drover-aarch64-apple-darwin\n",
-        "b".repeat(64),
-        "a".repeat(64)
+        "{b}  drover-x86_64-unknown-linux-gnu\n{a}  drover-aarch64-apple-darwin\n\
+         {b}  drover-serve-x86_64-unknown-linux-gnu\n{a}  drover-serve-aarch64-apple-darwin\n",
+        a = "a".repeat(64),
+        b = "b".repeat(64),
     );
     Fake::default()
         .reply("git -C /x/drover rev-parse origin/main", &format!("{NEW}\n"))
         .reply("git -C /x/drover fetch", "")
         .reply(&format!("gh release download {tag} "), &sums)
         .reply(&format!("sh -c ( n='{}.new'", c.exe), &ver(NEW))
+        .reply(&format!("sh -c ( n='{}.new'", serve.display()), &ver(NEW))
         .reply(&format!("{}.new doctor --config-only", c.exe), "")
         .reply(&format!("{} profiles sync", c.exe), "")
         .reply("launchctl print gui/", "pid = 42\n")
-        .reply("systemctl --user show -p MainPID", "LoadState=loaded\nMainPID=42\n")
+        .reply(
+            "systemctl --user show -p ActiveState",
+            "ActiveState=active\nMainPID=42\nResult=success\n",
+        )
         .reply("launchctl", "")
         .reply("systemctl", "")
         .reply("codesign -v -R", "")
@@ -70,13 +76,14 @@ fn a_linux_only_release_leaves_the_mac_on_its_build() {
     let dir = c.state.parent().unwrap().parent().unwrap().canonicalize().unwrap();
     c.exe = dir.join("bin/drover").display().to_string();
     version_bin(Path::new(&c.exe), &ver(OLD));
+    version_bin(&dir.join("bin/drover-serve"), &ver(OLD));
     let tag = drover::release::tag("main", NEW);
     let linux = format!("{}  drover-x86_64-unknown-linux-gnu\n", "b".repeat(64));
     let f = rollout(&c).once(&format!("gh release download {tag} "), 0, &linux);
     let (code, out) = run(&c, &Disk(&f), &["self-update"]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("✗ host_a: 1111111 not staged: no release asset for os:macos,arch:arm64"),
+        out.contains("✗ host_a: 1111111 not staged: no release asset for drover os:macos,arch:arm64"),
         "{out}"
     );
     assert!(
@@ -95,6 +102,7 @@ fn an_unsigned_mac_binary_at_the_release_sha_installs_the_signed_build_then_is_u
     let dir = c.state.parent().unwrap().parent().unwrap().canonicalize().unwrap();
     c.exe = dir.join("bin/drover").display().to_string();
     version_bin(Path::new(&c.exe), &ver(NEW));
+    version_bin(&dir.join("bin/drover-serve"), &ver(NEW));
     let unsigned = || rollout(&c).once("codesign -v -R", 1, "");
 
     let (code, out) = run(&c, &Disk(&unsigned()), &["self-update", "--dry-run"]);

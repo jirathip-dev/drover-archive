@@ -306,6 +306,14 @@ pub fn rows(ctx: &Ctx, cfg: &Config, rows: &mut Vec<crate::waiting::Waiting>) ->
     Ok(())
 }
 
+/// The fast part `rows` added to today's line `what` (` · merging on its fast tier` or ` · not fast: <why>`), kept under a row's text.
+pub fn tail(what: &str) -> Option<&str> {
+    let at = what
+        .find(&format!(" · {ON_FAST}"))
+        .or_else(|| what.find(" · not fast: "))?;
+    what.get(at..)
+}
+
 /// `waits on: fast tier` or `waits on: full tier` for a row `rows` wrote.
 pub fn waits_on(what: &str) -> Option<String> {
     let on = if what.contains(ON_FAST) {

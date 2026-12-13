@@ -37,6 +37,8 @@ pub struct Policy {
     pub held: Option<String>,
     /// A local forge or tracker: `gh` is refused (`LOCAL_FORGE`), the lane uses drover's verbs.
     pub local: Local,
+    /// Fleets with `release_by = "orchestrator"`: an orchestrator may cut `patch`/`minor`/`resume`/`abort` on them.
+    pub release_fleets: Vec<String>,
 }
 
 /// A design lane's worktree `root` and the folders under it (`crate::design::Recipe`) it may write.
@@ -64,6 +66,8 @@ pub struct Rules {
     pub local_forge: bool,
     /// `tracker = "local"`: no `gh issue|label` (`LOCAL_FORGE`).
     pub local_tracker: bool,
+    /// Fleets where `release_by = "orchestrator"`.
+    pub release_fleets: Vec<String>,
 }
 
 impl Rules {
@@ -82,16 +86,23 @@ impl Rules {
         let heavy = f
             .map(|f| Heavy::of(f, cfg.hosts.get(host)))
             .filter(|h| !h.kinds.is_empty());
+        let release_fleets = cfg
+            .fleet
+            .iter()
+            .filter(|(_, fl)| fl.release_by == crate::config::ReleaseBy::Orchestrator)
+            .map(|(k, _)| k.clone())
+            .collect();
         Rules {
             heavy,
             branches,
             deny,
             groups: cfg.orchestrator.groups().into_iter().map(String::from).collect(),
-            reviewer: family == Some("rev") || role == "triage",
-            builds: !matches!(role, "lesson" | "triage") && family == Some("impl"),
+            reviewer: family == Some("rev") || matches!(role, "triage" | "security"),
+            builds: !matches!(role, "lesson" | "triage" | "security") && family == Some("impl"),
             hygiene: None,
             local_forge: local.forge,
             local_tracker: local.tracker,
+            release_fleets,
         }
     }
 }
@@ -161,6 +172,7 @@ pub fn policy(
             forge: rules.local_forge,
             tracker: rules.local_tracker,
         },
+        release_fleets: rules.release_fleets,
     };
     Ok((policy, rules.heavy))
 }
@@ -1014,6 +1026,84 @@ pub fn group_of(cmd: &str) -> Option<&'static str> {
     })
 }
 
+fn release_verb(r: &[&str], p: &Policy) -> Option<String> {
+    if r.first() != Some(&"release") {
+        return None;
+    }
+    if r.iter().any(|w| matches!(*w, "--help" | "-h" | "help")) {
+        return None;
+    }
+    let mut pos: Vec<&str> = Vec::new();
+    let mut skip_next = false;
+    for w in r.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(*w, "--reason" | "--timeout" | "--from") {
+            skip_next = true;
+            continue;
+        }
+        if !w.starts_with('-') {
+            pos.push(w);
+        }
+    }
+    let fleet = pos.first().copied().unwrap_or("<fleet>");
+    let sub = pos.get(1).copied().unwrap_or("");
+    let dry_run = r.iter().any(|w| *w == "--dry-run" || w.starts_with("--dry-run="));
+    let force = r.iter().any(|w| *w == "--force" || w.starts_with("--force="));
+    if !p.orchestrator {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: worker lanes never run `drover release` (#2897); ask the owner or post a run card: `drover card post <thread> --cmd \"drover release {fleet} {sub}\"`"
+        ));
+    }
+    if sub == "status" || dry_run {
+        return None;
+    }
+    if force {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: `drover release {fleet} {sub} --force` is owner-only, never a lane or orchestrator (#2897)"
+        ));
+    }
+    if sub == "major" {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: `drover release {fleet} major` is owner-only (#2897); post a run card: `drover card post <thread> --cmd \"drover release {fleet} major\"`"
+        ));
+    }
+    if let Some(a) = p.held.as_deref() {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: {a} wrote last in this thread: `drover release` waits for the owner's line there, or post a run card (#1657)"
+        ));
+    }
+    if !p.release_fleets.iter().any(|f| f == fleet) {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: fleet `{fleet}` has `release_by = \"owner\"` (#2897); post a run card: `drover card post <thread> --cmd \"drover release {fleet} {sub}\"`"
+        ));
+    }
+    None
+}
+
+fn owner_only_verb(r: &[&str]) -> Option<String> {
+    if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
+        return Some("REFUSED OWNER_ONLY: only the owner prunes wip branches (a run card), never a lane (#646)".into());
+    }
+    if r.first() == Some(&"chat") {
+        return Some("REFUSED OWNER_ONLY: `drover chat` is the owner's terminal, never a lane's (#1352)".into());
+    }
+    if r.first() == Some(&"setup") {
+        return Some("REFUSED OWNER_ONLY: only the owner runs `drover setup`, never a lane (#303)".into());
+    }
+    if r.first() == Some(&"promote") {
+        let msg = if r.iter().any(|w| *w == "--force" || w.starts_with("--force=")) {
+            "REFUSED OWNER_ONLY: `drover promote --force` is owner-only, never a lane or orchestrator (#2787)"
+        } else {
+            "REFUSED OWNER_ONLY: only the owner (or an approved run card) runs `drover promote`, never a lane (#2787)"
+        };
+        return Some(msg.into());
+    }
+    None
+}
+
 fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let orchestrator = p.orchestrator;
     let i = t
@@ -1081,6 +1171,13 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
                 .into(),
         );
     }
+    let security = lane.split(':').nth(2) == Some("security");
+    if !orchestrator && r.first() == Some(&"security") && !security {
+        return Some(
+            "REFUSED ORCHESTRATOR_ONLY: only a security lane, an orchestrator or the owner runs `drover security` (#2164)"
+                .into(),
+        );
+    }
     let epic = r.first() == Some(&"queue") && r.iter().any(|w| w.split('=').next() == Some("--epic"));
     if !orchestrator && (r.first() == Some(&"epic") || epic) {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner changes an epic (#1786)".into());
@@ -1104,20 +1201,14 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
                 .into(),
         );
     }
-    if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
-        return Some("REFUSED OWNER_ONLY: only the owner prunes wip branches (a run card), never a lane (#646)".into());
+    if let Some(why) = release_verb(r, p).or_else(|| owner_only_verb(r)) {
+        return Some(why);
     }
     if !orchestrator && r.first() == Some(&"compact") && !r.contains(&"--dry-run") {
         return Some(
             "REFUSED OWNER_ONLY: a lane runs only `drover compact … --dry-run`, never the compact itself (#1121)"
                 .into(),
         );
-    }
-    if r.first() == Some(&"chat") {
-        return Some("REFUSED OWNER_ONLY: `drover chat` is the owner's terminal, never a lane's (#1352)".into());
-    }
-    if r.first() == Some(&"setup") {
-        return Some("REFUSED OWNER_ONLY: only the owner runs `drover setup`, never a lane (#303)".into());
     }
     if !orchestrator && r.first() == Some(&"spawn") && r.contains(&"--force") {
         return Some(

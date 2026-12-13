@@ -1,0 +1,321 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "search",
+      "fields": [
+        {
+          "label": "Search",
+          "name": "q",
+          "placeholder": "Threads, lane turns, asks, decisions, issues",
+          "type": "search",
+          "value": ""
+        }
+      ],
+      "id": "search",
+      "type": "form"
+    },
+    {
+      "action": "filter",
+      "id": "fleet",
+      "name": "fleet",
+      "options": [
+        {
+          "label": "acme-api",
+          "value": "acme-api"
+        },
+        {
+          "label": "acme-ios",
+          "value": "acme-ios"
+        },
+        {
+          "label": "acme-web",
+          "value": "acme-web"
+        },
+        {
+          "label": "docs",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "acme-api"
+      ],
+      "type": "chips"
+    },
+    {
+      "blocks": [
+        {
+          "id": "pipelines-none",
+          "markdown": "No pipeline on our hosts.",
+          "type": "text"
+        }
+      ],
+      "header": "pipelines · integration head not read yet",
+      "id": "pipelines",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "runs-none",
+          "markdown": "No run yet.",
+          "type": "text"
+        }
+      ],
+      "header": "runs · newest first",
+      "id": "runs",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "jobs-list",
+          "rows": [
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api advisory: its check's verdict is ignored, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run advisory now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "advisory"
+                }
+              },
+              "id": "job-advisory",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "advisory",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api cleanup: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run cleanup now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "cleanup"
+                }
+              },
+              "id": "job-cleanup",
+              "subtitle": "every 1h · last never · next 2026-10-31",
+              "title": "cleanup",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api deps: its check's verdict is ignored, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run deps now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "deps"
+                }
+              },
+              "id": "job-deps",
+              "subtitle": "every 30d · last never · next 2026-10-31",
+              "title": "deps",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api flaky: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run flaky now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "flaky"
+                }
+              },
+              "id": "job-flaky",
+              "subtitle": "every 1h · last never · next 2026-10-31",
+              "title": "flaky",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api gatekeeper: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run gatekeeper now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "gatekeeper"
+                }
+              },
+              "id": "job-gatekeeper",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "gatekeeper",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api hotspots: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run hotspots now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "hotspots"
+                }
+              },
+              "id": "job-hotspots",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "hotspots",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api integration: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run integration now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "integration"
+                }
+              },
+              "id": "job-integration",
+              "subtitle": "off",
+              "title": "integration",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api lesson: its check's verdict is ignored, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run lesson now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "lesson"
+                }
+              },
+              "id": "job-lesson",
+              "subtitle": "every 7d · last never · next 2026-10-31",
+              "title": "lesson",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api nightly: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run nightly now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "nightly"
+                }
+              },
+              "id": "job-nightly",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "nightly",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api prune: its check's verdict is ignored, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run prune now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "prune"
+                }
+              },
+              "id": "job-prune",
+              "subtitle": "off",
+              "title": "prune",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
+                  "message": "As drover job acme-api triage: its check's verdict is ignored, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run triage now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "triage"
+                }
+              },
+              "id": "job-triage",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "triage",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "jobs",
+      "id": "jobs",
+      "type": "section"
+    },
+    {
+      "id": "fu-foot",
+      "markdown": "The digest did not read: not read yet: the board reads it in the background",
+      "type": "text"
+    }
+  ],
+  "id": "desk-ops-acme-api",
+  "title": "Ops",
+  "type": "screen"
+}

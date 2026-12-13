@@ -298,10 +298,8 @@ fn load_matches_drover_top_and_drover_waiting_fed_from_one_fixture() {
         .iter()
         .find(|r| r["issue"] == held["issue"])
         .unwrap_or_else(|| panic!("{out}"));
-    assert_eq!(
-        row["what"].as_str().unwrap(),
-        format!("next in the queue, held back: {}", held["why"].as_str().unwrap())
-    );
+    let want = "start the first lane: LOGIN_NEEDED claude/work is signed out";
+    assert_eq!(row["what"].as_str().unwrap(), want);
     assert_eq!(row["since"], held["since"]);
 }
 

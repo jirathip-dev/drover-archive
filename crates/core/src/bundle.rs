@@ -218,14 +218,14 @@ pub fn bundle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &
     let ns: Vec<u64> = srcs.iter().map(|s| s.n).collect();
     if let Some(e) = epic {
         let add = crate::epic::Op::Add { issues: vec![w] };
-        writeln!(out, "{}", crate::epic::change(ctx, cfg, r, fleet, e, add)?)?;
+        writeln!(out, "{}", crate::epic::change(ctx, cfg, r, fleet, e, add, None)?)?;
         let events = working(&ctx.state)?;
         let st = fold(&events);
         let kids: Vec<u64> = (ns.iter().copied())
             .filter(|n| crate::epic::parent_of(&events, &st, fleet, *n) == Some(e))
             .collect();
         let rm = crate::epic::Op::Rm { issues: kids };
-        writeln!(out, "{}", crate::epic::change(ctx, cfg, r, fleet, e, rm)?)?;
+        writeln!(out, "{}", crate::epic::change(ctx, cfg, r, fleet, e, rm, None)?)?;
     }
     let (t, link) = (f.tracker(ctx, r), crate::links::issue(f, w).text().to_string());
     let mut undo = vec![];

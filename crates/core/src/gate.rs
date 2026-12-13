@@ -81,8 +81,8 @@ fn verdict_refusal(body: &str, form: &[String], pass: bool) -> Option<(&'static 
     unfit_hit.or_else(|| reflow_hit.map(|msg| (code, msg)))
 }
 
-/// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI, a dead control (#1849); any other finding is a `follow-up`.
-pub const BLOCKING: [&str; 8] = [
+/// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI, a dead control (#1849), or a proven security flaw (#2164); any other finding is a `follow-up`.
+pub const BLOCKING: [&str; 9] = [
     "ac",
     "amendment",
     "rules",
@@ -91,7 +91,16 @@ pub const BLOCKING: [&str; 8] = [
     "trailer",
     "ci",
     "dead-control",
+    "security",
 ];
+
+const RUN_ONLY: [&str; 1] = ["security"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    Any,
+    Run,
+}
 
 fn out_of_scope(body: &str, form: &[String]) -> Option<String> {
     let kind = |l: &str| tag(&l.to_lowercase()).filter(|t| BLOCKING.contains(&t.as_str()) || form.contains(t));
@@ -241,8 +250,14 @@ pub(crate) fn card(events: &[Event], s: &IssueState) -> String {
 
 /// Each blocker of a FAIL carries a well-formed Proof block; whether it holds is the next round's call. The `NO_PROOF` text naming each one that doesn't.
 pub fn no_proof(body: &str) -> Option<String> {
-    let proofless =
-        |(b, ls): (bool, Vec<&str>)| Some(format!("`{}` ({})", ls.first()?.trim(), unproven(&ls).filter(|_| b)?));
+    let proofless = |(b, ls): (bool, Vec<&str>)| {
+        let first = ls.first().filter(|_| b)?.trim();
+        let need = match tag(&first.to_lowercase()) {
+            Some(k) if RUN_ONLY.contains(&k.as_str()) => Need::Run,
+            _ => Need::Any,
+        };
+        Some(format!("`{first}` ({})", unproven(&ls, need)?))
+    };
     let bad: Vec<String> = findings(body).into_iter().filter_map(proofless).collect();
     (!bad.is_empty()).then(|| bad.join("; "))
 }
@@ -500,7 +515,20 @@ fn verdict(
     let evs = working(&ctx.state)?;
     let told =
         |e: &Event| e.is("needs-human", fleet, issue) && e.str("code") == Some("STUCK") && e.str("sha") == Some(&head);
-    if let Some(why) = stuck(&evs, (fleet, issue), stage).filter(|_| !pass && !evs.iter().any(told)) {
+    if !pass && crate::cut::state::is_bump_issue(&evs, fleet, issue) {
+        let from_ci_file = Path::new(file)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("ci-") || n.starts_with("premerge-"));
+        let code = if from_ci_file { "CI_RED" } else { "REV_FAIL" };
+        let why = body
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("bump PR failed gate");
+        crate::cut::promote::on_bump_fail(ctx, cfg, r, out, fleet, issue, code, why)?;
+    } else if let Some(why) = stuck(&evs, (fleet, issue), stage).filter(|_| !pass && !evs.iter().any(told)) {
         let d = json!({"code": "STUCK", "reason": format!("stuck: {why}"), "sha": head, "findings": body});
         crate::thread::route::needs_human(ctx, cfg, r, fleet, issue, d)?;
         writeln!(out, "stuck → needs-human: {why}")?;
@@ -720,7 +748,12 @@ pub(crate) fn findings(body: &str) -> Vec<(bool, Vec<&str>)> {
     out
 }
 
-fn unproven(ls: &[&str]) -> Option<&'static str> {
+pub(crate) fn run_proof(text: &str) -> Option<&'static str> {
+    let ls: Vec<&str> = text.lines().collect();
+    unproven(&ls, Need::Run)
+}
+
+fn unproven(ls: &[&str], need: Need) -> Option<&'static str> {
     let lc: Vec<String> = ls.iter().map(|l| l.to_lowercase()).collect();
     let Some(at) = lc
         .iter()
@@ -732,25 +765,46 @@ fn unproven(ls: &[&str]) -> Option<&'static str> {
         .and_then(|l| l.split_once("proof:"))
         .map_or("", |k| k.1.trim_start_matches(['*', '_', '`', ' ']));
     let text = ls.get(at + 1..).unwrap_or_default().join("\n");
-    let p: Vec<&str> = text.split("```").map(str::trim).collect();
+    let raw: Vec<&str> = text.split("```").collect();
+    let p: Vec<&str> = raw.iter().map(|s| s.trim()).collect();
+    let has_body = |s: &&str| !s.split_once('\n').map_or("", |(_, b)| b).trim().is_empty();
+    let img = [".png", ".jpg", ".webp"].iter().any(|x| text.contains(x));
     let quote = |l: &&str| l.trim_start().starts_with('>');
     let loc = |w: &str| {
         let w = w.trim_matches(|c: char| "`*()[],;.:".contains(c));
         w.rsplit_once(':')
             .is_some_and(|(f, n)| !f.is_empty() && n.starts_with(|c: char| c.is_ascii_digit()))
     };
-    match kind {
-        k if k.starts_with("run") && [".png", ".jpg", ".webp"].iter().any(|x| text.contains(x)) => None,
-        k if k.starts_with("run") && p.get(1).is_none_or(|c| c.is_empty()) => Some("run proof has no fenced command"),
-        k if k.starts_with("run") => p
+    match (kind, need) {
+        (k, Need::Any) if k.starts_with("run") && img => None,
+        (k, Need::Run) if k.starts_with("run") => {
+            let cmd = raw.len() >= 3 && raw.get(1).is_some_and(has_body);
+            let out = raw.len() >= 5 && raw.iter().skip(3).step_by(2).any(has_body);
+            if img && (!cmd || !out) {
+                Some("a [security] proof is a command and its output, not a screenshot")
+            } else if !cmd {
+                Some("run proof has no fenced command")
+            } else if !out {
+                Some("run proof has no output")
+            } else {
+                None
+            }
+        }
+        (k, Need::Any) if k.starts_with("run") && p.get(1).is_none_or(|c| c.is_empty()) => {
+            Some("run proof has no fenced command")
+        }
+        (k, Need::Any) if k.starts_with("run") => p
             .iter()
             .skip(2)
             .all(|o| o.is_empty())
             .then_some("run proof has no output"),
-        k if k.starts_with("spec") && !text.lines().any(|l| quote(&l) && l.trim().len() > 1) => {
+        (k, Need::Run) if k.starts_with("spec") => {
+            Some("a [security] blocker needs Proof: run; without one it is a follow-up [security]")
+        }
+        (k, Need::Any) if k.starts_with("spec") && !text.lines().any(|l| quote(&l) && l.trim().len() > 1) => {
             Some("spec proof has no `>` quoted line")
         }
-        k if k.starts_with("spec") => {
+        (k, Need::Any) if k.starts_with("spec") => {
             let mut words = ls.iter().filter(|l| !quote(l)).flat_map(|l| l.split_whitespace());
             (!words.any(loc)).then_some("spec proof has no file:line")
         }
@@ -1530,6 +1584,9 @@ fn merged(
     if let Err(e) = crate::epic::settle(ctx, cfg, r, out, fleet) {
         writeln!(out, "epics: {e:#}")?;
     }
+    if let Err(e) = crate::cut::promote::advance(ctx, cfg, r, out, fleet) {
+        writeln!(out, "release: {e:#}")?;
+    }
     if !missing.is_empty() {
         bail!("left open: {}", missing.join("; "));
     }
@@ -1636,6 +1693,12 @@ pub fn needs_human(
     op: &str,
     (spawn, by, why): (bool, &str, Option<&str>),
 ) -> Result<()> {
+    if op == "extend" && crate::cut::state::is_bump_issue(&working(&ctx.state)?, fleet, n) {
+        return refused(
+            "RELEASE_USE_RESUME",
+            format!("{fleet}#{n} is a release bump PR: fix and run `drover release {fleet} resume`, never `extend`"),
+        );
+    }
     let state = held(ctx, fleet, n)?;
     let state = state.as_str();
     match op {

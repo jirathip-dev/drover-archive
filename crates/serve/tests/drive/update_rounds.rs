@@ -1,29 +1,10 @@
 use super::*;
 
-const FLOWS: [&str; 2] = ["shadow", "on"];
-
-fn setup_in(name: &str, flow: &str) -> drover::Ctx {
-    let key = format!("integration = \"staging\"\nflow = \"{flow}\"");
-    let config = CONFIG.replace("integration = \"staging\"   # never main", &key);
-    ctx(&tmpdir(&format!("{name}-{flow}")), &config)
-}
-
 const CONFLICT: &str = "the PR conflicts with or is behind integration: update it";
-
-fn says(flow: &str, out: &str, today: &str, row: &str) {
-    let want = if flow == "on" { row } else { today };
-    assert!(out.contains(want), "{flow}: {out}");
-}
 
 #[test]
 fn a_conflicting_pr_after_pass_gets_update_rounds_then_a_stuck_card() {
-    for flow in FLOWS {
-        a_conflicting_pr_after_pass_gets_update_rounds_then_a_stuck_card_in(flow);
-    }
-}
-
-fn a_conflicting_pr_after_pass_gets_update_rounds_then_a_stuck_card_in(flow: &str) {
-    let c = setup_in("drive-conflict", flow);
+    let c = setup("drive-conflict");
     let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     for (i, (v, p)) in [("FAIL", "a1"), ("FAIL", "b2")].into_iter().enumerate() {
         ev(
@@ -48,12 +29,7 @@ fn a_conflicting_pr_after_pass_gets_update_rounds_then_a_stuck_card_in(flow: &st
         let s = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
         assert_eq!((s.rounds, s.updates), (3, u32::try_from(k - 1).unwrap()));
         let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-        says(
-            flow,
-            &out,
-            "PASS · conflicts with staging · catching up next pass (≤ 5 min)",
-            CONFLICT,
-        );
+        assert!(out.contains(CONFLICT), "{out}");
         assert!(
             out.contains("drover spawn sendmeter 12 impl --supersede --update"),
             "{out}"
@@ -84,13 +60,7 @@ fn a_conflicting_pr_after_pass_gets_update_rounds_then_a_stuck_card_in(flow: &st
 
 #[test]
 fn a_behind_pr_after_pass_is_updated_the_same_way() {
-    for flow in FLOWS {
-        a_behind_pr_after_pass_is_updated_the_same_way_in(flow);
-    }
-}
-
-fn a_behind_pr_after_pass_is_updated_the_same_way_in(flow: &str) {
-    let c = setup_in("drive-behind", flow);
+    let c = setup("drive-behind");
     strict(&c);
     lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     ev(
@@ -103,12 +73,7 @@ fn a_behind_pr_after_pass_is_updated_the_same_way_in(flow: &str) {
         .reply("gh pr view issue-12", &stale_pr(&sha("a1"), "MERGEABLE", "BEHIND"))
         .reply("git -C", "");
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    says(
-        flow,
-        &out,
-        "PASS · behind staging · catching up next pass (≤ 5 min)",
-        CONFLICT,
-    );
+    assert!(out.contains(CONFLICT), "{out}");
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["conflict"], "{out}");
     assert_eq!(state(&c), "fix(1)+u1");
@@ -116,13 +81,7 @@ fn a_behind_pr_after_pass_is_updated_the_same_way_in(flow: &str) {
 
 #[test]
 fn a_pushed_update_or_fix_head_still_conflicting_gets_a_review_not_another_update() {
-    for flow in FLOWS {
-        a_pushed_update_or_fix_head_still_conflicting_gets_a_review_not_another_update_in(flow);
-    }
-}
-
-fn a_pushed_update_or_fix_head_still_conflicting_gets_a_review_not_another_update_in(flow: &str) {
-    let c = setup_in("drive-conflict-stale", flow);
+    let c = setup("drive-conflict-stale");
     lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     ev(
         &c,
@@ -145,12 +104,7 @@ fn a_pushed_update_or_fix_head_still_conflicting_gets_a_review_not_another_updat
     );
     done_at(&c, c.now, &sha("b2"));
     let (_, out) = run(&c, &pr_at("b2"), &["waiting", "sendmeter"]);
-    says(
-        flow,
-        &out,
-        "waiting for drive (next pass ≤ 5 min) to spawn review",
-        "pushed, CI green: review starts",
-    );
+    assert!(out.contains("pushed, CI green: review starts"), "{out}");
     assert!(
         out.contains("drover spawn sendmeter 12 rev") && !out.contains("--update"),
         "{out}"
@@ -169,12 +123,7 @@ fn a_pushed_update_or_fix_head_still_conflicting_gets_a_review_not_another_updat
     );
     done_at(&c, 32, &sha("c3"));
     let (_, out) = run(&c, &pr_at("c3"), &["waiting", "sendmeter"]);
-    says(
-        flow,
-        &out,
-        "waiting for drive (next pass ≤ 5 min) to spawn review",
-        "pushed, CI green: review starts",
-    );
+    assert!(out.contains("pushed, CI green: review starts"), "{out}");
     assert!(!out.contains("--update"), "{out}");
     let (code, out) = run(&c, &Fake::default(), &["spawn", "sendmeter", "12", "rev", "--update"]);
     assert!(code == 3 && out.contains("REFUSED BAD_VALUE"), "{out}");
@@ -182,13 +131,7 @@ fn a_pushed_update_or_fix_head_still_conflicting_gets_a_review_not_another_updat
 
 #[test]
 fn a_conflicting_pass_with_an_idle_impl_lane_gets_its_update_in_one_pass() {
-    for flow in FLOWS {
-        a_conflicting_pass_with_an_idle_impl_lane_gets_its_update_in_one_pass_in(flow);
-    }
-}
-
-fn a_conflicting_pass_with_an_idle_impl_lane_gets_its_update_in_one_pass_in(flow: &str) {
-    let c = setup_in("drive-conflict-idle", flow);
+    let c = setup("drive-conflict-idle");
     let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     ev(
         &c,
@@ -220,13 +163,7 @@ fn a_conflicting_pass_with_an_idle_impl_lane_gets_its_update_in_one_pass_in(flow
 
 #[test]
 fn a_refused_update_round_shows_its_reason_not_catching_up() {
-    for flow in FLOWS {
-        a_refused_update_round_shows_its_reason_not_catching_up_in(flow);
-    }
-}
-
-fn a_refused_update_round_shows_its_reason_not_catching_up_in(flow: &str) {
-    let c = setup_in("drive-conflict-held", flow);
+    let c = setup("drive-conflict-held");
     lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     ev(
         &c,
@@ -246,6 +183,6 @@ fn a_refused_update_round_shows_its_reason_not_catching_up_in(flow: &str) {
     assert_eq!(steps, ["conflict"], "{out}");
     assert!(out.contains("REFUSED HOST_BUSY"), "{out}");
     let (_, out) = run(&c, &busy, &["waiting", "sendmeter"]);
-    says(flow, &out, "PASS · conflicts with staging · held: HOST_BUSY", CONFLICT);
+    assert!(out.contains(CONFLICT), "{out}");
     assert!(!out.contains("catching up next pass"), "{out}");
 }

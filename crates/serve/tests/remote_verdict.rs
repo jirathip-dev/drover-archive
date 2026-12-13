@@ -209,7 +209,8 @@ fn refused_then_one_card(name: &str, (queue, code): (&str, &str), exited: bool) 
     assert_eq!(status, 0, "{out}");
     assert!(out.contains(&format!("REFUSED {code}")), "{out}");
     let (_, waiting) = run(&c, &f, &["waiting", "sendmeter"]);
-    assert!(waiting.contains(&format!("verdict refused {code}")), "{waiting}");
+    let row = format!("the verdict was refused: the check fixes it: {code}");
+    assert!(waiting.contains(&row), "{waiting}");
     assert!(!waiting.contains("recording within 1 min"), "{waiting}");
     let later = drover::Ctx {
         now: c.now + 31 * 60,

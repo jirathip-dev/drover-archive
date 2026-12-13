@@ -155,6 +155,9 @@ pub fn needs_human(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, issue: 
         }
         return Ok(());
     }
+    if DESK_CODES.contains(&code.as_str()) {
+        data.put("desk", json!("owner"));
+    }
     emit(
         &ctx.state,
         cfg,

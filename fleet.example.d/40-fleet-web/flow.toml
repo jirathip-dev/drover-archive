@@ -1,1 +1,0 @@
-# flow = "shadow"   # #1649: today's drive acts and the flow table runs beside it, logging only (`drover flow report`); "on" drive acts on the table's rows (#2085); "legacy" today's drive alone

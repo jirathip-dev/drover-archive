@@ -349,6 +349,58 @@ fn a_diverged_mirror_branch_is_left_alone_and_alerted_once() {
 }
 
 #[test]
+fn a_pr_body_naming_a_private_name_is_refused_at_open_and_edit_before_ci_sees_it() {
+    let w = world("pr-leak", "\nprivate_names = [\"acmecorp\"]", |a, _| {
+        mirror("a", &url(a), "")
+    });
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let spec = body_file(&w.c, "spec.md", "Meter it.\n");
+    let (code, out) = run(
+        &w.c,
+        &r,
+        &["issue", "new", "sendmeter", "--title", "Meter it", "--body-file", &spec],
+    );
+    assert_eq!(code, 0, "{out}");
+    let n = out
+        .split('#')
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    push(&w, &format!("issue-{n}"), ("meter.txt", "one\n"), "meter it");
+    let leak = body_file(
+        &w.c,
+        "leak.md",
+        "Meters the Acmecorp sends.\n\n## For humans\n- metered\n",
+    );
+    let clean = body_file(&w.c, "clean.md", "Meters every send.\n\n## For humans\n- metered\n");
+    let open = |b: &str| {
+        run(
+            &w.c,
+            &r,
+            &["pr", "open", "sendmeter", &n, "--title", "Meter it", "--body-file", b],
+        )
+    };
+    let (code, out) = open(&leak);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED PUBLIC_LEAK") && out.contains("private-name #1"),
+        "{out}"
+    );
+    assert!(!out.to_lowercase().contains("acmecorp"), "never the value: {out}");
+    let (code, out) = open(&clean);
+    assert_eq!(code, 0, "nothing was opened by the refused one: {out}");
+    let (code, out) = run(&w.c, &r, &["pr", "edit", "sendmeter", &n, "--body-file", &leak]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED PUBLIC_LEAK"), "{out}");
+    let (_, out) = run(&w.c, &r, &["pr", "sendmeter", &n, "--json"]);
+    assert!(!out.to_lowercase().contains("acmecorp"), "the body kept: {out}");
+}
+
+#[test]
 fn a_public_mirror_gets_nothing_holding_a_private_name_and_a_private_one_does() {
     let tail = |a: &Path, b: &Path| mirror("a", &url(a), "") + &mirror("b", &url(b), "public = false\n");
     let w = world("mirror-leak", "\nprivate_names = [\"acmecorp\"]", tail);
@@ -1103,4 +1155,69 @@ fn a_drive_pass_makes_no_mirror_call_and_starts_its_spawns_while_the_mirror_step
     let pass = drover::events::read(&c.state).unwrap();
     assert!(pass.iter().any(|e| e.is("spawn", "sendmeter", 1)), "{out}");
     assert!(pass.iter().any(|e| e.kind == "drive-pass" && e.fleet == "sendmeter"));
+}
+
+#[test]
+fn the_ops_tabs_mirrors_through_v1_are_mirror_status_json_drawn_as_a_table_with_no_push_control() {
+    let w = world("mirror-ops", "", two);
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    assert!(pass(&w, &r).contains("mirror a: pushed"));
+    push(&w, "staging", ("meter.txt", "four\n"), "one more");
+    let (code, cli) = run(&w.c, &r, &["mirror", "status", "sendmeter", "--json"]);
+    assert_eq!(code, 0, "{cli}");
+    let cli: serde_json::Value = serde_json::from_str(&cli).unwrap();
+    let (code, pipes) = run(&w.c, &r, &["pipeline", "ls", "sendmeter", "--json"]);
+    assert_eq!(code, 0, "{pipes}");
+    let pipes: serde_json::Value = serde_json::from_str(&pipes).unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let saw = seen.clone();
+    let r = Git {
+        fake: &fake,
+        hook: Some(Box::new(move |_, a| {
+            if drover::runner::in_request() {
+                saw.lock().unwrap().push(a.join(" "));
+            }
+            None
+        })),
+    };
+    let s = drover_serve::Server::new(&w.c, &r, Some("127.0.0.1:7777".into())).deferring();
+    let get = |path: &str| {
+        let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n");
+        let res = String::from_utf8_lossy(&s.respond(&req, w.c.now)).into_owned();
+        let (head, body) = res.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {res}");
+        serde_json::from_str::<serde_json::Value>(body).unwrap()
+    };
+    let before = mirror_calls(&fake);
+    let cold = get("/api/v1/ops/sendmeter/mirrors");
+    assert_eq!(
+        cold[0]["unreachable"], "not read yet: the board reads it in the background",
+        "{cold}"
+    );
+    assert_eq!(mirror_calls(&fake), before, "no ls-remote on a request");
+    for _ in 0..4 {
+        get("/api/v1/ops/sendmeter/pipelines");
+        get("/api/v1/ops/sendmeter/followups");
+        get("/screens/ops?fleet=sendmeter");
+        s.refresh(w.c.now);
+    }
+    assert!(mirror_calls(&fake) > before, "the background read the mirrors");
+    let api = get("/api/v1/ops/sendmeter/mirrors");
+    assert_eq!(api, cli);
+    assert_eq!(get("/api/v1/ops/sendmeter/pipelines"), pipes);
+    let staging = |m: &serde_json::Value| {
+        let refs = m["refs"].as_array().unwrap();
+        refs.iter().find(|x| x["ref"] == "staging").unwrap()["state"].clone()
+    };
+    assert_eq!(staging(&api[0]), "behind 1", "{api}");
+    let ops = get("/screens/ops?fleet=sendmeter");
+    let table = by_id(&ops, "mirror-table").unwrap();
+    assert_eq!(
+        table["rows"][0]["cells"]["staging"],
+        json!({"text": "behind 1", "tone": "warn"})
+    );
+    assert_eq!(table["rows"][0]["cells"]["main"]["text"], "same");
+    assert!(!ops.to_string().contains("\"action\":\"push"), "no push control");
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "no git on a request");
 }

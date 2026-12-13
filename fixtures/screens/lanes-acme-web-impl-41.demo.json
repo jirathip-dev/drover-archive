@@ -1,4 +1,5 @@
 {
+  "back": "Lanes",
   "blocks": [
     {
       "blocks": [
@@ -75,40 +76,98 @@
     {
       "blocks": [
         {
-          "id": "details-list",
+          "id": "figures",
+          "items": [
+            {
+              "label": "tok/s · last turn",
+              "value": "42"
+            },
+            {
+              "label": "tok/s · session",
+              "value": "38"
+            },
+            {
+              "label": "cache hit",
+              "value": "91%"
+            },
+            {
+              "label": "context",
+              "unit": "128k / 200k",
+              "value": "64%"
+            },
+            {
+              "label": "turns",
+              "value": "37"
+            },
+            {
+              "label": "run time",
+              "value": "53m"
+            },
+            {
+              "label": "tokens in",
+              "value": "3.1M"
+            },
+            {
+              "label": "tokens out",
+              "value": "84k"
+            },
+            {
+              "label": "think",
+              "value": "41m · 56%"
+            },
+            {
+              "label": "tool",
+              "value": "22m · 30%"
+            },
+            {
+              "label": "wait",
+              "value": "9m · 12%"
+            }
+          ],
+          "type": "stat"
+        }
+      ],
+      "header": "details",
+      "id": "details",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "config-rows",
           "rows": [
             {
-              "id": "d-agent",
+              "id": "cfg-agent",
               "title": "agent",
               "type": "row",
               "value": "claude-acp"
             },
             {
-              "id": "d-harness",
+              "id": "cfg-harness",
               "title": "harness",
               "type": "row",
               "value": "claude"
             },
             {
-              "id": "d-model",
+              "id": "cfg-model",
               "title": "model",
               "type": "row",
               "value": "opus"
             },
             {
-              "id": "d-effort",
+              "id": "cfg-effort",
               "title": "effort",
               "type": "row",
               "value": "xhigh"
             },
             {
-              "id": "d-profile",
+              "id": "cfg-profile",
               "title": "profile",
               "type": "row",
               "value": "fleet-impl"
             },
             {
-              "id": "d-shed-account",
+              "id": "cfg-shed-account",
               "title": "shed account",
               "type": "row",
               "value": "work"
@@ -117,9 +176,12 @@
           "type": "list"
         }
       ],
-      "footer": "as spawned: a later fleet.toml change reaches only new lanes",
-      "header": "details",
-      "id": "details",
+      "fold": {
+        "open": false
+      },
+      "footer": "a later fleet.toml change reaches only new lanes",
+      "header": "as spawned",
+      "id": "config",
       "type": "section"
     },
     {
@@ -154,10 +216,330 @@
       "header": "transcript",
       "id": "transcript",
       "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "verdict-none",
+          "markdown": "no verdict yet",
+          "type": "text"
+        }
+      ],
+      "header": "verdict · latest for #41",
+      "id": "verdict",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-changed",
+          "rows": [
+            {
+              "badge": {
+                "text": "changed",
+                "tone": "warn"
+              },
+              "id": "changed",
+              "subtitle": {
+                "text": "#41 changed after this lane was briefed",
+                "tone": "warn"
+              },
+              "tap": {
+                "url": "https://github.com/acme-example/acme-web/issues/41"
+              },
+              "title": "Spec changed since spawn",
+              "type": "row",
+              "value": "open issue"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "id": "brief-issue-p",
+          "parts": [
+            {
+              "level": 2,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "Problem"
+                }
+              ]
+            },
+            {
+              "part": "para",
+              "spans": [
+                {
+                  "text": "The dark-mode toggle resets on every reload, so a reader who picked dark sees light again."
+                }
+              ]
+            },
+            {
+              "level": 2,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "Where it is read"
+                }
+              ]
+            },
+            {
+              "head": [
+                [
+                  {
+                    "text": "place"
+                  }
+                ],
+                [
+                  {
+                    "text": "reads the choice"
+                  }
+                ]
+              ],
+              "part": "table",
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "settings page"
+                    }
+                  ],
+                  [
+                    {
+                      "text": "yes"
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "first paint"
+                    }
+                  ],
+                  [
+                    {
+                      "text": "no"
+                    }
+                  ]
+                ]
+              ]
+            },
+            {
+              "level": 2,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "AC"
+                }
+              ]
+            },
+            {
+              "items": [
+                [
+                  {
+                    "check": false,
+                    "text": ""
+                  },
+                  {
+                    "text": "The choice survives a reload."
+                  }
+                ],
+                [
+                  {
+                    "check": false,
+                    "text": ""
+                  },
+                  {
+                    "text": "First paint uses the stored choice, with no flash."
+                  }
+                ]
+              ],
+              "ordered": false,
+              "part": "list"
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "header": "brief · Issue #41: Dark-mode toggle persists across reloads",
+      "id": "brief-issue",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-amend-p",
+          "parts": [
+            {
+              "items": [
+                [
+                  {
+                    "text": "2026-12-10 (owner): keep the choice per device, not per account."
+                  }
+                ]
+              ],
+              "ordered": false,
+              "part": "list"
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "header": "brief · amendments",
+      "id": "brief-amend",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-adr-p",
+          "parts": [
+            {
+              "part": "para",
+              "spans": [
+                {
+                  "text": "Architecture: the owner approved the ADR in "
+                },
+                {
+                  "code": true,
+                  "text": "docs/architecture/theme-store/"
+                },
+                {
+                  "text": " on this branch; build to it."
+                }
+              ]
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "header": "brief · ADR",
+      "id": "brief-adr",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-rest-p",
+          "parts": [
+            {
+              "level": 1,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "Brief — acme-web-impl-41 (acme/acme-web#41)"
+                }
+              ]
+            },
+            {
+              "level": 1,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "ROLE: IMPLEMENTER"
+                }
+              ]
+            },
+            {
+              "part": "para",
+              "spans": [
+                {
+                  "text": "You implement the issue on its branch, push, and end each turn with "
+                },
+                {
+                  "code": true,
+                  "text": "drover turn done"
+                },
+                {
+                  "text": "."
+                }
+              ]
+            },
+            {
+              "level": 2,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "Shared rules (rules/shared.md)"
+                }
+              ]
+            },
+            {
+              "items": [
+                [
+                  {
+                    "text": "Subtract before you add."
+                  }
+                ],
+                [
+                  {
+                    "text": "Prove it works with a run."
+                  }
+                ]
+              ],
+              "ordered": false,
+              "part": "list"
+            },
+            {
+              "level": 2,
+              "part": "heading",
+              "spans": [
+                {
+                  "text": "Output contract"
+                }
+              ]
+            },
+            {
+              "items": [
+                [
+                  {
+                    "text": "Work on branch "
+                  },
+                  {
+                    "code": true,
+                    "text": "issue-41"
+                  },
+                  {
+                    "text": " only. Open a PR to "
+                  },
+                  {
+                    "code": true,
+                    "text": "staging"
+                  },
+                  {
+                    "text": " whose body says "
+                  },
+                  {
+                    "code": true,
+                    "text": "Closes #41"
+                  },
+                  {
+                    "text": "."
+                  }
+                ]
+              ],
+              "ordered": false,
+              "part": "list"
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "footer": "drover's copy of .brief.md, stored at spawn · 1 KB",
+      "header": "brief · role, rules and contract",
+      "id": "brief-rest",
+      "side": true,
+      "type": "section"
     }
   ],
-  "cancel": "Close",
   "id": "lane-acme-web-impl-41",
   "title": "acme-web-impl-41",
-  "type": "sheet"
+  "type": "screen"
 }

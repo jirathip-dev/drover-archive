@@ -72,7 +72,7 @@ pub(super) fn ci_red(
     (pr, gone, pushed): (&Value, Option<&str>, bool),
 ) -> Result<()> {
     let (fleet, n, f) = (s.fleet.as_str(), s.issue.to_string(), cfg.fleet(&s.fleet)?);
-    let pushed = pushed && s.state != "ready";
+    let pushed = pushed && s.state != "ready" && s.state != "bump";
     let head = pr.at("headRefOid").as_str().unwrap_or_default();
     if gone.is_none() && base_red(ctx, cfg, r, out, events, s, pr)? {
         return Ok(());
@@ -90,6 +90,9 @@ pub(super) fn ci_red(
     let file = file.to_string_lossy();
     let args = ["verdict", fleet, &n, "FAIL", "--sha", head, "--file", &file];
     if act(ctx, cfg, r, out, events, (fleet, Some(s.issue), "ci-red"), &args)?.is_some() {
+        return Ok(());
+    }
+    if s.state == "bump" || crate::cut::state::is_bump_issue(events, fleet, s.issue) {
         return Ok(());
     }
     if pushed {

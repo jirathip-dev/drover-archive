@@ -37,11 +37,16 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
             let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
             let fc = cfg.fleet.get(f)?;
             let i = super::issue_data(ctx, fc, n)?;
-            let q = Q::from([("repo".into(), f.into()), ("issue".into(), n.to_string())]);
-            let row = s.on_row(ctx, &q, |c, r| issue::issue_sheet(ctx, &ev, c, r));
+            let at = Q::from([("repo".into(), f.into()), ("issue".into(), n.to_string())]);
+            let row = s.on_row(ctx, &at, |c, r| issue::issue_sheet(ctx, &ev, c, r));
             let wave = crate::bundle::link(&crate::bundle::read(&ctx.state), &ev.states, f, n);
             let tags = super::desk::tag_acts(&cfg, f, crate::epic::parent_of(&ev, &ev.states, f, n), wave.as_ref());
-            super::sheets::issue_sheet(&i, fc.repo_name(), row, tags)
+            let mut b = super::sheets::issue_sheet(&i, fc.repo_name(), row, tags);
+            if let k::Block::Sheet(m) = &mut b {
+                m.blocks
+                    .extend(super::desk::issue_parts(ctx, fc, &i, q.get("by").map(String::as_str)));
+            }
+            b
         }
         "/screens/backlog" => {
             let tab = s.queue_tab(ctx);

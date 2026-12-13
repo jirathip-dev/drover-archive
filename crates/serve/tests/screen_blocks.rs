@@ -427,7 +427,7 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
     like(&v, "lane-sheet", true);
     assert_eq!(
         (&v["type"], &v["title"]),
-        (&json!("sheet"), &json!("sendmeter-impl-12"))
+        (&json!("screen"), &json!("sendmeter-impl-12"))
     );
     let head = find(&v, "head");
     assert_eq!(head["title"], "sendmeter-impl-12");

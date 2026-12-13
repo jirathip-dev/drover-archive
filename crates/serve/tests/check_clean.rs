@@ -120,6 +120,7 @@ fn ready_unmerged_fires_once_and_again_after_state_change() {
     let _sh = shed(&c, &[]);
     spawn_ev(&c, NOW - 7200, 12, LANE);
     ev(&c, NOW - 3600, 12, "verdict", json!({"verdict": "PASS", "sha": HEAD}));
+    ev(&c, NOW - 3600, 12, "row-entered", json!({"row": "issue/ready/merge"}));
     let r = ready_fake(HEAD);
     let out = check(&c, &r);
     assert!(
@@ -147,6 +148,7 @@ fn ready_unmerged_fires_once_and_again_after_state_change() {
     assert_eq!(check(&c2, &r), "");
     let head2 = "3".repeat(40);
     ev(&c, NOW + 5, 12, "verdict", json!({"verdict": "PASS", "sha": head2}));
+    ev(&c, NOW + 5, 12, "row-entered", json!({"row": "issue/ready/merge"}));
     c.now = NOW + 5 + 3600;
     assert!(check(&c, &ready_fake(&head2)).contains("ready-unmerged"));
     assert_eq!(kinds(&c, "ready-unmerged"), 2);

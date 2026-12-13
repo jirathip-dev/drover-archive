@@ -1,0 +1,82 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "groups": [
+        {
+          "links": [
+            {
+              "current": true,
+              "href": "#code/acme-api?ref=staging",
+              "label": "Files"
+            },
+            {
+              "current": false,
+              "href": "#code/acme-api/log?ref=staging",
+              "label": "Log"
+            },
+            {
+              "current": false,
+              "href": "#code/acme-api/branches",
+              "label": "Branches"
+            }
+          ]
+        }
+      ],
+      "id": "tabs",
+      "label": "code",
+      "type": "nav",
+      "variant": "bar"
+    },
+    {
+      "fields": [
+        {
+          "label": "ref · a branch, tag or sha",
+          "name": "ref",
+          "type": "text",
+          "value": "staging"
+        }
+      ],
+      "id": "ref",
+      "submit": {
+        "action": "code-ref",
+        "label": "Show",
+        "values": {
+          "fleet": "acme-api",
+          "path": "",
+          "tab": "files"
+        }
+      },
+      "type": "form"
+    },
+    {
+      "id": "tree",
+      "markdown": "unscripted: git -C /srv/acme/acme-api log -1 --format=%H %ct --end-of-options staging --",
+      "type": "text"
+    }
+  ],
+  "id": "code-tree",
+  "title": "acme-api · Code",
+  "type": "screen"
+}

@@ -531,3 +531,303 @@ fn sweep_red_max_0_never_holds() {
     assert!(kinds(&w, "sweep-red").is_empty());
     assert_eq!(next(&w, &r), (0, format!("{queued}\n")));
 }
+
+struct SweepJob<'a> {
+    c: drover::Ctx,
+    host: &'a Host<'a>,
+}
+
+impl drover::runner::Runner for SweepJob<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.host.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        self.host.run_in(prog, args, input)
+    }
+    fn run_for(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: std::time::Duration,
+    ) -> anyhow::Result<drover::runner::Out> {
+        if prog == "sh" && args.get(1).is_some_and(|s| s.contains("integration sendmeter sweep")) {
+            let (code, stdout) = sweep(&self.c, self.host);
+            return Ok(drover::runner::Out {
+                code,
+                stdout,
+                stderr: String::new(),
+            });
+        }
+        self.host.run_for(prog, args, input, limit)
+    }
+    fn detach(&self, exe: &str, args: &[String], log: &Path) -> anyhow::Result<u32> {
+        self.host.detach(exe, args, log)
+    }
+    fn sleep(&self, secs: u64) {
+        self.host.sleep(secs);
+    }
+}
+
+#[test]
+fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
+    let w = world("sweep-queued");
+    let mut cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    for off in [
+        "lesson",
+        "triage",
+        "deps",
+        "advisory",
+        "flaky",
+        "nightly",
+        "hotspots",
+        "gatekeeper",
+    ] {
+        cfg.push_str(&format!("\n[job.{off}]\nevery = \"off\"\n"));
+    }
+    std::fs::write(&w.c.config, cfg).unwrap();
+    let _sh = FakeShed::attached(&w.c);
+    let fake = Fake::default()
+        .reply("herdr status", "server:\n  status: running\n")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .pressure("1\n");
+    let r = Host::new(&fake);
+    let head = land(
+        &w,
+        &[
+            (".gatekeeper/run", Some(GK)),
+            (".drover/tiers.toml", Some(TIERS)),
+            ("red-rust-dead-code", Some(DEAD)),
+        ],
+        "tiers (#10)",
+    );
+    assert_eq!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap(), []);
+
+    let run_job = |c: &drover::Ctx, args: &[&str]| run(c, &SweepJob { c: c.clone(), host: &r }, args);
+
+    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    assert_eq!(code, 0, "{out}");
+    let daily = runs::list(&w.c, "sendmeter", Some("daily")).unwrap();
+    assert_eq!(daily.len(), 1);
+    assert_eq!(daily[0].state, "queued");
+    let id = daily[0].id;
+    assert!(
+        out.contains(&format!("sweep run {id} asked at {head:.7}: 3 daily parts")),
+        "{out}"
+    );
+    assert!(
+        kinds(&w, "job-filed").is_empty(),
+        "a queued first sweep must file no cleanup issue: {out}"
+    );
+
+    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("sweep run {id} at {head:.7} is queued")), "{out}");
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    let (code, out) = run_job(&w.c, &["housekeep", "--only", "jobs"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    let host = drover::db::host();
+    assert!(runs::adopt(&w.c, id, (&host, 99), &|_| false).unwrap().is_some());
+    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("sweep run {id} at {head:.7} is running")),
+        "{out}"
+    );
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    let later = at(&w, 1);
+    let (code, out) = run_job(&later, &["housekeep", "--only", "jobs"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    assert!(runs::requeue(&w.c, id, (&host, 99)).unwrap());
+    swept(&w, &r, id, 1);
+
+    let ended = at(&w, 2);
+    let (code, out) = run_job(&ended, &["job", "sendmeter", "cleanup"]);
+    assert!(code == 0 || code == 4, "{code} {out}");
+    assert!(out.contains("filed sendmeter#2300: cleanup: sendmeter"), "{out}");
+    assert_eq!(kinds(&w, "job-filed").len(), 1);
+    assert_eq!(kinds(&w, "sweep-checked").len(), 1);
+}
+
+const SCOPE_AWARE_GK: &str = "#!/bin/sh\n\
+    all=0; ci=0; nightly=0; gate=''\n\
+    shift\n\
+    while [ $# -gt 0 ]; do\n\
+        case \"$1\" in\n\
+            --all) all=1 ;;\n\
+            --ci) ci=1 ;;\n\
+            --nightly) nightly=1 ;;\n\
+            --gate) shift; gate=\"$1\" ;;\n\
+        esac\n\
+        shift\n\
+    done\n\
+    if [ \"$nightly\" = 1 ]; then\n\
+        echo 'gatekeeper 1.12.0 · legs local · every gate · host ci · cache off'\n\
+        echo 'scope: every project: not a change'\n\
+        echo 'ok    local/soak'\n\
+        exit 0\n\
+    fi\n\
+    head=$(git rev-parse HEAD)\n\
+    base=$(git merge-base origin/staging HEAD 2>/dev/null || true)\n\
+    if [ \"$all\" != 1 ] || [ \"$ci\" != 1 ]; then\n\
+        if [ -n \"$base\" ] && [ \"$base\" = \"$head\" ]; then\n\
+            printf 'gatekeeper 1.12.0 · legs rust · base %.12s · 0 files changed · host lane\\n' \"$base\"\n\
+            echo 'scope: 0 affected projects:'\n\
+            printf 'skip  %s   every changed file matches [scope] ignore\\n' \"$gate\"\n\
+            exit 0\n\
+        fi\n\
+    fi\n\
+    printf 'gatekeeper 1.12.0 · legs rust · base %.12s · every gate · host ci · cache off\\n' \"$base\"\n\
+    echo 'scope: every project: --all or scope full'\n\
+    if [ \"$gate\" = 'local/coverage' ]; then\n\
+        printf 'skip  %s   a nightly gate: it runs with `check --nightly`\\n' \"$gate\"\n\
+        exit 0\n\
+    fi\n\
+    f=\"red-$(echo \"$gate\" | tr / -)\"\n\
+    [ -f \"$f\" ] || { echo \"ok    $gate\"; exit 0; }\n\
+    printf 'FAIL  %s  0.7s /  60s\\n' \"$gate\"\n\
+    sed 's/^/      /' \"$f\"\n\
+    printf '      fix: write pub(crate)\\n1 failed: %s\\n' \"$gate\"\n\
+    exit 1\n";
+
+const ALWAYS_SCOPE_SKIP_GK: &str = "#!/bin/sh\n\
+    case \"$2\" in\n\
+        --nightly) echo 'ok    local/soak'; exit 0 ;;\n\
+    esac\n\
+    gate=\"$3\"\n\
+    echo 'gatekeeper 1.12.0 · legs rust · base 49e173d3e0bb · 0 files changed · host lane'\n\
+    echo 'scope: 0 affected projects:'\n\
+    printf 'skip  %s   every changed file matches [scope] ignore\\n' \"$gate\"\n\
+    exit 0\n";
+
+#[test]
+fn a_daily_sweep_on_the_main_host_passes_all_and_ci_and_never_scopes_to_empty_diff() {
+    let w = world("sweep-unscoped");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = land(
+        &w,
+        &[
+            (".gatekeeper/run", Some(SCOPE_AWARE_GK)),
+            (".gatekeeper/gates/coverage.toml", Some("run = \"true\"\n")),
+            (".drover/tiers.toml", Some(TIERS)),
+            ("red-rust-dead-code", Some(DEAD)),
+        ],
+        "sweep unscoped (#50)",
+    );
+    let id = asked(&w.c, &r, &head, 4);
+    swept(&w, &r, id, 1);
+    assert_eq!(
+        steps(&w, id),
+        [
+            ("rust/dead-code".to_string(), "failure".to_string()),
+            ("rust/complexity".to_string(), "success".to_string()),
+            ("nightly".to_string(), "success".to_string()),
+            ("local/coverage".to_string(), "success".to_string()),
+        ]
+    );
+    for s in runs::steps(&w.c, id).unwrap() {
+        let log = std::fs::read_to_string(&s.log_path).unwrap();
+        assert!(log.contains("every gate"), "{}: {log}", s.name);
+        assert!(!log.contains("0 files changed"), "{}: {log}", s.name);
+        assert!(
+            !log.contains("every changed file matches [scope] ignore"),
+            "{}: {log}",
+            s.name
+        );
+    }
+    let (code, red) = sweep(&w.c, &r);
+    assert_eq!(code, 1, "{red}");
+    assert!(red.contains("rust/dead-code"), "{red}");
+    assert!(red.contains("held_row"), "{red}");
+}
+
+#[test]
+fn a_sweep_where_every_gate_skipped_for_scope_is_not_counted_as_green() {
+    let w = world("sweep-scope-skip");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = land(
+        &w,
+        &[
+            (".gatekeeper/run", Some(ALWAYS_SCOPE_SKIP_GK)),
+            (".drover/tiers.toml", Some(TIERS)),
+        ],
+        "scope skip (#51)",
+    );
+    let n = cleanup_issue(&w, &r);
+    let id = asked(&w.c, &r, &head, 3);
+    swept(&w, &r, id, 1);
+    assert_eq!(
+        steps(&w, id),
+        [
+            ("rust/dead-code".to_string(), "failure".to_string()),
+            ("rust/complexity".to_string(), "failure".to_string()),
+            ("nightly".to_string(), "success".to_string()),
+        ]
+    );
+    for s in runs::steps(&w.c, id)
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.name != "nightly")
+    {
+        let log = std::fs::read_to_string(&s.log_path).unwrap();
+        assert!(
+            log.contains("skipped for scope: every changed file matches [scope] ignore"),
+            "{}: {log}",
+            s.name
+        );
+    }
+    let (code, red) = sweep(&w.c, &r);
+    assert_eq!(code, 1, "{red}");
+    assert!(
+        red.starts_with(&format!("sweep run {id} at {head:.7}: 2 of 2 daily parts red\n")),
+        "{red}"
+    );
+    assert!(
+        red.contains("skipped for scope: every changed file matches [scope] ignore"),
+        "{red}"
+    );
+    let checked = kinds(&w, "sweep-checked");
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].val("green").as_bool(), Some(false));
+    assert_ne!(
+        fold(&read(&w.c.state).unwrap())[&("sendmeter".into(), n)].state,
+        "closed"
+    );
+
+    let head2 = land(&w, &[("bump.txt", Some("2\n"))], "bump (#52)");
+    let id2 = asked(&at(&w, 25), &r, &head2, 3);
+    let host = drover::db::host();
+    let run2 = runs::adopt(&w.c, id2, (&host, 99), &|_| false).unwrap().unwrap();
+    for s in runs::steps(&w.c, id2).unwrap() {
+        std::fs::create_dir_all(Path::new(&s.log_path).parent().unwrap()).unwrap();
+        let text = if s.name == "nightly" {
+            "ok    local/soak\n".to_string()
+        } else {
+            format!("skip  {}   no changed file matches its paths\n", s.name)
+        };
+        std::fs::write(&s.log_path, text).unwrap();
+        assert!(runs::step(&w.c, &run2, s.idx, "success", Some(0)).unwrap());
+    }
+    assert!(runs::finish(&w.c, &run2, (&host, 99), "success", "exit 0").unwrap());
+    let (code, red) = sweep(&at(&w, 26), &r);
+    assert_eq!(code, 1, "{red}");
+    assert!(
+        red.contains("skipped for scope: no changed file matches its paths"),
+        "{red}"
+    );
+    let checked = kinds(&w, "sweep-checked");
+    assert_eq!(checked.len(), 2);
+    assert_eq!(checked[1].val("green").as_bool(), Some(false));
+    assert_ne!(
+        fold(&read(&w.c.state).unwrap())[&("sendmeter".into(), n)].state,
+        "closed"
+    );
+}

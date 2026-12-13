@@ -155,7 +155,7 @@ fn a_repair_that_fixes_the_start_holds_nothing() {
     assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
     respawn(&c, &r, 5);
     respawn(&c, &r, 10);
-    sh.lock().waits.remove("sendmeter-impl-12");
+    sh.lock().phase_last = None;
     let (code, out) = respawn(&c, &r, 15);
     assert_eq!(code, 0, "{out}");
     assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
@@ -664,7 +664,7 @@ fn held_on_a_lock(name: &str) -> (drover::Ctx, FakeShed, Fake) {
     let (code, out) = respawn(&c, &locked, 15);
     assert!(code == 3 && out.contains("index.lock"), "{out}");
     assert_eq!(kinds(&c, "start-held").len(), 1);
-    sh.lock().waits.remove("sendmeter-impl-12");
+    sh.lock().phase_last = None;
     (c, sh, r)
 }
 
@@ -719,7 +719,7 @@ fn three_failed_with_lock(name: &str, age: u64, git: bool) -> (drover::Ctx, Fake
     assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
     respawn(&c, &r, 5);
     respawn(&c, &r, 10);
-    sh.lock().waits.remove("sendmeter-impl-12");
+    sh.lock().phase_last = None;
     let dir = c.worktrees.join("sendmeter/issue-12/.git");
     std::fs::create_dir_all(&dir).unwrap();
     let lock = dir.join("index.lock");
@@ -772,7 +772,7 @@ fn a_repair_holds_on_a_lock_it_cannot_clear_and_names_it() {
 fn a_logged_lane_whose_terminal_is_gone_is_a_failed_start_not_lane_live() {
     let c = ctx(&tmpdir("respawn-gone"), CONFIG);
     let (sh, r) = dying(&c);
-    sh.lock().waits.remove("sendmeter-impl-12");
+    sh.lock().phase_last = None;
     let start = |m| run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]);
     for m in [0, 5, 10, 15] {
         let (code, out) = start(m);

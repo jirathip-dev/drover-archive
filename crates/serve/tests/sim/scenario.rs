@@ -15,7 +15,6 @@ public = false
 local = "LOCAL"
 integration = "staging"
 merge_label = "off"
-flow = "legacy"
 baseline = "{BASELINE}"
 
 [fleet.{FLEET}.role.impl]

@@ -61,14 +61,31 @@ impl Fx<'_> {
 impl Effects for Fx<'_> {
     fn run(&mut self, s: &IssueState, step: &str, args: &[&str]) -> Result<Option<&'static str>> {
         let at = (s.fleet.as_str(), Some(s.issue), step);
+        if step == "review" && args.get(3) == Some(&"verify") {
+            let pr = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
+            if !crate::verify::due(self.ctx, self.cfg, self.r, self.out, s, &pr)? {
+                return Ok(None);
+            }
+        }
         let respawn = step == "respawn" && args.contains(&"--supersede");
-        if respawn {
+        if let Some(lane) = s.lane.as_deref().filter(|_| respawn) {
+            let (ctx, cfg, out) = (self.ctx, self.cfg, &mut *self.out);
+            if crate::breaker::unlanded(ctx, cfg, self.r, out, &s.fleet)?
+                || crate::breaker::failed(ctx, cfg, out, &s.fleet, lane, self.say)?
+            {
+                return Ok(Some("RUNTIME_DOWN"));
+            }
             super::CAUSE.set(Some(self.say.into()));
         }
         let code = super::act(self.ctx, self.cfg, self.r, self.out, self.events, at, args)?;
         if let Some(lane) = s.lane.as_deref().filter(|_| respawn && code.is_none()) {
             let on = crate::breaker::blame(self.events, lane);
-            let d = json!({"role": args.get(3), "agent": lane, "why": self.say, "failed_on": on});
+            let why = if nudged(self.events, s, lane) {
+                crate::stall::LADDER_RESPAWN
+            } else {
+                self.say
+            };
+            let d = json!({"role": args.get(3), "agent": lane, "why": why, "failed_on": on});
             let e = Event::new(self.ctx.now, &s.fleet, Some(s.issue), "respawn", d);
             crate::events::append(&self.ctx.state, &e)?;
         }
@@ -92,9 +109,29 @@ impl Effects for Fx<'_> {
         Ok(code)
     }
 
+    fn nudge(&mut self, s: &IssueState, lane: &str, text: &str) -> Result<Option<&'static str>> {
+        let code = self.tell(s, lane, text)?;
+        let sent = code.is_none();
+        let turn = [
+            ("done", super::TOLD_DONE),
+            ("need-input", super::TOLD_ASK),
+            ("working", super::TOLD_GO_ON),
+        ];
+        let e = if let Some((state, _)) = turn.iter().find(|t| t.1 == text) {
+            let d = json!({"agent": lane, "state": state, "sent": sent});
+            Event::new(self.ctx.now, &s.fleet, Some(s.issue), "turn-prompted", d)
+        } else {
+            let role = crate::events::last_spawn(self.events, lane).and_then(|e| e.str("role"));
+            let d = json!({"agent": lane, "role": role, "text": text, "sent": sent});
+            Event::new(self.ctx.now, &s.fleet, Some(s.issue), "stall-nudged", d).passive()
+        };
+        crate::events::append(&self.ctx.state, &e)?;
+        Ok(code)
+    }
+
     fn ci_fail(&mut self, s: &IssueState) -> Result<Option<&'static str>> {
         let pr = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
-        let gone = s.state == "ready";
+        let gone = matches!(s.state.as_str(), "ready" | "bump");
         let at = (self.events, self.agents);
         super::ci_red::ci_red(
             self.ctx,
@@ -173,4 +210,11 @@ pub(super) fn act_all(
         act(&pass, &events, &it, &mut fx)?;
     }
     Ok(())
+}
+
+fn nudged(ev: &[Event], s: &IssueState, lane: &str) -> bool {
+    let sp = crate::events::last_spawn(ev, lane);
+    crate::stall::round(ev, s)
+        .iter()
+        .any(|e| e.kind == "stall-nudged" && e.str("agent") == Some(lane) && sp.is_none_or(|sp| e.ts >= sp.ts))
 }

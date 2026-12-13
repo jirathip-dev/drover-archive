@@ -1,1 +1,12 @@
-{ "screens": ["fixtures/screens", "fixtures/screens/desk"], "kinds": [] }
+{
+  "screens": ["fixtures/screens", "fixtures/screens/desk"],
+  "kinds": [],
+  "theme": {
+    "repo": "https://gitlab.com/guyjrt/blocks",
+    "commit": "77f160d6ed9a3377e3aafdb9529df49992af074f",
+    "sha256": "0b17b2b811f78246753fb93f38c5723ec5043e5f23cb0b46a471899a0c58d768",
+    "brand": "clean",
+    "variant": "neutral-pill",
+    "json": "assets/theme/clean.json"
+  }
+}

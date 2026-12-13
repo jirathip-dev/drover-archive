@@ -7,7 +7,6 @@ use drover::flow::{decide, table, Clock, Cond, Hold, Release};
 use serde_json::json;
 use std::path::PathBuf;
 
-const ON: &str = "integration = \"staging\"\nflow = \"on\"";
 const NOW: u64 = 1_000_000;
 
 fn sha(p: &str) -> String {
@@ -15,10 +14,7 @@ fn sha(p: &str) -> String {
 }
 
 fn on(name: &str) -> (drover::Ctx, FakeShed) {
-    let c = ctx(
-        &tmpdir(name),
-        &CONFIG.replace("integration = \"staging\"   # never main", ON),
-    );
+    let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     (c, sh)
 }
@@ -204,6 +200,23 @@ fn row_fixed_a_refused_verdict_records_again_through_todays_repro_path_never_a_t
         st.exit,
         drover::flow::Exit::Retry(Action::TellCheck | Action::RespawnCheck)
     ));
+}
+
+#[test]
+fn row_verify_a_pass_with_the_verify_stage_due_starts_the_verify_check() {
+    let due = Cond {
+        verdict: Verdict::Verify,
+        ..cond()
+    };
+    let st = step(&state("ready"), due, &Episode::default(), NOW);
+    assert_eq!(
+        (st.row.as_str(), st.now.due()),
+        ("issue/ready/verify", Some(Action::SpawnCheck))
+    );
+    assert_eq!(st.say, "PASS: start the verify stage at the head");
+    let merged = Cond { pr: Pr::Merged, ..due };
+    let st = step(&state("ready"), merged, &Episode::default(), NOW);
+    assert_eq!(st.row.as_str(), "issue/ready/merged-outside");
 }
 
 #[test]

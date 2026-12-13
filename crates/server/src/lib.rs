@@ -116,13 +116,15 @@ impl Edge {
         } else {
             page
         };
-        let v = format!("a/{:08x}/", assets::VER);
+        let v = format!("a/{:08x}/", assets::build());
         let mut files = vec![
             ("index.html".to_string(), page.into_bytes()),
             ("desk/index.html".into(), desk::page("../").into_bytes()),
             (
                 "sw.js".into(),
-                assets::SW.replace("@V", &format!("{:08x}", assets::VER)).into_bytes(),
+                assets::SW
+                    .replace("@V", &format!("{:08x}", assets::build()))
+                    .into_bytes(),
             ),
         ];
         files.extend(assets::FILES.iter().map(|f| (f.0.to_string(), f.2.to_vec())));

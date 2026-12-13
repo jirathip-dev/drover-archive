@@ -142,7 +142,7 @@ impl Model {
     fn terminal(p: &Pane) -> Value {
         let reported = p.agent.as_ref().map(|_| json!({"state": p.status}));
         json!({"name": p.id, "labels": {"fleet": FLEET, "harness": "claude"}, "cwd": p.cwd, "cmd": ["sh"],
-            "keep": true, "state": "running", "exit": null, "pid": 7, "reported": reported})
+            "keep": true, "state": "running", "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": 7, "reported": reported})
     }
     fn check(&self, sha: &str) -> Value {
         match self.ci.get(sha).copied().flatten() {
@@ -283,9 +283,9 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
     let name = p["name"].as_str().unwrap_or_default().to_string();
     let gone = || err(1, "NO_SUCH_TERMINAL");
     match *m {
-        "account.ls" => ok(json!([{"provider": "claude", "name": "work", "state": "ready"}]).to_string()),
+        "account.ls" => ok(json!([{"provider": "claude", "name": "work", "state": "ready", "flow": {"state": "signed_in", "since": 0, "row": "A1"}}]).to_string()),
         "agents" => ok(json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]).to_string()),
-        "script" => err(1, "METHOD_NOT_FOUND"),
+        "script" | "models.ls" => err(1, "METHOD_NOT_FOUND"),
         "machine.stats" => {
             let busy = if w.model.load >= 25 { 0.95 } else { 0.2 };
             ok(json!({"at": 0, "load_per_cpu": busy, "mem_pressure_pct": 0, "mem_level": "normal",
@@ -329,10 +329,12 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
             .model
             .pane(&name)
             .map_or_else(gone, |p| ok(Model::terminal(p).to_string())),
-        "read" => w
-            .model
-            .pane(&name)
-            .map_or_else(gone, |p| ok(json!({"text": p.screen}).to_string())),
+        "read" => w.model.pane(&name).map_or_else(gone, |p| {
+            let at_ms = (now + 1) * 1000;
+            let e =
+                json!({"seq": 1, "name": name, "labels": {}, "event": "phase", "phase": "prompted", "at_ms": at_ms});
+            ok(json!({"text": p.screen, "events": [e], "cursor": {"seq": 0, "screen": 0}}).to_string())
+        }),
         "keys" => w.model.pane(&name).map_or_else(gone, |_| ok("{}")),
         "kill" => match w.model.pane(&name) {
             Some(p) => {
@@ -439,6 +441,10 @@ fn gh(w: &mut World, a: &[&str]) -> Out {
                 Some(h) => ok(format!("{h}\n")),
                 None => err(1, "HTTP 404: Branch not found"),
             }
+        }
+        ["pr", "list", "-R", _, "--state", "open", ..] => {
+            let open = m.prs.iter().filter(|(_, p)| p.state == "OPEN");
+            ok(Value::Array(open.map(|(b, p)| m.pr_json(b, p)).collect()).to_string())
         }
         ["pr", "view", which, ..] => {
             let by = |(b, p): &(&String, &Pr)| *b == which || p.number.to_string() == *which;

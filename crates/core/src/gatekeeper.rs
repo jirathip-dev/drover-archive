@@ -188,8 +188,40 @@ pub(crate) fn covered_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
     crate::forge::git::has_path(r, home, sha, ".gatekeeper/gates/coverage.toml")
 }
 
+pub(crate) fn has_nightly_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
+    let Ok(files) = crate::forge::git::list_files(r, home, sha, ".gatekeeper/gates/") else {
+        return false;
+    };
+    files
+        .iter()
+        .filter(|p| Path::new(p).extension().is_some_and(|x| x == "toml"))
+        .any(|p| {
+            crate::forge::git::show_file(r, home, sha, p)
+                .ok()
+                .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+                .and_then(|v| v.get("when")?.as_str().map(|w| w == "nightly"))
+                .unwrap_or(false)
+        })
+}
+
+const SCOPE_SKIPS: [&str; 3] = [
+    "every changed file matches [scope] ignore",
+    "no changed file matches its paths",
+    "no affected project matches its projects",
+];
+
+pub(crate) fn scope_skip<'a>(gate: &str, log: &'a str) -> Option<&'a str> {
+    log.lines().find_map(|l| {
+        let rest = l.trim_start().strip_prefix("skip")?;
+        let rest = rest.strip_prefix(char::is_whitespace)?.trim_start();
+        let rest = rest.strip_prefix(gate)?;
+        let reason = rest.strip_prefix(char::is_whitespace)?.trim();
+        SCOPE_SKIPS.iter().any(|s| reason.starts_with(s)).then_some(reason)
+    })
+}
+
 pub(crate) fn ci_id_line(id: &str) -> String {
-    format!("{CI_ENV} {}", id_line(id))
+    format!("{CI_ENV} {} --all --ci", id_line(id))
 }
 
 pub(crate) fn nightly_line() -> String {

@@ -336,7 +336,10 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
             ""
         }
         "needs-human"
-            if ev.str("routed").is_some() || (ev.str("row").is_none() && crate::flow::threaded(state, cfg, ev)) =>
+            if ev.str("routed").is_some()
+                || (ev.str("row").is_none()
+                    && ev.str("desk") != Some("owner")
+                    && crate::flow::threaded(state, cfg, ev)) =>
         {
             ""
         }
@@ -437,8 +440,43 @@ pub fn plain(ev: &Event) -> String {
                 .collect();
             format!("{who} queue {} {}", s("op"), n.join(" "))
         }
+        "security-filed" => format!("filed #{} {}", ev.val("target"), s("title")),
         "needs-human-owner" => format!("{who} needs-human: {} ({})", s("reason"), s("why")),
         "card-sent-to-desk" => format!("{who} card {} sent to desk {}", s("card"), s("thread")),
+        "promoted" => {
+            let forced = if ev.val("forced") == true {
+                format!(" (forced: {})", s("reason"))
+            } else {
+                String::new()
+            };
+            format!("{who} promoted main {:.7} -> {:.7}{forced}", s("from"), s("to"))
+        }
+        "cut-started" => format!("{who} release {} started ({} -> {})", s("tag"), s("prev"), s("next")),
+        "cut-resumed" => {
+            let tag = ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
+            format!("{who} release{tag} resumed at {}", s("step"))
+        }
+        "cut-promoted" => format!(
+            "{who} release {} promoted main {:.7} -> {:.7}",
+            s("tag"),
+            s("prev_main"),
+            s("merge_sha")
+        ),
+        "cut-tagged" => format!("{who} release {} tagged at {:.7}", s("tag"), s("sha")),
+        "cut-done" => format!("{who} release {} done", s("tag")),
+        "cut-failed" => {
+            let tag = ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
+            format!(
+                "{who} release{tag} failed at {} ({}): {}",
+                s("step"),
+                s("code"),
+                s("reason")
+            )
+        }
+        "cut-aborted" => {
+            let tag = ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
+            format!("{who} release{tag} aborted: {}", s("reason"))
+        }
         k => match ev.str("reason") {
             Some(r) => format!("{who} {k}: {r}"),
             None => format!("{who} {k}"),
@@ -694,7 +732,7 @@ pub fn ends_asks(kind: &str) -> bool {
 pub fn went_on(kind: &str) -> bool {
     matches!(
         kind,
-        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared" | "design-review"
+        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared" | "design-review" | "cut-resumed"
     )
 }
 
@@ -1035,13 +1073,12 @@ const BACK: &[&str] = &["reverted", "land-fix", "fast-reverted", "watch-refix"];
 pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     for e in events {
         let Some(n) = e.issue else { continue };
-        let new = || IssueState {
+        let s = m.entry((e.fleet.clone(), n)).or_insert_with(|| IssueState {
             fleet: e.fleet.clone(),
             issue: n,
             state: "queued".into(),
             ..Default::default()
-        };
-        let s = m.entry((e.fleet.clone(), n)).or_insert_with(new);
+        });
         match (e.kind.as_str(), e.str("worktree")) {
             ("clean" | "clean-settled", Some(w)) => drop(s.worktrees.remove(w)),
             ("spawn", w) => s.worktrees.extend(w.or(e.str("agent")).map(String::from)),
@@ -1095,6 +1132,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                     (false, n) => format!("fix({n}{}){u}", s.form_mark()),
                 };
             }
+            "cut-started" | "cut-resumed" => fold_cut(s, e),
             "pr-adopted" => s.branch = e.str("branch").map(String::from),
             "verdict" => {
                 let sha = e.str("sha").unwrap_or_default();
@@ -1183,6 +1221,18 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     m
 }
 
+fn fold_cut(s: &mut IssueState, e: &Event) {
+    if e.kind == "cut-started" {
+        s.state = "bump".into();
+        s.branch = e.str("branch").map(String::from);
+        s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
+        (s.lane, s.check) = (None, None);
+    } else if e.str("step") == Some("bump-pr") {
+        s.state = "bump".into();
+        (s.lane, s.check) = (None, None);
+    }
+}
+
 /// Every state `fold` gives an issue (a round's `(n)`, `·f` and `+uN` aside), each with its ways out.
 pub const STATES: &[(&str, &[(&str, &str)])] = &[
     (
@@ -1221,6 +1271,20 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
                 "turn blocked, 3 done refusals at a head, or stalled past stall_minutes",
             ),
             ("queued", "lane killed, or repaired while blocked"),
+        ],
+    ),
+    (
+        "bump",
+        &[
+            (
+                "review(n)",
+                "bump PR CI green (or its fast tier, or no checks past ci_start_minutes), review spawned",
+            ),
+            (
+                "needs-human",
+                "bump PR CI red, conflicting, closed or missing: fix and run drover release resume",
+            ),
+            ("merged", "bump PR merged outside drover"),
         ],
     ),
     (

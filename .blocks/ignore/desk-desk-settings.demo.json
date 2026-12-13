@@ -1,0 +1,187 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-0-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-0",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-0-next-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-0-next",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-1-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-1",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-1-next-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-1-next",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-2-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-2",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-2-next-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-2-next",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-3-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-3",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-pipeline-stage-3-next-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-pipeline-stage-3-next",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-role-impl-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-role-impl",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-role-orchestrator-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-role-orchestrator",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-role-rev-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-role-rev",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/text#cfg-fleet-acme-api-role-sec-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-api/config#cfg-fleet-acme-api-role-sec",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-ios",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-ios/config#cfg-fleet-acme-ios",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-ios/text#cfg-fleet-acme-ios-role-impl-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-ios/config#cfg-fleet-acme-ios-role-impl",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-web",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-web/config#cfg-fleet-acme-web",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-web/text#cfg-fleet-acme-web-role-impl-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-web/config#cfg-fleet-acme-web-role-impl",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-web/text#cfg-fleet-acme-web-role-rev-head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-acme-web/config#cfg-fleet-acme-web-role-rev",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#settings/section#s-fleet-docs/config#cfg-fleet-docs",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

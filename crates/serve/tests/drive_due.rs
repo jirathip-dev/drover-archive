@@ -440,3 +440,184 @@ fn a_queued_issue_an_open_epic_or_a_running_lane_makes_the_pass_read_the_live_vi
         assert!(rows > 3_000, "{why}: the full pass reads the live view: {rows} rows");
     }
 }
+
+#[test]
+fn a_lane_progressing_refusal_waits_for_stall_minutes_not_every_tick() {
+    let dir = tmpdir("drive-due-progressing");
+    let mut c = ctx(&dir, &CONFIG.replace("stall_minutes = 30", "stall_minutes = 2"));
+    c.now = 1_000_000;
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let old = "b".repeat(40);
+    let head = "c".repeat(40);
+    let pr = json!({"number": 40, "state": "OPEN", "headRefName": "issue-12", "headRefOid": head, "baseRefName": "staging",
+        "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "labels": [], "title": "t", "body": "b",
+        "statusCheckRollup": [{"__typename": "CheckRun", "databaseId": 7, "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]});
+    let rev = "sendmeter-rev-12-r2";
+    let wt = c.worktrees.join("sendmeter/rev-12-r2");
+    std::fs::create_dir_all(&wt).unwrap();
+    let r = OnShed::new(
+        Fake::default()
+            .reply(&format!("git -C {} rev-parse HEAD", wt.display()), &head)
+            .reply("git -C", "")
+            .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+            .reply("gh api", &format!("{pr}\n")),
+    );
+    r.1.attach(&c);
+    r.1.lane(rev, "working", "/w/rev-12-r2");
+    let impl_ = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
+    append(
+        &c.state,
+        &Event::new(c.now - 600, "sendmeter", Some(12), "spawn", impl_.clone()),
+    )
+    .unwrap();
+    append(
+        &c.state,
+        &Event::new(
+            c.now - 500,
+            "sendmeter",
+            Some(12),
+            "pushed",
+            json!({"sha": "a".repeat(40)}),
+        ),
+    )
+    .unwrap();
+    let rev_sp = json!({"role": "rev", "stage": "rev", "check": true, "agent": "sendmeter-rev-12-r1"});
+    append(
+        &c.state,
+        &Event::new(c.now - 490, "sendmeter", Some(12), "spawn", rev_sp),
+    )
+    .unwrap();
+    let fail = json!({"verdict": "FAIL", "sha": "a".repeat(40), "stage": "rev", "loop": "rev", "body": "FAIL"});
+    append(
+        &c.state,
+        &Event::new(c.now - 400, "sendmeter", Some(12), "verdict", fail),
+    )
+    .unwrap();
+    let progress_at = c.now - 30;
+    let rev2 = json!({"role": "rev", "stage": "rev", "check": true, "agent": rev, "pane": rev, "workspace": "",
+        "worktree": wt, "branch": "rev-12-r2", "sha": old});
+    append(&c.state, &Event::new(progress_at, "sendmeter", Some(12), "spawn", rev2)).unwrap();
+    append(&c.state, &Event::new(c.now - 20, "sendmeter", Some(12), "spawn", impl_)).unwrap();
+    append(
+        &c.state,
+        &Event::new(c.now - 15, "sendmeter", Some(12), "pushed", json!({"sha": head})),
+    )
+    .unwrap();
+    append(
+        &c.state,
+        &Event::new(
+            c.now - 10,
+            "sendmeter",
+            Some(12),
+            "turn-end",
+            json!({"role": "impl", "state": "done", "sha": head}),
+        ),
+    )
+    .unwrap();
+
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    let ev = read(&c.state).unwrap();
+    assert!(
+        ev.iter()
+            .any(|e| e.kind == "driven" && e.str("code") == Some("LANE_PROGRESSING")),
+        "expected LANE_PROGRESSING refusal: {out}"
+    );
+    let rec = drover::db::get::<Record>(&c.state, "pass-sendmeter").unwrap().1;
+    assert_eq!(rec.wait, "LANE_PROGRESSING", "{rec:?}");
+    assert_eq!(rec.due, c.now + 120, "{rec:?}");
+
+    let passes = |state: &std::path::Path| {
+        read(state)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "drive-pass" && e.fleet == "sendmeter")
+            .count()
+    };
+    let mut settled = false;
+    for _ in 0..3 {
+        let before = passes(&c.state);
+        c.now += 15;
+        let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+        assert_eq!(code, 0, "{out}");
+        if passes(&c.state) == before {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "no 15s spin while lane is progressing");
+
+    let before = passes(&c.state);
+    c.now += 15;
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(passes(&c.state), before, "stays quiet on subsequent 15s ticks: {out}");
+
+    c.now = rec.due;
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        passes(&c.state),
+        before + 1,
+        "pass runs once stall_minutes expires: {out}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_spawn_backoff_refusal_waits_until_backoff_expires_not_every_tick() {
+    let dir = tmpdir("drive-due-backoff");
+    let mut c = ctx(&dir, CONFIG);
+    c.now = 1_000_000;
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let r = OnShed::new(Fake::default().reply("git -C", "").reply("gh api", ""));
+    r.1.attach(&c);
+    append(
+        &c.state,
+        &Event::new(
+            c.now - 10,
+            "sendmeter",
+            None,
+            "queue",
+            json!({"op": "add", "issues": [12]}),
+        ),
+    )
+    .unwrap();
+    let err_at = c.now - 5;
+    let d = json!({"step": "start", "role": "impl", "error": "boom", "head": serde_json::Value::Null});
+    append(&c.state, &Event::new(err_at, "sendmeter", Some(12), "spawn-error", d)).unwrap();
+
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    let rec = drover::db::get::<Record>(&c.state, "pass-sendmeter").unwrap().1;
+    let wait_secs = drover::config::Limits::default().fast_secs;
+    assert_eq!(rec.wait, "SPAWN_BACKOFF", "{rec:?}");
+    assert_eq!(rec.due, err_at + wait_secs, "{rec:?}");
+
+    let passes = |state: &std::path::Path| {
+        read(state)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "drive-pass" && e.fleet == "sendmeter")
+            .count()
+    };
+    let mut settled = false;
+    for _ in 0..3 {
+        let before = passes(&c.state);
+        c.now += 1;
+        let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+        assert_eq!(code, 0, "{out}");
+        if passes(&c.state) == before {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "no poll while backing off");
+
+    let before = passes(&c.state);
+    c.now = rec.due;
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(passes(&c.state), before + 1, "pass runs once backoff expires: {out}");
+    std::fs::remove_dir_all(&dir).ok();
+}

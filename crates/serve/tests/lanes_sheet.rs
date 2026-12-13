@@ -487,7 +487,23 @@ fn page_has_no_dash_placeholders() {
         "/screens/cards",
         "/screens/lanes/sendmeter-impl-12",
     ] {
-        text += &req(&s, "GET", p, "", &cookie, T);
+        let mut res = req(&s, "GET", p, "", &cookie, T);
+        if p.starts_with("/screens/lanes/") {
+            let mut v = json_of(&res);
+            let figures = v["blocks"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|b| b["id"] == "details")
+                .unwrap();
+            assert!(
+                figures.to_string().contains("\"—\""),
+                "a figure shed does not send is — (#2765): {figures}"
+            );
+            *figures = json!({});
+            res = v.to_string();
+        }
+        text += &res;
     }
     assert!(
         !text.contains(" - ") && !text.contains("\"-\"") && !text.contains(" · -") && !text.contains('—'),
@@ -702,7 +718,17 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
     let sheet = |agent: &str| json_of(&req(&s, "GET", &format!("/screens/lanes/{agent}"), "", &cookie, T));
     let lane = sheet("sendmeter-impl-12");
     let ids: Vec<&serde_json::Value> = lane["blocks"].as_array().unwrap().iter().map(|b| &b["id"]).collect();
-    assert_eq!(ids, [&json!("head"), &json!("transcript")], "{lane}");
+    assert_eq!(
+        ids,
+        [
+            &json!("head"),
+            &json!("details"),
+            &json!("transcript"),
+            &json!("verdict"),
+            &json!("brief")
+        ],
+        "{lane}"
+    );
     let lines = "impl · working · local · 12m\n\
         sendmeter #12 · PR #31 ✓ · issue-12 · :41983\n\
         claude · opus · high";
@@ -776,7 +802,7 @@ fn lane_rows_carry_the_chips_their_spawn_recorded() {
     assert!(by_name(&api, "sendmeter-rev-9-r1")["runs_on"].is_null());
     let cookie = paired(&s, &c);
     let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T));
-    let rows: Vec<String> = by_id(&sheet, "details-list").unwrap_or_else(|| panic!("{sheet}"))["rows"]
+    let rows: Vec<String> = by_id(&sheet, "config-rows").unwrap_or_else(|| panic!("{sheet}"))["rows"]
         .as_array()
         .unwrap()
         .iter()
@@ -793,7 +819,7 @@ fn lane_rows_carry_the_chips_their_spawn_recorded() {
     ];
     assert_eq!(rows, want);
     let old = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-rev-9-r1", "", &cookie, T));
-    assert!(by_id(&old, "details").is_none(), "{old}");
+    assert!(by_id(&old, "config").is_none(), "{old}");
 }
 
 fn by_name<'a>(v: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {

@@ -230,6 +230,7 @@ impl Server<'_> {
                         .unwrap_or_else(|| format!("/design/{}/{n}/{i}/{id}", f.name)),
                     alt: x.at("name").as_str().map(String::from),
                     caption: None,
+                    badge: None,
                 })
                 .collect();
             if !items.is_empty() {
@@ -366,6 +367,7 @@ fn check_blocks(i: usize, c: &PrCheck) -> Vec<k::Block> {
                 src: (*f).clone(),
                 alt: Some(name(f)),
                 caption: Some(name(f)),
+                badge: None,
             })
             .collect();
         b.push(k::Images::new(items).id(format!("check-{i}-shots")).block());
@@ -414,6 +416,7 @@ fn shot_blocks(i: usize, shots: &[PrShot]) -> Vec<k::Block> {
                     src: s.src.clone()?,
                     alt: Some(s.name.clone()),
                     caption: Some(s.name.clone()),
+                    badge: None,
                 })
             })
             .collect();

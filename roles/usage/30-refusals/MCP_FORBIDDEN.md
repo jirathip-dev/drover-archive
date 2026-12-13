@@ -1,1 +1,1 @@
-- MCP_FORBIDDEN: spawn/profiles sync: a role's `mcp` names a server matching `mcp_deny` (default `*prod*`)
+- MCP_FORBIDDEN: spawn/profiles sync: a role's `mcp` or the repo's `.agents/tools.toml` names a server matching `mcp_deny` (default `*prod*`)

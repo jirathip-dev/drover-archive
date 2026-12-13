@@ -2,13 +2,33 @@ use crate::config::{Account, Config};
 use crate::events::{emit, last_spawn, working, Json};
 use crate::runner::Runner;
 use crate::session::Session;
-use crate::shed::proto::{self, AccountState};
+use crate::shed::proto::flow::{account::State as AccountFlow, Flow};
+use crate::shed::proto::{self, Drift};
 use crate::Ctx;
 use crate::{gate::refused, Event};
 use anyhow::Result;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+
+/// Whether shed's account flow says `x` is signed in and not drifted.
+pub fn ready(x: &proto::Account) -> bool {
+    x.drift != Some(Drift::Drifted) && x.flow.as_ref().is_some_and(|f| f.state == AccountFlow::SignedIn)
+}
+
+fn set_flow(x: &mut proto::Account, state: AccountFlow) {
+    match &mut x.flow {
+        Some(f) => f.state = state,
+        None => {
+            x.flow = Some(Flow {
+                state,
+                since: 0,
+                row: String::new(),
+                stuck: None,
+            });
+        }
+    }
+}
 
 /// Why an ACP start on the main host cannot run on its account.
 #[derive(Clone, Debug, PartialEq)]
@@ -144,9 +164,7 @@ fn usage_hold(
         let x = mine.clone().find(|x| x.name == *n)?;
         return held(x).map(|why| held_on(x, why));
     }
-    let ready: Vec<_> = mine
-        .filter(|x| x.name != "default" && x.state == AccountState::Ready)
-        .collect();
+    let ready: Vec<_> = mine.filter(|x| x.name != "default" && ready(x)).collect();
     let each: Vec<_> = ready.iter().map(|x| Some((*x, held(x)?))).collect::<Option<_>>()?;
     let at = |why: &Why| match why {
         Why::Reserve(_, _, at) | Why::Extra(at) => at.unwrap_or(u64::MAX),
@@ -179,12 +197,12 @@ pub fn of(all: &[proto::Account], agent: &str, a: &Account) -> Option<Hold> {
             skipped,
         })
     };
-    let state = |x: &proto::Account| match x.state {
+    let state = |x: &proto::Account| match x.flow.as_ref().map(|f| f.state) {
         _ if !x.setup.is_empty() => Some(Why::Setup(x.setup.join(", "))),
-        AccountState::Ready => None,
-        AccountState::Limited => Some(Why::Limited(x.limited_until)),
-        AccountState::SignedOut => Some(Why::SignedOut),
-        AccountState::Drifted => Some(Why::Drifted),
+        _ if x.drift == Some(Drift::Drifted) => Some(Why::Drifted),
+        Some(AccountFlow::SignedIn) => None,
+        Some(AccountFlow::AtLimit | AccountFlow::Switched) => Some(Why::Limited(x.limited_until)),
+        Some(AccountFlow::SignedOut) | None => Some(Why::SignedOut),
     };
     if let Account::Named(n) = a {
         return match mine.clone().find(|x| x.name == *n) {
@@ -239,7 +257,7 @@ fn room(cfg: &Config, all: &[proto::Account], agent: &str, now: u64, events: &[E
     let allowed = allowed(events, now);
     let ready = all
         .iter()
-        .filter(|x| x.provider == agent && x.name != "default" && x.state == AccountState::Ready && x.setup.is_empty());
+        .filter(|x| x.provider == agent && x.name != "default" && ready(x) && x.setup.is_empty());
     let open = ready.filter(|x| usage(x, cfg.limits.usage_reserve_pct, now, &allowed).is_none());
     let used = |x: &proto::Account| windows(x, now).first().map_or(0, |w| w.used_pct);
     let best = open.min_by_key(|x| (!x.preferred, used(x)));
@@ -256,9 +274,9 @@ fn limits(events: &[Event], now: u64) -> BTreeMap<String, u64> {
 /// `all` with each login a lane hit the usage limit on (since the last `host-on`, until its reset) marked limited.
 pub fn limited(mut all: Vec<proto::Account>, events: &[Event], now: u64) -> Vec<proto::Account> {
     let hit = limits(events, now);
-    for x in all.iter_mut().filter(|x| x.state == AccountState::Ready) {
+    for x in all.iter_mut().filter(|x| ready(x)) {
         if let Some(until) = hit.get(&login(x)) {
-            x.state = AccountState::Limited;
+            set_flow(x, AccountFlow::AtLimit);
             x.limited_until = Some(*until);
         }
     }
@@ -286,7 +304,7 @@ fn seen_out(all: &[proto::Account], events: &[Event]) -> BTreeSet<String> {
         let at = e.str("account")?;
         let signed_in = (events.iter()).any(|s| s.kind == "setup" && s.str("name") == Some(at) && s.ts > e.ts);
         let checked = |x: &proto::Account| x.checked_at.is_some_and(|c| c > e.ts);
-        let ready = (all.iter()).any(|x| login(x) == at && x.state == AccountState::Ready && checked(x));
+        let ready = (all.iter()).any(|x| login(x) == at && ready(x) && checked(x));
         (!signed_in && !ready).then(|| at.to_string())
     })
     .collect()
@@ -296,7 +314,7 @@ fn seen_out(all: &[proto::Account], events: &[Event]) -> BTreeSet<String> {
 pub fn marked(mut all: Vec<proto::Account>, events: &[Event]) -> Vec<proto::Account> {
     let out = seen_out(&all, events);
     for x in all.iter_mut().filter(|x| out.contains(&login(x))) {
-        x.state = AccountState::SignedOut;
+        set_flow(x, AccountFlow::SignedOut);
     }
     all
 }
@@ -306,7 +324,7 @@ pub fn pick(all: &[proto::Account], events: &[Event], agent: &str, a: &Account) 
     let seen = seen_out(all, events);
     let all = marked(all.to_vec(), events);
     let ready = (all.iter())
-        .filter(|x| x.provider == agent && x.name != "default" && x.state == AccountState::Ready && x.setup.is_empty())
+        .filter(|x| x.provider == agent && x.name != "default" && ready(x) && x.setup.is_empty())
         .min_by_key(|x| !x.preferred)
         .map(|x| Account::Named(x.name.clone()));
     let mine = seen

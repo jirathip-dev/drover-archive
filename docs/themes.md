@@ -79,7 +79,10 @@ A scheme is the board's colours: one JSON file of every colour token the tabs us
 (`assets/schemes/`, compiled in; #1339, #2383): `github-dark` (the board before schemes, colour for colour), `solarized-dark`, `gruvbox`, `nord`,
 `dracula`, `paper` (light, for daylight), `farm` (night green and soil, wheat-gold controls, sky-blue links),
 `kitchen` (charcoal tile, copper controls, brass links, warm cream text), and #423's `garden-light` (linen, terracotta
-controls, sage-teal links) and `garden-dark` (moss and walnut, lamp-amber controls), and `farm-light` and `kitchen-light`. Your own go in
+controls, sage-teal links) and `garden-dark` (moss and walnut, lamp-amber controls), and `farm-light` and `kitchen-light`.
+The default look on the board, the phone page and /desk is blocks' Clean (`clean` / `neutral-pill`, #2873): pinned in
+`.blocks/guard.json` and written to `assets/theme/clean.json` by `blocks theme bump`, served as `clean-light` and
+`clean-dark`; drover keeps no copy of it. Your own go in
 `<config dir>/schemes/<name>.json` (letters, digits and `-`); one named like a built-in wins. serve parses each scheme
 as `blocks::theme::Scheme` and runs blocks' contrast gate on load: one that fails is not served (a built-in of that
 name stays) and `GET /api/v1/health`'s `schemes` names it with why. The Herd scene

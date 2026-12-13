@@ -122,12 +122,11 @@ fn waiting_names_the_card_or_the_load_never_a_question_mark() {
     };
     let c = stuck("never-started-waiting");
     let w = waiting(&c);
-    let card = "sendmeter #12 owner: needs-human: your card's [start lane]";
-    assert!(w.contains(card) && w.contains("→ drover extend sendmeter 12"), "{w}");
+    let row = "sendmeter #12 owner: no card: raise one · with the orchestrator";
+    assert!(w.contains(row) && w.contains("→ drover extend sendmeter 12"), "{w}");
     let u = used("used-rounds-waiting");
     let w = waiting(&u);
-    let card = "sendmeter #12 owner: needs-human: your card's [one more round]";
-    assert!(w.contains(card) && w.contains("→ drover extend sendmeter 12"), "{w}");
+    assert!(w.contains(row) && w.contains("→ drover extend sendmeter 12"), "{w}");
 
     assert_eq!(run(&c, &low_mem("4"), &["extend", "sendmeter", "12"]).0, 0);
     let w = waiting(&c);
@@ -138,20 +137,13 @@ fn waiting_names_the_card_or_the_load_never_a_question_mark() {
         "{}",
         waiting(&c)
     );
-    let legacy = stuck("never-started-legacy");
-    ev(
-        &legacy,
-        legacy.now,
-        "round-extended",
-        json!({"by": "owner", "spawn": false}),
-    );
-    assert_eq!(run(&legacy, &fake("4"), &["drive"]).0, 0);
-    let w = waiting(&legacy);
-    assert!(
-        w.contains("sendmeter #12 drive: next in the queue, held back: HOST_BUSY"),
-        "{w}"
-    );
+    let ext = stuck("never-started-extended");
+    ev(&ext, ext.now, "round-extended", json!({"by": "owner", "spawn": false}));
+    assert_eq!(run(&ext, &fake("4"), &["drive"]).0, 0);
+    let w = waiting(&ext);
+    let row = "sendmeter #12 drive: start the first lane: HOST_BUSY";
+    assert!(w.contains(row), "{w}");
     let calm = fake("1");
-    let (code, out) = run(&legacy, &calm, &["drive"]);
+    let (code, out) = run(&ext, &calm, &["drive"]);
     assert!(code == 0 && started("sendmeter-impl-12"), "{out}");
 }

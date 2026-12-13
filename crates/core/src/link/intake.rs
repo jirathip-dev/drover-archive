@@ -100,7 +100,7 @@ pub fn apply(ctx: &Ctx, cfg: &Config, host: &str, (got, live): (Result<Frame>, b
         };
         if let Some(v) = w.verdict.as_ref().filter(|v| !seen(&events, &lane, v.mtime)) {
             let first = v.text.split_whitespace().next().unwrap_or_default();
-            let head = w.head.as_ref().map(|h| h.0.as_str());
+            let head = crate::waiting::reviewed_head(&v.text).or(w.head.as_ref().map(|h| h.0.as_str()));
             let d = json!({"lane": lane, "head": head, "first": first, "mtime": v.mtime});
             append(
                 &ctx.state,

@@ -1,4 +1,5 @@
 {
+  "back": "Lanes",
   "blocks": [
     {
       "blocks": [
@@ -66,40 +67,97 @@
     {
       "blocks": [
         {
-          "id": "details-list",
+          "id": "figures",
+          "items": [
+            {
+              "label": "tok/s · last turn",
+              "value": "—"
+            },
+            {
+              "label": "tok/s · session",
+              "value": "—"
+            },
+            {
+              "label": "cache hit",
+              "value": "—"
+            },
+            {
+              "label": "context",
+              "value": "—"
+            },
+            {
+              "label": "turns",
+              "value": "—"
+            },
+            {
+              "label": "run time",
+              "value": "70s"
+            },
+            {
+              "label": "tokens in",
+              "value": "—"
+            },
+            {
+              "label": "tokens out",
+              "value": "—"
+            },
+            {
+              "label": "think",
+              "value": "—"
+            },
+            {
+              "label": "tool",
+              "value": "—"
+            },
+            {
+              "label": "wait",
+              "value": "—"
+            }
+          ],
+          "type": "stat"
+        }
+      ],
+      "header": "details",
+      "id": "details",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "config-rows",
           "rows": [
             {
-              "id": "d-agent",
+              "id": "cfg-agent",
               "title": "agent",
               "type": "row",
               "value": "claude-acp"
             },
             {
-              "id": "d-harness",
+              "id": "cfg-harness",
               "title": "harness",
               "type": "row",
               "value": "claude"
             },
             {
-              "id": "d-model",
+              "id": "cfg-model",
               "title": "model",
               "type": "row",
               "value": "opus"
             },
             {
-              "id": "d-effort",
+              "id": "cfg-effort",
               "title": "effort",
               "type": "row",
               "value": "xhigh"
             },
             {
-              "id": "d-profile",
+              "id": "cfg-profile",
               "title": "profile",
               "type": "row",
               "value": "fleet-impl"
             },
             {
-              "id": "d-shed-account",
+              "id": "cfg-shed-account",
               "title": "shed account",
               "type": "row",
               "value": "work"
@@ -108,9 +166,12 @@
           "type": "list"
         }
       ],
-      "footer": "as spawned: a later fleet.toml change reaches only new lanes",
-      "header": "details",
-      "id": "details",
+      "fold": {
+        "open": false
+      },
+      "footer": "a later fleet.toml change reaches only new lanes",
+      "header": "as spawned",
+      "id": "config",
       "type": "section"
     },
     {
@@ -145,10 +206,35 @@
       "header": "transcript",
       "id": "transcript",
       "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "verdict-none",
+          "markdown": "no verdict yet",
+          "type": "text"
+        }
+      ],
+      "header": "verdict · latest for #48",
+      "id": "verdict",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-none",
+          "markdown": "no stored brief: this lane was spawned before drover kept one",
+          "type": "text"
+        }
+      ],
+      "header": "brief",
+      "id": "brief",
+      "side": true,
+      "type": "section"
     }
   ],
-  "cancel": "Close",
   "id": "lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx",
   "title": "acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx",
-  "type": "sheet"
+  "type": "screen"
 }

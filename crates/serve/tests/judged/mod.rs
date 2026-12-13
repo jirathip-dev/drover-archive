@@ -37,7 +37,7 @@ fn log(c: &drover::Ctx) -> String {
 fn ready(b: &FakeShed) {
     b.lock()
         .accounts
-        .push(json!({"provider": "fake", "name": "work", "state": "ready"}));
+        .push(common::fake_shed::account("fake", "work", "signed_in"));
 }
 
 fn stamp(c: &drover::Ctx, verdict: &str) {
@@ -308,7 +308,10 @@ fn the_follower_tells_a_judged_lane_its_refusals_once_and_stops_one_that_acts_un
         .iter()
         .filter(|c| c.contains(" kick sendmeter 12 --why stop"))
         .count();
-    assert_eq!(kicks, 2, "each turn's end kicks drive: {calls:?}");
+    assert_eq!(
+        kicks, 0,
+        "turns that prompt the lane to continue do not kick drive: {calls:?}"
+    );
     assert!(
         !calls.iter().any(|c| c.contains("--why push")),
         "a refused push kicks nothing: {calls:?}"
@@ -349,6 +352,11 @@ fn a_judged_lanes_turn_end_after_drover_turn_kicks_nothing_more() {
         ev(1, json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
         ev(2, json!({"event": "turn", "prompt": "again"})),
         ev(3, json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
+        ev(4, json!({"event": "turn", "prompt": drover::hook::TURN_ASK})),
+        ev(
+            5,
+            json!({"event": "reply", "text": "still silent", "stop_reason": "end_turn"}),
+        ),
     ];
     let b = FakeShed::start(shed::proto::VERSION, events);
     let c = ctx(&tmpdir("acp-turned"), &judged_config(&b.sock));
@@ -365,13 +373,117 @@ fn a_judged_lanes_turn_end_after_drover_turn_kicks_nothing_more() {
     let r = OnShed(Fake::default().reply("git -C", ""), b);
     drover::session::stamp::intake(&c, &cfg, &r, &wire).unwrap();
     let calls = r.0.calls.borrow();
+    let sends = r.1.sent(lane);
+    assert_eq!(
+        sends,
+        [drover::hook::TURN_ASK],
+        "the turn line is sent once, never looped"
+    );
     let kicks = calls
         .iter()
         .filter(|c| c.contains(" kick sendmeter 12 --why stop"))
         .count();
     assert_eq!(
         kicks, 1,
-        "only the turn with no `drover turn` kicks at its end: {calls:?}"
+        "only the silent end after the turn line kicks drive: {calls:?}"
+    );
+}
+
+#[test]
+fn batched_turn_and_reply_after_turn_end_or_done_prompts_and_kicks_nothing() {
+    let lane = "sendmeter-impl-12";
+    let ev = |seq: u64, kind: Value| {
+        let mut e = json!({"seq": seq, "name": lane, "labels": lane_labels()});
+        e.as_object_mut().unwrap().extend(kind.as_object().unwrap().clone());
+        e
+    };
+    let events = vec![
+        ev(1, json!({"event": "turn", "prompt": "go"})),
+        ev(
+            2,
+            json!({"event": "approved", "option": "r", "by": "judge", "decision": "deny",
+            "reason": "drover: heavy slot busy"}),
+        ),
+        ev(3, json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
+        ev(4, json!({"event": "turn", "prompt": "fix round"})),
+        ev(
+            5,
+            json!({"event": "reply", "text": "forgot turn", "stop_reason": "end_turn"}),
+        ),
+    ];
+    let b = FakeShed::start(shed::proto::VERSION, events);
+    let c = ctx(&tmpdir("acp-batched-turn-end"), &judged_config(&b.sock));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let wt = c.state.parent().unwrap().join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    let sp = json!({"agent": lane, "pane": lane, "role": "impl", "worktree": wt, "guard": "judge", "acp": "fake-acp",
+        "version": "1.0.0", "runtime": "shed-acp"});
+    drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), "spawn", sp.clone())).unwrap();
+    drover::events::append(
+        &c.state,
+        &Event::new(
+            c.now,
+            "sendmeter",
+            Some(12),
+            "turn-end",
+            json!({"role": "impl", "state": "done"}),
+        ),
+    )
+    .unwrap();
+    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:12:impl"), "turn").unwrap();
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    b.lane(lane, "working", &wt.to_string_lossy());
+    let wire = b.shed().wire;
+    let r = OnShed(Fake::default().reply("git -C", ""), b);
+    drover::session::stamp::intake(&c, &cfg, &r, &wire).unwrap();
+    let calls = r.0.calls.borrow();
+    let sends = r.1.sent(lane);
+    assert_eq!(
+        sends,
+        [drover::hook::TURN_ASK],
+        "turn 1 had turn-end (no refusal or turn prompt); only unreported turn 2 gets the turn line"
+    );
+    assert_eq!(
+        calls.iter().filter(|c| c.contains("--why stop")).count(),
+        0,
+        "neither turn kicks stop: {calls:?}"
+    );
+
+    let b2 = FakeShed::start(
+        shed::proto::VERSION,
+        vec![
+            ev(1, json!({"event": "turn", "prompt": "go"})),
+            ev(2, json!({"event": "reply", "text": "dup", "stop_reason": "end_turn"})),
+        ],
+    );
+    let c2 = ctx(&tmpdir("acp-batched-dup"), &judged_config(&b2.sock));
+    std::fs::create_dir_all(c2.state.parent().unwrap()).unwrap();
+    let wt2 = c2.state.parent().unwrap().join("wt");
+    std::fs::create_dir_all(&wt2).unwrap();
+    let sp2 = json!({"agent": lane, "pane": lane, "role": "impl", "worktree": wt2, "guard": "judge", "acp": "fake-acp",
+        "version": "1.0.0", "runtime": "shed-acp"});
+    drover::events::append(&c2.state, &Event::new(c2.now, "sendmeter", Some(12), "spawn", sp2)).unwrap();
+    drover::events::append(
+        &c2.state,
+        &Event::new(
+            c2.now,
+            "sendmeter",
+            Some(12),
+            "closed-dup",
+            json!({"why": "already fixed", "dup": "#11"}),
+        ),
+    )
+    .unwrap();
+    let cfg2 = drover::config::Config::load(&c2.config).unwrap();
+    b2.lane(lane, "working", &wt2.to_string_lossy());
+    let wire2 = b2.shed().wire;
+    let r2 = OnShed(Fake::default().reply("git -C", ""), b2);
+    drover::session::stamp::intake(&c2, &cfg2, &r2, &wire2).unwrap();
+    assert!(r2.1.sent(lane).is_empty(), "closed-dup already ended the turn");
+    assert_eq!(
+        r2.0.calls.borrow().iter().filter(|c| c.contains("--why stop")).count(),
+        0,
+        "closed-dup kicks no stop"
     );
 }
 

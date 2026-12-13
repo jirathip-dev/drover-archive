@@ -239,9 +239,10 @@ fn make(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, p: Picks) -> Result<St
             format!("harness {h:?}: one of {:?}", providers::lane_names()),
         );
     }
-    let h = harness
-        .map(String::from)
-        .or_else(|| defaults(cfg, repo).ok().map(|r| r.1.harness));
+    let h = new_role(cfg, repo, p)
+        .ok()
+        .map(|r| r.1.harness)
+        .or_else(|| harness.map(String::from));
     let events = working(&ctx.state)?;
     let id = format!("t{}", events.iter().filter(|e| e.kind == "thread-new").count() + 1);
     let mut d = json!({"thread": id, "title": title, "harness": h});
@@ -754,8 +755,15 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Resu
     let own = format!("orchestrator-{id}");
     let agent = last.and_then(|s| s.str("agent")).unwrap_or(&own);
     let found = crate::session::get(r, agent)?;
-    if let Some(ended) = found.as_ref().filter(|a| a.status().is_none_or(|s| s == Status::Done)) {
-        let was = ended.status().map_or("exited", Status::word);
+    if let Some(ended) = found
+        .as_ref()
+        .filter(|a| a.status().is_none() || a.hollow() || (!a.acp && a.status() == Some(Status::Done)))
+    {
+        let was = if ended.hollow() {
+            "hollow"
+        } else {
+            ended.status().map_or("exited", Status::word)
+        };
         crate::session::transcript::archive(r, ctx, agent).ok();
         let w = r.shed().context(crate::config::NO_RUNTIME)?.wire;
         let target = json!(crate::shed::proto::Target { name: agent.into() });
@@ -870,18 +878,16 @@ pub fn role<'a>(cfg: &'a Config, repo: &str) -> Result<(&'a str, &'a Role)> {
     }
 }
 
-/// A fleet's default orchestrator: its impl role on `lane-orchestrator`, never its MCP, account or an ACP agent no lane harness runs.
+/// A fleet's default orchestrator: its impl role on `lane-orchestrator`, without its MCP.
 pub fn of_impl(r: &Role) -> Role {
     let mut o = Role {
         profile: Some("lane-orchestrator".into()),
-        account: None,
-        mcp: vec![],
+        mcp: Some(vec![]),
         default: true,
         ..r.clone()
     };
     if r.agent.as_deref().is_some_and(|a| providers::of_agent(a).is_none()) {
-        let first = providers::lane_names().first().copied().unwrap_or_default();
-        (o.harness, o.agent, o.model, o.effort) = (first.into(), None, None, None);
+        o.harness.clear();
     }
     o
 }
@@ -966,8 +972,8 @@ fn on_agent(cfg: &Config, fleet: &str, mut r: Role, a: Option<&str>) -> Role {
         r.agent = Some(a.into());
         r.model = None;
     }
-    if let Some(h) = crate::models::agent(cfg, fleet, &r).and_then(|a| providers::of_agent(&a)) {
-        r.harness = h.into();
+    if let Some(a) = crate::models::agent(cfg, fleet, &r) {
+        r.harness = providers::of_agent(&a).unwrap_or_default().into();
     }
     r
 }
@@ -1184,8 +1190,7 @@ fn start(
         lane: format!("{fleet}:-:orchestrator"),
         env: f.env.clone(),
         port: crate::spawn::lane_port(f.port_range.as_deref(), &format!("{fleet}/{agent}"), &[]),
-        mcp: crate::access::mcp_servers(cfg, f, &role)?,
-        mcp_file: dir.join(".mcp.lane.json"),
+        tools: crate::tools::for_role(cfg, fleet, "orchestrator", &role)?,
         title: crate::spawn::lane_title(&head, t.str("title").unwrap_or_default()),
         head,
         sandbox: None,
@@ -1242,7 +1247,7 @@ fn start(
     .map(|(k, v)| (k, v.to_string()));
     let b = term::Shed(crate::shed::Shed {
         wire,
-        acp: Some(aid),
+        acp: Some(aid.clone()),
         ..shed
     });
     let at_ms = crate::clock::now_ms();
@@ -1252,6 +1257,7 @@ fn start(
     let text = format!("{}\n\n{kick}\n\n{}", text.trim_end(), line.text);
     let kicked = b.kick_acp(r, &agent, (&text, &files), at_ms)?;
     let mut d = json!({"thread": id, "agent": agent, "pane": agent, "runtime": "shed-acp", "harness": p.harness,
+        "acp": aid, "vendor": vendor,
         "model": p.model, "effort": p.effort, "resumed": false,
         "confirmed": kicked.prompted(), "phase": kicked.word(), "first_token_ms": kicked.first_token, "account": p.account.as_ref().map(crate::config::Account::word)});
     if let Some(was) = replaced {
@@ -1483,9 +1489,7 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
             let events = working(&ctx.state)?;
             let runs = |x: &crate::shed::proto::Account| x.provider == h && a.account.as_deref() == Some(&x.name);
             let marked = crate::accounts::marked(ls.to_vec(), &events);
-            let off = marked
-                .iter()
-                .any(|x| runs(x) && x.state != crate::shed::proto::AccountState::Ready);
+            let off = marked.iter().any(|x| runs(x) && !crate::accounts::ready(x));
             let held = crate::accounts::of(&marked, &h, &acct)
                 .filter(|h| matches!(h.why, crate::accounts::Why::SignedOut | crate::accounts::Why::Drifted));
             if seen || off || held.is_some() {
@@ -1563,12 +1567,18 @@ pub fn account_moved(
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "thread-msg", d))
 }
 
+fn provider(s: &Event) -> Option<&str> {
+    ["vendor", "acp", "harness"]
+        .into_iter()
+        .find_map(|k| s.str(k).filter(|v| !v.is_empty()))
+}
+
 fn account(s: &Event) -> Option<(String, crate::config::Account)> {
     let a = match s.str("account")? {
         "auto" => crate::config::Account::Auto,
         n => crate::config::Account::Named(n.into()),
     };
-    Some((s.str("harness")?.into(), a))
+    Some((provider(s)?.into(), a))
 }
 
 fn signed_out(
@@ -1587,7 +1597,7 @@ fn signed_out(
         cfg,
         Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
     )?;
-    let h = s.str("harness").unwrap_or_default();
+    let h = provider(s).unwrap_or_default();
     let d = match to {
         Ok(to) => {
             let text = format!(
@@ -1675,8 +1685,58 @@ fn on_hold(
     refused("LOGIN_NEEDED", kept)
 }
 
-/// `check`: per thread, its rate-limited orchestrator's `out of usage` row, one `continue` at that row's reset time, and a `no reply yet` row for an owner message unanswered `orchestrator_reply_minutes`.
+fn answered(events: &[Event], id: &str, seq: u64) -> bool {
+    of(events, id).any(|e| {
+        e.seq > seq
+            && (matches!(
+                e.kind.as_str(),
+                "needs-decision" | "ask-owner" | "run-card" | "config-propose" | "secret-request" | "thread-handoff"
+            ) || (e.kind == "thread-msg" && e.str("from") == Some("orchestrator")))
+    })
+}
+
+fn nudged(events: &[Event], id: &str, seq: u64) -> bool {
+    of(events, id).any(|e| e.kind == "thread-nudge" && (e.seq > seq || e.val("msg").as_u64() == Some(seq)))
+}
+
+fn nudge(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (t, m): (&Event, &Event),
+    events: &[Event],
+    a: Option<&Session>,
+) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    let Some(a) =
+        a.filter(|a| !a.hollow() && !a.limit_hit() && matches!(a.status(), Some(Status::Done | Status::Idle)))
+    else {
+        return Ok(());
+    };
+    if pending(events, id).is_some() || answered(events, id, m.seq) || nudged(events, id, m.seq) {
+        return Ok(());
+    }
+    let text = format!(
+        "[{id}] system: your turn ended without posting to the thread. The owner reads only the thread, never your pane — send your reply with `drover thread reply {id} \"<text>\"`."
+    );
+    if crate::shed::prompt_with(r, &a.name, &text, &[]).is_ok() {
+        let d = json!({"thread": id, "agent": a.name, "msg": m.seq});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, &t.fleet, None, "thread-nudge", d).passive(),
+        )?;
+    }
+    Ok(())
+}
+
+/// `check`: per thread, its rate-limited orchestrator's `out of usage` row, one `continue` at that row's reset time, a one-shot silent-turn nudge, and a `no reply yet` row for an owner message unanswered `orchestrator_reply_minutes`.
 pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents: &[Session]) -> Result<()> {
+    let fresh = working(&ctx.state).ok();
+    let events = match fresh.as_deref() {
+        Some(f) if f.len() > events.len() => f,
+        _ => events,
+    };
     let all = std::cell::OnceCell::new();
     let ready = |h: &Event| {
         let Some((harness, acct)) = account(h) else {
@@ -1721,6 +1781,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         let Some(m) = of(events, id).rfind(|e| human(e)) else {
             continue;
         };
+        nudge(ctx, cfg, r, (t, m), events, a)?;
         if ctx.now < m.ts + cfg.limits.orchestrator_reply_minutes * 60 || since(events, id, m.seq, "noreply") {
             continue;
         }

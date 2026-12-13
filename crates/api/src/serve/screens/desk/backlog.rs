@@ -324,6 +324,14 @@ pub(super) fn move_sheet(c: &QueueCard, n: u64) -> Option<k::Block> {
     )
 }
 
+fn new_issue() -> k::Act {
+    k::Act {
+        label: "+ New issue".into(),
+        tap: Some(crate::serve::kit::open(super::write::NEW)),
+        ..k::Act::default()
+    }
+}
+
 fn screen(id: &str, title: &str, blocks: Vec<k::Block>, q: &Q) -> k::Block {
     let path = if title == "Projects" { PROJECTS } else { PATH };
     let kept: Vec<String> = (q.iter())
@@ -340,7 +348,7 @@ fn screen(id: &str, title: &str, blocks: Vec<k::Block>, q: &Q) -> k::Block {
         .id(id)
         .title(title)
         .stream(stream.trim_end_matches('?'))
-        .actions(vec![drive])
+        .actions(vec![new_issue(), drive])
         .blocks(blocks)
         .block()
 }

@@ -1,0 +1,1 @@
+- PROMOTE_GUARD: release (#2897): the local bare forge `pre-receive` hook rejected promoting `main`; no tag was created; fix the guard condition and rerun `drover release <fleet> resume` (or owner `drover release <fleet> resume --force --reason "<why>"`)

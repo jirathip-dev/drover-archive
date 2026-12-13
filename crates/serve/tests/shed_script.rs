@@ -37,7 +37,12 @@ fn pass(no_script: bool) -> (Vec<String>, Host) {
         b.set(&agent, |t| t["events"] = said);
         if crashed(n) {
             b.set(&agent, |t| {
-                (t["state"], t["exit"], t["reported"]) = (json!("exited"), json!(1), json!({"state": "working"}));
+                (t["state"], t["flow"], t["exit"], t["reported"]) = (
+                    json!("exited"),
+                    common::fake_shed::flow("exited"),
+                    json!(1),
+                    json!({"state": "working"}),
+                );
             });
         }
     }

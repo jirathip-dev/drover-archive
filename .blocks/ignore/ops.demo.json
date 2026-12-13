@@ -1,0 +1,62 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/chips#fleet",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-advisory",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-cleanup",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-deps",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-flaky",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-gatekeeper",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-hotspots",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-integration",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-lesson",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-nightly",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-prune",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-triage",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

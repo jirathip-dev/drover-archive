@@ -144,7 +144,11 @@ unpark?: string | null, runtime: string, host: string, where: string,
 /**
  * #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
  */
-runs_on?: RunsOn | null, };
+runs_on?: RunsOn | null, 
+/**
+ * #2089 / #2090: what shed reports of its ACP session's use; none before its first report.
+ */
+usage?: LaneUsage | null, };
 
 /**
  * Lane `name`'s workspace root, and its worktree's uncommitted files and unpushed commits.
@@ -160,6 +164,11 @@ export type LaneNow = { title: string, w?: string | null, n?: string | null, t?:
  * A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.
  */
 export type RunsOn = { agent?: string | null, harness?: string | null, model?: string | null, effort?: string | null, profile?: string | null, host?: string | null, account?: string | null, };
+
+/**
+ * A lane's figures: the last turn's and the session's output tok/s, cache hit %, context used and size, turns, run time, tokens in and out, and think, tool and wait time; a figure shed does not report is absent.
+ */
+export type LaneUsage = { output_rate?: number | null, session_rate?: number | null, cache_pct?: number | null, context_used?: number | null, context_size?: number | null, turns?: number | null, run_secs?: number | null, tokens_in?: number | null, tokens_out?: number | null, think_secs?: number | null, tool_secs?: number | null, wait_secs?: number | null, };
 
 /**
  * API v1's `shed` entry: a session no lane or conductor names, or (`error` alone) its host's shed failing.
@@ -577,6 +586,51 @@ export type DiffHunk = { at: string, old?: number | null, new?: number | null, l
 export type CommitView = { fleet: string, sha: string, subject: string, files?: Array<FileDiff> | null, };
 
 /**
+ * API v1's `code/<fleet>/tree?ref=&path=`: the tree at `ref` (its commit `sha` and time `t`, `files` its file count), each folder on `path` open, its `rows` in the order drawn.
+ */
+export type CodeTree = { fleet: string, ref: string, sha: string, t: number, path: string, files: number, rows: Array<CodeEntry>, };
+
+/**
+ * A tree row: `kind` `dir` or `file`, a file's `size` in bytes and `too_big` over 1 MB, `depth` its folders above, `open` an open folder.
+ */
+export type CodeEntry = { path: string, name: string, kind: string, size: number, too_big: boolean, depth: number, open: boolean, };
+
+/**
+ * API v1's `code/<fleet>/file?ref=&path=`: a file at `ref`: its `size`, `text` (none when `binary` or `too_big`, over 1 MB) and `last`, the last commit that changed it.
+ */
+export type CodeFile = { fleet: string, ref: string, sha: string, path: string, size: number, binary: boolean, too_big: boolean, text?: string | null, last?: CodeCommit | null, };
+
+/**
+ * A commit: `sha`, `subject`, `author`, commit time `t`, and the `issue` and `pr` its subject names (`(#issue) (#pr)`).
+ */
+export type CodeCommit = { sha: string, subject: string, author: string, t: number, issue?: number | null, pr?: number | null, };
+
+/**
+ * API v1's `code/<fleet>/log?ref=&path=&skip=`: 50 commits of `ref` (that changed `path`, when given) newest first; `more` the next page's `skip`.
+ */
+export type CodeLog = { fleet: string, ref: string, sha: string, path: string, commits: Array<CodeCommit>, more?: number | null, };
+
+/**
+ * API v1's `code/<fleet>/commit/<sha>`: a commit, its whole `message` and the `files` it changed against its first parent.
+ */
+export type CodeShow = { fleet: string, commit: CodeCommit, message: string, files: Array<CodeChange>, };
+
+/**
+ * A changed file: lines added and deleted, none for a binary file.
+ */
+export type CodeChange = { path: string, adds?: number | null, dels?: number | null, };
+
+/**
+ * API v1's `code/<fleet>/branches`: origin's branches (each `ahead`/`behind` the `integration` branch, and the `issue` and its `state` for an `issue-<n>` branch) and tags, with their head `sha` and time `t`.
+ */
+export type CodeBranches = { fleet: string, integration: string, branches: Array<CodeBranch>, tags: Array<CodeBranch>, };
+
+/**
+ * A branch or tag of `code/<fleet>/branches`.
+ */
+export type CodeBranch = { name: string, sha: string, t: number, ahead?: number | null, behind?: number | null, issue?: number | null, state?: string | null, };
+
+/**
  * API v1's `issues?view=&fleet=&q=&after=`: the saved view's rows, a page at a time (`more` the next page's query), and each view's count.
  */
 export type Issues = { now: number, view: string, counts: { [key in string]: number }, rows: Array<IssueRow>, more?: string | null, };
@@ -687,7 +741,11 @@ export type ConfigField = { path: string, kind: string, value: JsonValue, allowe
 /**
  * `config-check` and `config-edit`'s body: raw TOML, field edits, a fleet added or removed, at `hash`.
  */
-export type ConfigChange = { hash: string, text?: string | null, set: Array<ConfigSet>, add?: NewFleet | null, remove?: string | null, confirm: boolean, };
+export type ConfigChange = { hash: string, text?: string | null, set: Array<ConfigSet>, add?: NewFleet | null, remove?: string | null, confirm: boolean, 
+/**
+ * Dotted keys to delete, back to their built-in default.
+ */
+unset: Array<string>, };
 
 export type ConfigSet = { path: string, value: JsonValue, };
 
@@ -782,20 +840,8 @@ roots: Array<HostRoot>, };
 export type HostRoot = { path: string, state: string, free_gb?: number | null, };
 
 /**
- * One row a minute per host in `<state dir>/host-history.jsonl`, written by the fast step; 24 h kept.
+ * One minute of a host from `machine.stats` history, its lanes counted from drover's log.
  */
-export type HostRow = { ts: number, host: string, cpu_idle?: number | null, pressure?: number | null, swap_out?: number | null, mem_free_gb?: number | null, disk_free_gb?: number | null, lanes: number, 
-/**
- * Percent of one core drover's own processes used, on the main host only.
- */
-own_cpu?: number | null, 
-/**
- * `own_cpu` by subcommand (`drive`, `serve`, …), each in percent of one core.
- */
-own_procs: { [key in string]: number }, 
-/**
- * MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
- */
-procs?: [number, number, number, number, number] | null, };
+export type HostRow = { ts: number, host: string, cpu_idle?: number | null, pressure?: number | null, swap_out?: number | null, mem_free_gb?: number | null, disk_free_gb?: number | null, lanes: number, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;

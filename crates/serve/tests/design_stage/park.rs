@@ -72,7 +72,7 @@ fn an_architect_spawn_takes_a_needs_human_issue_to_its_stage_and_closes_the_card
     let r = fake();
     blocked_impl(&c, &sh, &r);
     let (_, w) = run(&c, &r, &["waiting", "sendmeter"]);
-    assert!(w.contains(said(&c, "needs-human", "no card: raise one")), "{w}");
+    assert!(w.contains("no card: raise one"), "{w}");
     ok(&c, &r, &["spawn", "sendmeter", "12", "architect", "--supersede"]);
     assert_eq!(state(&c), "design");
     let s = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];

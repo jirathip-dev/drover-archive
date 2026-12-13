@@ -153,9 +153,6 @@ pub trait Provider: Sync {
     fn ready(&self, _ctx: &Ctx, _r: &dyn Runner, _p: &Plan) -> Result<()> {
         Ok(())
     }
-    fn prepare(&self, _ctx: &Ctx, _on: &dyn crate::runner::Runner, _p: &Plan) -> Result<()> {
-        Ok(())
-    }
     fn takes_model(&self) -> bool {
         false
     }

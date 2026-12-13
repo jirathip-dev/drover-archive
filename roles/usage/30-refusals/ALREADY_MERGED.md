@@ -1,0 +1,1 @@
+- ALREADY_MERGED: release (#2897): the bump PR is already merged on the integration branch and cannot be aborted; finish with `drover release <fleet> resume`

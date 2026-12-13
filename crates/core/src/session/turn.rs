@@ -16,8 +16,10 @@ pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &crate::shed::
     let lane = format!("{}:{issue}:{role}", sp.fleet);
     let name = e.name.as_str();
     match &e.kind {
-        EventKind::Turn { .. } => {
-            std::fs::write(crate::hook::turn_mark(&ctx.state, &lane), "prompt").ok();
+        EventKind::Turn { prompt, .. } => {
+            if prompt != crate::hook::TURN_ASK {
+                std::fs::write(crate::hook::turn_mark(&ctx.state, &lane), "prompt").ok();
+            }
             pulse::update(ctx, name, |p| {
                 if let Some(p) = p {
                     (p.asked, p.refused, p.unasked) = (vec![], vec![], None);
@@ -84,6 +86,24 @@ pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &crate::shed::
     Ok(())
 }
 
+fn reported(ctx: &Ctx, sp: &Event, builds: bool) -> Result<Option<u64>> {
+    let Some(issue) = sp.issue else { return Ok(None) };
+    let role = sp.str("role");
+    let kinds = ["turn-end", "closed-dup", "fix-done", "verdict"];
+    let events = crate::events::issue(&ctx.state, (&sp.fleet, issue), &kinds)?;
+    Ok(events
+        .iter()
+        .rev()
+        .filter(|e| e.seq > sp.seq)
+        .find(|e| match e.kind.as_str() {
+            "turn-end" => e.str("role") == role,
+            "closed-dup" | "fix-done" => true,
+            "verdict" => !builds && e.str("file").is_some(),
+            _ => false,
+        })
+        .map(|e| e.seq))
+}
+
 fn ended(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, (name, lane): (&str, &str)) -> Result<()> {
     let p = pulse::of(ctx, name).unwrap_or_default();
     let ev =
@@ -95,8 +115,12 @@ fn ended(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, (name, lane): (&st
     let mark = crate::hook::turn_mark(&ctx.state, lane);
     let seen = std::fs::read_to_string(&mark).unwrap_or_default();
     let builds = crate::hook::lane_rules(ctx, lane).is_ok_and(|r| r.builds);
-    let text = if new.is_empty() {
-        (builds && !matches!(seen.as_str(), "turn" | "asked")).then(|| {
+    let last_rep = reported(ctx, sp, builds)?;
+    let turned = seen == "turn" || last_rep.is_some_and(|s| p.turn_seq.is_none_or(|was| s > was));
+    let text = if turned {
+        None
+    } else if new.is_empty() {
+        (builds && seen != "asked").then(|| {
             std::fs::write(&mark, "asked").ok();
             crate::hook::TURN_ASK.to_string()
         })
@@ -107,14 +131,17 @@ fn ended(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, (name, lane): (&st
     };
     pulse::update(ctx, name, |q| {
         if let Some(q) = q {
-            q.told.extend(new.iter().cloned());
+            if turned {
+                q.turn_seq = last_rep.or(q.turn_seq);
+            } else {
+                q.told.extend(new.iter().cloned());
+            }
             (q.asked, q.refused, q.unasked) = (vec![], vec![], None);
         }
     })?;
     if let Some(t) = text {
         crate::shed::prompt(r, name, &t)?;
-    }
-    if let Some(issue) = sp.issue.filter(|_| seen != "turn") {
+    } else if let Some(issue) = sp.issue.filter(|_| !turned) {
         crate::drive::kick_once(ctx, r, (&sp.fleet, issue), "stop", None);
     }
     Ok(())

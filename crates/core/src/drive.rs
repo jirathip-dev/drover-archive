@@ -590,8 +590,8 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         )?;
     }
     let events = working(&ctx.state)?;
-    if let Err(e) = crate::hosts::sample(ctx, cfg, r, &events) {
-        writeln!(out, "host history: {e:#}")?;
+    if let Err(e) = crate::check::cost::sample(ctx, r) {
+        writeln!(out, "own cpu: {e:#}")?;
     }
     if let Some(b) = r.shed() {
         let res = crate::session::stamp::intake(ctx, cfg, r, &b.wire);
@@ -1072,25 +1072,22 @@ fn escalate(
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "needs-human", d))
 }
 
+pub(crate) const TOLD_DONE: &str =
+    "drover: you reported `done`, but nothing new is pushed at the PR head (or there is no \
+    PR). Push and open the PR, then `drover turn done`; or `drover turn blocked --why <reason>`.";
+pub(crate) const TOLD_ASK: &str =
+    "drover: you reported `need-input`, but filed no `drover ask`: no card reaches the owner. \
+    Ask with `drover ask <fleet> <issue> …`, then `drover turn need-input`; or `drover turn blocked \
+    --why <reason>`.";
+pub(crate) const TOLD_GO_ON: &str = "drover: continue the task; end the turn with `drover turn …`.";
+
 fn turn_prompt(what: &str) -> Option<(&'static str, &'static str)> {
     if what == waiting::TURN_NUDGE {
-        Some((
-            "done",
-            "drover: you reported `done`, but nothing new is pushed at the PR head (or there is no \
-            PR). Push and open the PR, then `drover turn done`; or `drover turn blocked --why <reason>`.",
-        ))
+        Some(("done", TOLD_DONE))
     } else if what.ends_with(waiting::TURN_ASK) {
-        Some((
-            "need-input",
-            "drover: you reported `need-input`, but filed no `drover ask`: no card reaches the owner. \
-            Ask with `drover ask <fleet> <issue> …`, then `drover turn need-input`; or `drover turn blocked \
-            --why <reason>`.",
-        ))
+        Some(("need-input", TOLD_ASK))
     } else if what == waiting::TURN_GO_ON {
-        Some((
-            "working",
-            "drover: continue the task; end the turn with `drover turn …`.",
-        ))
+        Some(("working", TOLD_GO_ON))
     } else {
         None
     }
@@ -1191,8 +1188,7 @@ fn pass(
             undriven::skip(s.issue, format!("skipped: {lock} is held{by}"));
             continue;
         }
-        let mut pr = gh::cached_pr(ctx, fleet, s.issue);
-        crate::land::mark(ctx, Some(r), f, (fleet, s.issue), &events, &mut pr);
+        let pr = pass::side(ctx, cfg, r, out, &events, s)?;
         let cancel = gh::cancelled(ctx, cfg, r, out, (fleet, s.issue), &events, &pr)?;
         let ci = if cancel {
             "failed"
@@ -1201,12 +1197,6 @@ fn pass(
         };
         let gone = gh::missing(ctx, None, cfg, (fleet, s.issue), &events, &pr).filter(|m| w.what.contains(m));
         let n = s.issue.to_string();
-        if pr.at("state") == "OPEN" && !queue::serials(&events, f, fleet).is_empty() {
-            serial(ctx, cfg, r, out, (fleet, s), &pr)?;
-        }
-        if let Err(e) = crate::gate::sync_label(ctx, cfg, r, out, s, &pr) {
-            writeln!(out, "{fleet} #{n} label: {e:#}")?;
-        }
         if crate::gate::ready_draft(ctx, cfg, r, out, s, &pr)? && merge(w) {
             continue;
         }
@@ -1219,7 +1209,9 @@ fn pass(
             pickup::Picked::No => None,
         };
         let w = fetched.as_ref().unwrap_or(w);
-        if let Some(e) = crate::events::last_at(&working(&ctx.state)?, "auto-updated", (fleet, s.issue), ctx.now) {
+        let now = working(&ctx.state)?;
+        let auto = crate::events::last_at(&now, "auto-updated", (fleet, s.issue), ctx.now);
+        if let Some(e) = auto.filter(|e| e.val("carried").is_null()) {
             let to = e.str("to").unwrap_or_default();
             writeln!(out, "{fleet} #{n} ready (CI pending at {to:.7})")?;
         } else if job::planned(ctx, cfg, r, out, (s, w), &events)? {
@@ -1247,6 +1239,8 @@ fn pass(
                 "{fleet} #{n} turn {state}: {}",
                 if sent { "prompted" } else { "not sent" }
             )?;
+            let a = json!({"issue": s.issue, "step": "nudge", "outcome": if sent { "ok" } else { "waiting" }, "code": null, "why": text});
+            ACTS.with_borrow_mut(|m| m.entry(fleet.into()).or_default().push(a));
             let d = json!({"agent": w.lane, "state": state, "sent": sent});
             append(
                 &ctx.state,
@@ -1332,14 +1326,11 @@ fn pass(
             if step == "fix" && fix::prompted(ctx, cfg, (r, out), (&events, &agents), (s, arg(3)))? {
                 continue;
             }
-            CAUSE.set(Some(w.what.clone()));
-            let mut code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &args)?;
+            let at = (s, w, &pr);
+            let mut code = stale::run(ctx, cfg, (r, out), (&events, &agents), at, (step, &args))?;
             if arg(0) == "spawn" && crate::starts::stops(code) {
                 spawns_held = spawns_held.or(code);
             }
-            pickup::after(ctx, out, &events, (w, step), code)?;
-            let at = (s, w, &pr);
-            code = stale::retry(ctx, cfg, (r, out), (&events, &agents), at, (step, &args, code))?;
             if let Some(((hash, _), c)) = repro.zip(code.filter(|c| REV_FIXES.contains(c))) {
                 repro_refused(
                     ctx,
@@ -1425,13 +1416,21 @@ fn pass(
     if !updated {
         catch_up(ctx, cfg, r, out, fleet)?;
     }
+    post_pass(ctx, cfg, r, out, fleet);
+    Ok(())
+}
+
+fn post_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
     failed(ext_closed(ctx, cfg, r, out, fleet), out, fleet, "blockers");
     if KICK.get().is_none() {
-        if let Err(e) = crate::land::watch(ctx, cfg, r, out, fleet) {
-            writeln!(out, "{fleet} land: {e:#}")?;
-        }
+        failed(crate::land::watch(ctx, cfg, r, out, fleet), out, fleet, "land");
+        failed(
+            crate::cut::promote::advance(ctx, cfg, r, out, fleet),
+            out,
+            fleet,
+            "release",
+        );
     }
-    Ok(())
 }
 
 fn no_proof(
@@ -1633,6 +1632,19 @@ pub(crate) fn update_lane(
     fleet: &str,
     issue: u64,
 ) -> Result<Code> {
+    if crate::cut::state::is_bump_issue(ev, fleet, issue) {
+        crate::cut::promote::on_bump_fail(
+            ctx,
+            cfg,
+            r,
+            out,
+            fleet,
+            issue,
+            "CONFLICT",
+            "bump PR conflicts with integration branch",
+        )?;
+        return Ok(None);
+    }
     let p = cfg.fleet(fleet)?.flow();
     let b = p
         .next(p.gate(), "conflict")
@@ -1955,8 +1967,10 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
         crate::pending::stuck(ctx, cfg, out, ev, (fleet, n, step), (k, why.unwrap_or_default()))?;
     }
     let polled = |k: &&str| matches!(crate::flow::table::class(k), "held" | "failed");
-    if let Some(k) = code.filter(polled) {
-        crate::clock::due(due_at.unwrap_or(ctx.now), k);
+    if let Some((at, k)) = due_at.zip(code) {
+        crate::clock::due(at, k);
+    } else if let Some(k) = code.filter(polled) {
+        crate::clock::due(ctx.now, k);
     }
     ACTS.with_borrow_mut(|a| {
         a.entry(fleet.into()).or_default().push(

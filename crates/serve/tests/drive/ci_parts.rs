@@ -68,7 +68,10 @@ fn a_different_red_part_each_fix_round_is_progress_and_the_same_part_twice_is_st
         &["waiting", "sendmeter"],
     );
     assert_eq!(code, 0, "{line}");
-    assert!(line.contains(why), "waiting names the part: {line}");
+    assert!(
+        line.contains("#12 owner: no card: raise one"),
+        "the card goes to the thread first: {line}"
+    );
 
     let (code, out) = run(
         &at(&c, 500),

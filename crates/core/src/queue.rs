@@ -402,9 +402,9 @@ pub fn occupies(events: &[Event], st: &States, s: &IssueState) -> bool {
     in_flight(&s.state) && !stuck(events, st, s)
 }
 
-/// In flight: a live impl/fix lane, or at review/ready.
+/// In flight: a live impl/fix lane, a release bump PR, or at review/ready.
 pub fn in_flight(state: &str) -> bool {
-    state == "impl" || state.starts_with("fix") || state.starts_with("review") || state == "ready"
+    state == "impl" || state == "bump" || state.starts_with("fix") || state.starts_with("review") || state == "ready"
 }
 
 /// `n` waits for a slot in group `g`: its last `serial-held` / `serial-slot` there is a hold.
@@ -672,7 +672,14 @@ pub fn skipped(
     slots: &str,
 ) -> Option<(String, String)> {
     let f = cfg.and_then(|c| c.fleet.get(fleet));
-    let s = |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
+    let held = |e: &Event| {
+        e.kind == "row-held"
+            && e.data.get("shadow").is_none()
+            && e.str("row").is_some_and(|r| r.starts_with("issue/queued/"))
+    };
+    let s = |e: &&Event| {
+        e.fleet == fleet && e.issue == Some(n) && (e.kind == "driven" && e.str("step") == Some("start") || held(e))
+    };
     if let Some(q) = quiet(events, st, fleet, (n, ctx)).filter(|_| state(st, fleet, n) == "queued") {
         return Some(q);
     }
@@ -692,7 +699,7 @@ pub fn skipped(
         .iter()
         .rev()
         .find(s)
-        .filter(|e| now < e.ts + 3600 && e.ts >= is.last_ts)?;
+        .filter(|e| (now < e.ts + 3600 || held(e)) && e.ts >= is.last_ts)?;
     let (code, q) = (e.str("code")?, replay(events, fleet));
     let gs = f.map_or(vec![], |f| groups(&q, events, f, fleet, n));
     if let (Some(f), "SERIAL_BUSY") = (f, code) {

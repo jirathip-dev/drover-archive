@@ -156,6 +156,16 @@ fn ok_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<Str
     ok(r, op, &[&["-C", d.as_ref()][..], a].concat())
 }
 
+fn ok_in_stdin(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], input: &str) -> Result<String, GitError> {
+    let d = dir.to_string_lossy();
+    let args = [&["-C", d.as_ref()][..], a].concat();
+    let o = timed(op, || r.run_in(GIT, &argv(&args), input)).map_err(|err| GitError::Start { op, err })?;
+    if o.code != 0 {
+        return Err(failed(op, &args, &o));
+    }
+    Ok(o.stdout)
+}
+
 fn failed_args(op: &'static str, args: &[String], o: &Out) -> GitError {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     failed(op, &a, o)
@@ -320,6 +330,55 @@ pub(crate) fn added_since(
     Ok(all)
 }
 
+pub(crate) struct AddedBlob {
+    pub(crate) path: String,
+    pub(crate) oid: Option<Oid>,
+}
+
+pub(crate) fn added_blobs(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Vec<AddedBlob>, GitError> {
+    let range = format!("{base}...{head}");
+    let a = [
+        "diff",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--diff-filter=A",
+        "--no-abbrev",
+        &range,
+    ];
+    let out = ok_in(r, "added-blobs", dir, &a)?;
+    let mut parts = out.split('\0');
+    let mut all = vec![];
+    while let (Some(meta), Some(path)) = (parts.next(), parts.next()) {
+        if meta.is_empty() || path.is_empty() {
+            continue;
+        }
+        let mut cols = meta.trim_start_matches(':').split_whitespace();
+        let (_old_mode, new_mode, _old_oid, new_oid) = (cols.next(), cols.next(), cols.next(), cols.next());
+        let oid = new_mode
+            .filter(|m| *m != "160000")
+            .and_then(|_| new_oid.and_then(Oid::parse));
+        all.push(AddedBlob { path: path.into(), oid });
+    }
+    Ok(all)
+}
+
+pub(crate) fn blob_sizes(r: &dyn Runner, dir: &Path, oids: &[&str]) -> Result<Vec<Option<u64>>, GitError> {
+    if oids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut input = oids.join("\n");
+    input.push('\n');
+    let out = ok_in_stdin(
+        r,
+        "blob-sizes",
+        dir,
+        &["cat-file", "--batch-check=%(objectsize)"],
+        &input,
+    )?;
+    Ok(out.lines().map(|l| l.trim().parse::<u64>().ok()).collect())
+}
+
 pub(crate) fn added_by_commits(
     r: &dyn Runner,
     dir: &Path,
@@ -412,6 +471,12 @@ pub(crate) fn clone_branch(r: &dyn Runner, src: &Path, dst: &Path, branch: &str)
     ok(r, "clone-branch", &a).map(drop)
 }
 
+pub(crate) fn clone_no_checkout(r: &dyn Runner, src: &Path, dst: &Path) -> Result<(), GitError> {
+    let (s, d) = (src.to_string_lossy(), dst.to_string_lossy());
+    let a = ["clone", "-q", "--no-tags", "--no-checkout", s.as_ref(), d.as_ref()];
+    ok(r, "clone-no-checkout", &a).map(drop)
+}
+
 /// `refspec` fetched from `remote` into `FETCH_HEAD`.
 pub fn fetch(r: &dyn Runner, dir: &Path, remote: &str, refspec: &str) -> Result<(), GitError> {
     ok_in(r, "fetch", dir, &["fetch", "-q", remote, refspec]).map(drop)
@@ -492,6 +557,77 @@ pub(crate) fn merge_commit(
 pub(crate) fn push_head(r: &dyn Runner, dir: &Path, remote: &str, branch: &str) -> Result<(), GitError> {
     let to = format!("HEAD:refs/heads/{branch}");
     ok_in(r, "push-head", dir, &["push", "-q", remote, &to]).map(drop)
+}
+
+pub(crate) fn push_main(
+    r: &dyn Runner,
+    dir: &Path,
+    target: &str,
+    sha: &str,
+    option: Option<&str>,
+) -> Result<(), GitError> {
+    let spec = format!("{sha}:refs/heads/main");
+    let mut a = vec!["push", "-q"];
+    if let Some(o) = option {
+        if target != "origin"
+            && !config_get(r, dir, "receive.advertisePushOptions").is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            a.push("--receive-pack=git -c receive.advertisePushOptions=true receive-pack");
+        }
+        a.extend(["-o", o]);
+    }
+    a.extend([target, &spec]);
+    ok_in(r, "push-main", dir, &a).map(drop)
+}
+
+pub(crate) fn push_delete_branch(r: &dyn Runner, dir: &Path, target: &str, branch: &str) -> Result<(), GitError> {
+    let spec = format!(":refs/heads/{branch}");
+    ok_in(r, "push-delete-branch", dir, &["push", "-q", target, &spec]).map(drop)
+}
+
+pub(crate) fn stage_all(r: &dyn Runner, dir: &Path) -> Result<(), GitError> {
+    ok_in(r, "stage-all", dir, &["add", "-A"]).map(drop)
+}
+
+pub(crate) fn checkout_new_branch(r: &dyn Runner, dir: &Path, branch: &str, start: &str) -> Result<(), GitError> {
+    ok_in(r, "checkout-branch", dir, &["checkout", "-q", "-b", branch, start]).map(drop)
+}
+
+pub(crate) fn annotated_tag_push(
+    r: &dyn Runner,
+    dir: &Path,
+    target: &str,
+    tag: &str,
+    sha: &str,
+    now: u64,
+    message: &str,
+) -> Result<(), GitError> {
+    let body =
+        format!("object {sha}\ntype commit\ntag {tag}\ntagger drover <drover@localhost> {now} +0000\n\n{message}\n");
+    let tag_oid = oid("mktag", &ok_in_stdin(r, "mktag", dir, &["mktag"], &body)?)?;
+    let spec = format!("{}:refs/tags/{tag}", tag_oid.as_str());
+    ok_in(r, "push-tag", dir, &["push", "-q", target, &spec]).map(drop)
+}
+
+pub(crate) fn write_tree(r: &dyn Runner, dir: &Path) -> Result<Oid, GitError> {
+    oid("write-tree", &ok_in(r, "write-tree", dir, &["write-tree"])?)
+}
+
+pub(crate) fn commit_tree_merge(
+    r: &dyn Runner,
+    dir: &Path,
+    tree: &str,
+    parents: (&str, &str),
+    msg: &str,
+) -> Result<Oid, GitError> {
+    let mut a = Ident::Drover.args().to_vec();
+    a.extend(["commit-tree", tree, "-p", parents.0, "-p", parents.1, "-m", msg]);
+    oid("commit-tree", &ok_in(r, "commit-tree", dir, &a)?)
+}
+
+pub(crate) fn push_oid(r: &dyn Runner, dir: &Path, target: &str, sha: &str, branch: &str) -> Result<(), GitError> {
+    let spec = format!("{sha}:refs/heads/{branch}");
+    ok_in(r, "push-oid", dir, &["push", "-q", target, &spec]).map(drop)
 }
 
 pub(crate) fn remote_get_url(r: &dyn Runner, dir: &Path, name: &str) -> Result<String, GitError> {

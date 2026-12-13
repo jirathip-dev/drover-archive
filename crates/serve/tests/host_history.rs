@@ -1,9 +1,10 @@
 use crate::common;
 use common::*;
 use drover::config::Config;
-use drover::hosts::{history, record, spark, Row, BOUND};
+use drover::events::{append, Event};
+use drover::hosts::{history, spark, Row};
 use drover_serve::Server;
-use serde_json::json;
+use serde_json::{json, Value};
 
 const NOW: u64 = 1_000_000;
 const ADDR: &str = "127.0.0.1:7777";
@@ -17,103 +18,130 @@ fn one_host(name: &str) -> (drover::Ctx, FakeShed) {
     (c, sh)
 }
 
-fn fake() -> Fake {
-    Fake::default().idle(40).reply(
+fn sample(at: u64, idle: f64, swapped: u64) -> Value {
+    let mut s = fake_shed::load(idle);
+    s["at"] = json!(at);
+    s["disk_free_mb"] = json!(126_361);
+    s["swap_out_pages"] = json!(swapped);
+    s
+}
+
+fn fake(samples: &[Value]) -> Fake {
+    Fake::default().idle(40).stat("history", json!(samples)).reply(
         "df -k /",
         "Filesystem 1024-blocks Used Available\n/dev/disk3 488245288 400000000 44040192\n",
     )
 }
 
-fn row(ts: u64, host: &str, idle: f64) -> Row {
-    Row {
-        ts,
-        host: host.into(),
-        cpu_idle: Some(idle),
-        pressure: Some(0),
-        swap_out: Some(1834.0),
-        mem_free_gb: Some(9.4),
-        disk_free_gb: Some(123.4),
-        lanes: 3,
-        own_cpu: None,
-        own_procs: std::collections::BTreeMap::new(),
-        procs: None,
-    }
+fn stats_reads(sh: &FakeShed) -> usize {
+    sh.all("machine.stats").iter().filter(|p| p["since"].is_u64()).count()
+}
+
+fn read(c: &drover::Ctx, sh: &FakeShed, r: &Fake, now: u64) -> Vec<Row> {
+    let cfg = Config::load(&c.config).unwrap();
+    let c = drover::Ctx { now, ..c.clone() };
+    let events = drover::events::working(&c.state).unwrap();
+    history(&c, &cfg, &sh.on(r), &events)
 }
 
 #[test]
-fn rows_are_appended_per_host_per_step() {
-    let (c, _sh) = one_host("history-append");
-    let r = fake();
+fn rows_are_machine_stats_history_and_no_history_file_is_written() {
+    let (c, sh) = one_host("history-rows");
+    let r = fake(&[sample(NOW - 120, 12.0, 100), sample(NOW - 60, 30.0, 400)]);
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
-    let rows = history(&c);
-    let hosts: Vec<(&str, Option<f64>)> = rows.iter().map(|r| (r.host.as_str(), r.cpu_idle)).collect();
-    assert_eq!(hosts, [("host_a", Some(40.0))], "{rows:?}");
-    let disk: Vec<Option<f64>> = rows.iter().map(|r| r.disk_free_gb).collect();
-    assert_eq!(disk, [Some(42.0)]);
-    assert!(rows.iter().all(|r| r.ts == NOW), "{rows:?}");
-}
-
-#[test]
-fn rows_older_than_24h_are_dropped() {
-    let (mut c, _sh) = one_host("history-drop");
-    for (ts, h) in [(NOW - 100_000, "host_a"), (NOW - 3_600, "host_a")] {
-        c.now = ts;
-        record(&c, &[row(ts, h, 1.0)], 2).unwrap();
-    }
-    c.now = NOW;
-    record(&c, &[row(NOW, "host_a", 1.0)], 2).unwrap();
-    let ts: Vec<u64> = history(&c).iter().map(|r| r.ts).collect();
-    assert_eq!(ts, [NOW - 3_600, NOW]);
-}
-
-#[test]
-fn the_file_stays_under_the_size_bound() {
-    let (mut c, _sh) = one_host("history-bound");
-    for i in 0..1_500 {
-        c.now = NOW + i * 60;
-        record(&c, &[row(c.now, "host_a", 1.23)], 2).unwrap();
-    }
-    let p = c.state.with_file_name("host-history.jsonl");
-    let size = usize::try_from(std::fs::metadata(&p).unwrap().len()).unwrap();
-    assert!(size <= BOUND, "{size} B over {BOUND} B");
-    let rows = history(&c);
-    assert!(
-        rows.len() >= 1_300 && rows.iter().all(|r| r.ts + 90_000 > c.now),
-        "{} rows",
-        rows.len()
+    let rows = read(&c, &sh, &r, NOW);
+    let got: Vec<_> = (rows.iter())
+        .map(|r| {
+            (
+                r.ts,
+                r.host.as_str(),
+                r.cpu_idle,
+                r.pressure,
+                r.swap_out,
+                r.mem_free_gb,
+                r.disk_free_gb,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (NOW - 120, "host_a", Some(12.0), Some(0), None, Some(32.0), Some(123.4)),
+            (
+                NOW - 60,
+                "host_a",
+                Some(30.0),
+                Some(0),
+                Some(10.0),
+                Some(32.0),
+                Some(123.4)
+            ),
+        ],
+        "300 pages over 60 s is 10 per 2 s"
     );
-    assert_eq!(rows.last().unwrap().ts, c.now, "the newest rows are kept");
+    assert!(!c.state.with_file_name("host-history.jsonl").exists());
 }
 
 #[test]
-fn one_host_keeps_24h_and_rewrites_rarely() {
-    use std::os::unix::fs::MetadataExt;
-    let (mut c, _sh) = one_host("history-one");
-    let p = c.state.with_file_name("host-history.jsonl");
-    let (host, mut ino, mut rewrites) = ("a-rather-long-hostname-host_a-01", 0, 0);
-    for i in 0..1_500 {
-        c.now = NOW + i * 60;
-        record(&c, &[row(c.now, host, 12.34)], 0).unwrap();
-        let now = std::fs::metadata(&p).unwrap().ino();
-        rewrites += usize::from(ino != 0 && now != ino);
-        ino = now;
-    }
-    let size = usize::try_from(std::fs::metadata(&p).unwrap().len()).unwrap();
-    assert!(size <= BOUND, "{size} B over {BOUND} B");
-    assert!(rewrites <= 1, "{rewrites} rewrites");
-    let rows = history(&c);
-    assert!(rows.len() >= 1_440 && rows.len() <= 1_500, "{} rows", rows.len());
-    assert!(rows.first().unwrap().ts + 86_400 <= c.now + 60, "24 h kept");
+fn shed_is_read_at_most_once_a_minute() {
+    let (c, sh) = one_host("history-minute");
+    let r = fake(&[sample(NOW - 60, 50.0, 0)]);
+    assert_eq!(read(&c, &sh, &r, NOW).len(), 1);
+    assert_eq!(read(&c, &sh, &r, NOW + 59).len(), 1, "the kept read");
+    assert_eq!(stats_reads(&sh), 1);
+    read(&c, &sh, &r, NOW + 60);
+    assert_eq!(stats_reads(&sh), 2, "a minute on, shed again");
+}
+
+#[test]
+fn the_lanes_line_counts_the_logs_open_lanes_at_each_minute() {
+    let (c, sh) = one_host("history-lanes");
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    append(&c.state, &Event::new(NOW - 90, "sendmeter", Some(12), "spawn", d)).unwrap();
+    let r = fake(&[sample(NOW - 120, 50.0, 0), sample(NOW - 60, 50.0, 0)]);
+    let lanes: Vec<usize> = read(&c, &sh, &r, NOW).iter().map(|r| r.lanes).collect();
+    assert_eq!(lanes, [0, 1]);
+}
+
+#[test]
+fn the_host_api_card_series_are_the_history_read() {
+    let (c, sh) = one_host("history-cards");
+    let r = fake(&[sample(NOW - 30, 12.0, 0)]);
+    read(&c, &sh, &r, NOW);
+    let w = sh.on(&r);
+    let s = Server::new(&c, &w, Some(ADDR.into()));
+    let host: Value = serde_json::from_str(&api(&s, ADDR, "", NOW, "host")).unwrap();
+    let hosts = host["hosts"].as_array().unwrap();
+    let names: Vec<&str> = hosts.iter().map(|h| h["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["host_a"]);
+    let key = |k: &str| {
+        hosts[0]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == k)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {k}"))
+    };
+    let s24 = key("idle")["s"].as_str().unwrap().to_string();
+    assert!(s24.starts_with(&",".repeat(119)) && s24[119..] == *"12", "{s24}");
+    assert_eq!(key("disk")["s"].as_str().unwrap()[119..], *"123.4");
 }
 
 #[test]
 fn downsampling_keeps_the_worst_per_bucket() {
+    let row = |ts: u64, idle: f64, disk: f64| Row {
+        ts,
+        host: "host_a".into(),
+        cpu_idle: Some(idle),
+        disk_free_gb: Some(disk),
+        ..Row::default()
+    };
     let rows: Vec<Row> = (0..60u64)
         .map(|i| {
-            let mut r = row(NOW - 3_600 + 60 + i * 60, "host_a", if i == 17 { 9.0 } else { 60.0 });
-            r.disk_free_gb = Some(if i == 40 { 9.0 } else { 50.0 });
-            r
+            let idle = if i == 17 { 9.0 } else { 60.0 };
+            row(NOW - 3_600 + 60 + i * 60, idle, if i == 40 { 9.0 } else { 50.0 })
         })
         .collect();
     let idle = spark(&rows, "host_a", "idle", (NOW, 3_600, 6));
@@ -132,103 +160,13 @@ fn downsampling_keeps_the_worst_per_bucket() {
 }
 
 #[test]
-fn the_host_api_has_a_card_per_host_with_its_24h_series() {
-    let (c, sh) = one_host("history-cards");
-    record(&c, &[row(NOW - 30, "host_a", 12.0)], 2).unwrap();
-    let r = fake();
-    let w = sh.on(&r);
-    let s = Server::new(&c, &w, Some(ADDR.into()));
-    let host: serde_json::Value = serde_json::from_str(&api(&s, ADDR, "", NOW, "host")).unwrap();
-    let hosts = host["hosts"].as_array().unwrap();
-    let names: Vec<&str> = hosts.iter().map(|h| h["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["host_a"]);
-    assert_eq!(&hosts[0]["main"], &json!(true));
-    let key = |h: &serde_json::Value, k: &str| {
-        h["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["key"] == k)
-            .cloned()
-            .unwrap_or_else(|| panic!("no {k} on {h}"))
-    };
-    for k in ["idle", "swap", "mem", "disk", "lanes"] {
-        for h in hosts {
-            drop(key(h, k));
-        }
-    }
-    let s24 = key(&hosts[0], "idle")["s"].as_str().unwrap().to_string();
-    assert!(s24.starts_with(&",".repeat(119)) && s24[119..] == *"12", "{s24}");
-    let disk = key(&hosts[0], "disk");
-    assert_eq!(
-        (&disk["b"], &disk["bt"], &disk["notes"]),
-        (&json!("free 42 GB"), &json!("g"), &json!(["of 466"])),
-        "used-space bar words: {disk}"
-    );
-}
-
-fn watched_fake(len: usize) -> Fake {
-    let ps = format!(
-        "204800 /usr/local/bin/claude --settings {}\n102400 /opt/homebrew/bin/qemu-system-aarch64\n51200 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n10240 drover drive --fast\n20480 /bin/zsh\n",
-        "x".repeat(len)
-    );
-    fake().reply("ps -axo rss=,command=", &ps)
-}
-
-#[test]
-fn no_process_table_walk_while_nobody_watches() {
-    let (c, _sh) = one_host("history-idle");
-    let r = watched_fake(10);
-    let (code, out) = run(&c, &r, &["drive"]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(r.count("ps -axo rss=,command="), 0, "{:?}", r.calls.borrow());
-    let rows = history(&c);
-    assert!(rows.len() == 1 && rows[0].procs.is_none(), "{rows:?}");
-    std::fs::write(c.state.with_file_name("host-watch.at"), (NOW - 180).to_string()).unwrap();
-    run(&c, &r, &["drive"]);
-    assert_eq!(r.count("ps -axo rss=,command="), 0);
-}
-
-#[test]
-fn sampling_resumes_once_the_host_watch_stamp_is_fresh() {
-    let (c, _sh) = one_host("history-watch");
-    std::fs::write(c.state.with_file_name("host-watch.at"), (c.now - 60).to_string()).unwrap();
-    let r = watched_fake(10);
-    let (code, out) = run(&c, &r, &["drive"]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(r.count("ps -axo rss=,command="), 1);
-    assert_eq!(history(&c)[0].procs, Some([200, 100, 50, 10, 20]));
-}
-
-#[test]
-fn the_byte_bound_holds_with_long_command_lines() {
-    let (mut c, _sh) = one_host("history-long");
-    let (r, cfg) = (watched_fake(4 * 1024), Config::load(&c.config).unwrap());
-    for i in 0..1_700 {
-        c.now = NOW + i * 60;
-        std::fs::write(c.state.with_file_name("host-watch.at"), c.now.to_string()).unwrap();
-        drover::hosts::sample(&c, &cfg, &r, &[]).unwrap();
-    }
-    let size = usize::try_from(
-        std::fs::metadata(c.state.with_file_name("host-history.jsonl"))
-            .unwrap()
-            .len(),
-    )
-    .unwrap();
-    assert!(size <= 2 * BOUND, "{size} B over {} B", 2 * BOUND);
-    let rows = history(&c);
-    assert!(rows.len() <= 2 * 1_600 && rows.len() >= 1_440, "{} rows", rows.len());
-    assert!(rows.iter().all(|r| r.procs == Some([200, 100, 50, 10, 20])));
-}
-
-#[test]
-fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_but_never_the_sampler_or_a_lane_build() {
+fn the_minute_sample_keeps_drovers_own_cpu_per_subcommand_but_never_the_sampler_or_a_lane_build() {
     let (c, _sh) = one_host("history-own");
     let p = |pid: u32, ppid: u32, pct: u32, cmd: &str| {
-        serde_json::json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "rss_mb": 1, "elapsed_s": 60,
+        json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "rss_mb": 1, "elapsed_s": 60,
             "command": cmd, "own": false})
     };
-    let top = serde_json::json!([
+    let top = json!([
         p(105, 1, 90, "/usr/bin/rustc --edition 2021"),
         p(101, 1, 80, "/opt/drover/bin/drover drive --fleet x"),
         p(102, 101, 30, "/bin/cp -c a b"),
@@ -243,11 +181,13 @@ fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_but_never_the_sampler
         p(107, 106, 20, "/bin/cp -c c d"),
         p(std::process::id(), 1, 60, "/opt/drover/bin/drover drive"),
     ]);
-    let r = fake().stat("top_cpu", top);
+    let r = fake(&[]).stat("top_cpu", top);
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
-    let row = history(&c).into_iter().find(|r| r.host == "host_a").unwrap();
-    assert_eq!(row.own_cpu, Some(140.0), "{row:?}");
-    let each: Vec<(&str, f64)> = row.own_procs.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    assert_eq!(each, [("cp", 30.0), ("drive", 80.0), ("serve", 30.0)]);
+    let kept = std::fs::read_to_string(c.state.with_file_name("own-cpu.jsonl")).unwrap();
+    let row: Value = serde_json::from_str(kept.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        row,
+        json!({"ts": NOW, "cpu": 140.0, "procs": {"cp": 30.0, "drive": 80.0, "serve": 30.0}})
+    );
 }

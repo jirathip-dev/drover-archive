@@ -402,9 +402,14 @@ fn review_due(c: &drover::Ctx, n: u64, f: Fake) -> Fake {
     drover::events::append(&c.state, &at("spawn", d)).unwrap();
     let head = "b".repeat(40);
     drover::events::append(&c.state, &at("pushed", serde_json::json!({"sha": head}))).unwrap();
+    let done =
+        serde_json::json!({"state": "done", "role": "impl", "agent": format!("sendmeter-impl-{n}"), "head": head});
+    drover::events::append(&c.state, &at("turn-end", done)).unwrap();
     let cache = c.state.parent().unwrap().join("cache");
     std::fs::create_dir_all(&cache).unwrap();
-    let pr = serde_json::json!({"number": 100 + n, "state": "OPEN", "headRefOid": head, "statusCheckRollup": []});
+    let green =
+        serde_json::json!({"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"});
+    let pr = serde_json::json!({"number": 100 + n, "state": "OPEN", "headRefOid": head, "statusCheckRollup": [green]});
     let pr = serde_json::json!({"ts": c.now, "branch": format!("issue-{n}"), "pr": pr});
     std::fs::write(cache.join(format!("pr-sendmeter-{n}.json")), pr.to_string()).unwrap();
     let git = format!("git -C {}", wt.display());
@@ -448,11 +453,9 @@ fn waiting_names_the_reviews_ahead() {
     assert_eq!(launched(&r, 21), 1);
     let (code, out) = run(&c, &r, &["waiting", "sendmeter", "--json"]);
     assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains(r#""what": "review waits behind 1 earlier review","#),
-        "{out}"
-    );
-    assert!(out.contains("review waits behind 2 earlier reviews"), "{out}");
+    let one = "review starts: SPAWN_PENDING";
+    let two = "SPAWN_PENDING local 1/1 starting";
+    assert!(out.contains(one) && out.contains(two), "{out}");
 }
 
 struct Inline(Fake, drover::Ctx, u32, fake_shed::Twin);
@@ -701,7 +704,7 @@ fn a_failing_spawn_backs_off_and_a_kick_retries_it_at_once() {
     }
     let (code, out) = run(&at(120), &fake(80), &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("starting · retry 2/3 in 60s: "), "{out}");
+    assert!(out.contains("start the first lane"), "{out}");
     let r = fake(80);
     let (code, out) = run(&at(150), &r, &["kick", "sendmeter", "1", "--why", "owner", "--now"]);
     assert_eq!(code, 0, "{out}");
@@ -825,10 +828,8 @@ fn waiting_names_the_marker_that_holds_the_slot() {
     .unwrap();
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("waiting for a spawn slot: spawn-sendmeter-17.pending 30s"),
-        "{out}"
-    );
+    let slot = "SPAWN_PENDING local 6/6 starting";
+    assert!(out.contains(slot), "{out}");
 }
 
 #[test]
@@ -1084,7 +1085,7 @@ fn one_free_slot_goes_to_the_fix_round_and_over_the_load_limit_neither_spawns() 
 }
 
 fn ended(c: &drover::Ctx, n: u64, kind: &str) {
-    let d = serde_json::json!({"step": "spawn", "role": "impl", "error": "git worktree add: exit 255"});
+    let d = serde_json::json!({"step": "spawn", "role": "impl", "agent": format!("sendmeter-impl-{n}"), "error": "git worktree add: exit 255"});
     let e = drover::events::Event::new(c.now - 5, "sendmeter", Some(n), kind, d);
     drover::events::append(&c.state, &e).unwrap();
 }
@@ -1092,9 +1093,10 @@ fn ended(c: &drover::Ctx, n: u64, kind: &str) {
 #[test]
 fn a_start_whose_spawn_ended_frees_its_slot_while_its_holder_lives() {
     for kind in ["spawn", "spawn-error", "failed"] {
-        let (c, _sh) = fleet(&format!("kicks-1234-{kind}"), 2, 1);
+        let (c, sh) = fleet(&format!("kicks-1234-{kind}"), 2, 1);
         mark(&c, 9, 4242, 10);
         ended(&c, 9, kind);
+        sh.lane("sendmeter-impl-9", "busy", "/w/issue-9");
         let r = fake(80)
             .reply("kill -0 4242", "")
             .reply("ps -o etime= -p 4242", "  00:10\n");

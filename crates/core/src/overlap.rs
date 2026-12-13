@@ -254,3 +254,12 @@ pub fn admit(
         format!("{why}; it starts once #{m} lands, or the owner's spawn starts it now"),
     )
 }
+
+pub(crate) fn carried_update(ctx: &Ctx, s: &IssueState, from: &str, pushed: &str) -> Event {
+    let d = serde_json::json!({"from": from, "to": pushed, "carried": true});
+    let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "auto-updated", d);
+    if crate::waiting::ACTING.get() {
+        drop(crate::events::append(&ctx.state, &e));
+    }
+    e
+}

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 /// The frame format this build writes and reads.
 pub const V: u32 = 1;
 
-/// One line a host prints: `drover hosts report` prints exactly one, a `Report`.
+/// One line a host prints: `drover hosts report` prints exactly one, a `Report`; the service's link applies a `Beat` while nothing is due.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Frame {
     pub v: u32,
@@ -86,7 +86,4 @@ impl Verdict {
 pub struct Watch {
     pub roots: Vec<String>,
     pub worktrees: Vec<String>,
-    pub beat_secs: u64,
-    pub poll_millis: u64,
-    pub sample_secs: u64,
 }

@@ -25,11 +25,11 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   in place. An Events stream keeps the window it opened with (`to=<cursor>`): a delta adds rows on top or changes loaded
   ones, never drops one.
 - #926: `GET /screens/lanes`, the Lanes chip (#2324: its first line says it lists live agents only; an issue past review shows on the Board): #2312: each lane grouped by what its issue is doing, from the waiting rows `drover waiting --flow` reads: working (shed says its pane is busy), gates (its PR's checks run), drive next (drive's next step is due), held (a cap, a serial group, the host, a paused fleet's issue with no pane, a blocker or `turn waiting`), owner (an open ask or needs-human), stuck (nothing drives it, its lane gone, a missed promise) and idle pane (a pane of no in-flight issue, a paused fleet's or an issue's older lane); each in-flight issue's main lane shows once (its log-only lane when the pane is gone), so the counts add up to the in-flight issues plus the idle panes; each row with its figure
-  (`coat`, `state`), fleet and issue, role, #2051 chips (`‹agent› ‹model› ‹effort› ‹host›`, as its spawn recorded them: a field the lane did not get, or a lane spawned before that record, has no chip; the host always shows; text in the subtitle until blocks rows carry tags, so the now-line after them is what truncates), now-line and age, and for a paired device the read-only `other in
+  (`coat`, `state`), fleet and issue, role, #2051 chips (`‹agent› ‹model› ‹effort› ‹host›`, as its spawn recorded them: a field the lane did not get, or a lane spawned before that record, has no chip; the host always shows; text in the subtitle until blocks rows carry tags, so the now-line after them is what truncates), now-line and age (#2765: with a `‹tok/s› tok/s · ‹cache›% cache` badge once shed reports the lane's usage, `—` for a figure it does not send; no tokens or $), and for a paired device the read-only `other in
   shed` section; a lane row (and a Queue row's live lane) opens `GET /screens/lanes/<agent>` (a paired device
-  only), the lane sheet: #2131 a `head` card (the lane's name, Stop/Kill/Clean, and
+  only), the lane view (#2765: a `screen`, so its Verdict and Brief sit in the side column on wide screens and stack under the transcript on a phone until blocks#1045 draws them as tabs): #2131 a `head` card (the lane's name, Stop/Kill/Clean, and
   up to 3 short lines: role · state · host · age; issue · PR with its check mark · branch · port, the issue and PR
-  linked; harness · model · effort for a lane with no `runs_on` record; an empty part or line left out), #2051 a `details` section (agent, harness, model, effort, profile, host and shed account as spawned, a row per recorded field, for a lane its spawn recorded them for), then the transcript; no Send. #1373: the transcript comes from serve's lane tails
+  linked; harness · model · effort for a lane with no `runs_on` record; an empty part or line left out), #2765 a `details` strip of figures (tok/s for the last turn and the session, cache hit, context fill with used / size, turns, run time, tokens in and out, think, tool and wait time with their share; `—` for one shed does not send), #2051 an `as spawned` section folded (agent, harness, model, effort, profile, host and shed account, a row per recorded field, for a lane its spawn recorded them for), then the transcript; no Send. #2765: side sections, read-only, no button: `verdict` (a rev lane's own verdict.md, matched by its worktree, else the issue's latest; `no verdict yet`), then the Brief from drover's copy kept at spawn (`briefs/<agent>.md` beside the state, so a cleaned or remote lane still shows it): the issue (with a `Spec changed since spawn` row when the cached spec body's sha256 differs from the one kept beside the brief at spawn, `briefs/<agent>.spec`), amendments, fix-round findings and the ADR line open, the role, rules and contract folded (a header tap sends `fold`, kept per device). #1373: the transcript comes from serve's lane tails
   (`serve/tails.rs`), never from shed on the request: one background feeder reads every lane's last 200 ACP events each 30 s,
   and an open sheet's lane up to 5,000 ACP events once, then each second for 10 min. #2498: the transcript draws a prompt and a reply as a `message` (drover's, the
   agent's), each tool call as a `tool` whose edit opens as a `diff` of its before and after, and a waiting permission
@@ -71,6 +71,16 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   lock files, `*.snap` and `*.d.ts` come `trimmed` (`lockfile`, `generated`) and a file over blocks' too-big cap
   `too-big`, each one row with no hunks. A commit row opens `GET /screens/desk/commit/<fleet>/<sha>`: the commit's
   subject and its diff against its first parent (a merge's: what it brought), read and kept the same way;
+- #2368: /desk's **Code** (a sidebar group, one link per fleet repo, `#code/<fleet>`), read-only and drawn from v1's
+  `code/` routes alone: `GET /screens/desk/code/<fleet>?ref=<ref>&path=<path>` the tree at `ref` (default the
+  integration branch; the ref box's `code-ref` redraws at the ref typed) with its head, age and file count, each
+  folder on `path` open in place and every row a deep link with its ref and path; `&view=file` the file with numbered
+  lines (a binary file or one over 1 MB: its size and a note, never its bytes), and `&line=N` (the *why line* box's
+  `code-line`) a **Why line N** sheet with what `drover why <path>:<N>` prints, its commit, issue and PR linked;
+  `…/log?ref=&path=&skip=` the commits newest first, 50 a page with an *older commits* row, each opening
+  `…/commit/<sha>`: its author, age, issue, PR, message and changed files, each opening that file at that commit;
+  `…/branches` each branch's head, age, ahead/behind the integration branch and its issue's state, then the tags,
+  each opening its tree. Nothing in it writes: the only actions redraw;
 - #2494: `GET /screens/desk/issues?view=flight|queued|done`, /desk's saved views drawn from `GET /api/v1/issues` alone:
   a row per issue (its state badge, its tags and waiting line, its age) that opens its issue (a merged one its merge
   commit, its issue in the row's menu), and a `more` row past 50; the /desk sidebar links them with their counts;
@@ -88,6 +98,19 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   `GET /screens/gates/<fleet>/<run>` (`GET /api/v1/gates/<fleet>/<run>`): each step's `name`, exit code, `secs`, log
   tail and kept files (served at `/check/kept/<fleet>/<run>/<step>/<file>`, paired only). Its [rerun] is v1's `forge-rerun` (a check run)
   or `pipeline-rerun`, logged as a passive `rerun` event with `via`;
+- #2373: `GET /screens/ops?fleet=<f>`, /desk's Ops tab (its sidebar link after Gates): the search box, the fleet
+  chips, then one fleet's pipelines at the integration head (`GET /api/v1/ops/<fleet>/pipelines`, as `drover pipeline
+  ls --json`; an invalid file is a red row), its runs newest first (`ops/<fleet>/runs`, as `pipeline runs --json`), its
+  mirrors as a table (`ops/<fleet>/mirrors`, as `mirror status --json`), its jobs (`ops/<fleet>/jobs`, as `drover job
+  <fleet>`; a paired device's row has **Run now**: v1's `job-run`) and the open lines of its `follow-ups: <fleet>`
+  digest by category (`ops/<fleet>/followups`), each opening its issue with the issue and PR in its menu. A pipeline
+  row opens `GET /screens/ops/<fleet>/runs?pipeline=<p>`, a run `GET /screens/ops/<fleet>/run/<id>`
+  (`ops/<fleet>/runs/<id>`, as `pipeline show --json`): each step's state, exit code or the run it reused, its run
+  card (a tap opens the fleet's desk thread), its log tail and kept files. Pipelines, mirrors and follow-ups are read by serve's background tick (each asked in the last 10 min, every
+  30 s), never on a request: before the first read each says `not read yet`. The tab has no approve, rerun, start, push
+  or digest-edit control. The box's `search` action draws `GET /screens/desk/search?q=&kind=&fleet=&days=`
+  (`GET /api/v1/search`, #2361's `drover search --json`): each hit's kind, source, date and masked snippet, opening its
+  thread, lane, ask or issue;
 - #2499: `GET /screens/desk/commands?q=<text>`, /desk's command bar, opened over any view on ⌘K or Ctrl-K (a search
   button on a phone; the layout node's `config.key`): every view (its tap opens its hash), the named actions (drive every
   fleet, drive, pause or resume a fleet; a tap runs it) and, with `q`, the issues `GET /api/v1/issues?view=all&q=` finds by
@@ -103,6 +126,19 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
 - #2751: an issue's tags: `epic #P` for an epic's child, `wave of #a #b` for a wave (`triage bundle`) and
   `in wave #W` for an issue bundled into one, two separate tags. The Queue rows (board, phone, terminal) and /desk's
   rows show them first in the subtitle; the issue sheet lists each as a link (a wave's: one per source);
+- #2757: /desk writes. `GET /screens/desk/new` (Backlog's `+ New issue`) is the New issue form: fleet, title, a
+  Markdown `editor` with its preview, labels as chips and `Queue it` with `queue add`'s marks; each field is kept per
+  device as a draft (`issue-draft`, in `desk-drafts.json` beside the log) until [File] runs `issue-new`. The issue
+  page (`/screens/issues/<fleet>/<n>`) adds an edit section (title, body, labels, [Save] `issue-edit`, [Discard]),
+  a warn card while its PR is open (a spec change is an amendment: it opens the thread), its queue place with Move to
+  top, Move after… and Remove, the `queue set` marks form, its blockers with [Unblock] and a `Block on` field, and its
+  epic with [Remove] and an Add picker. Each write is `/api/v1`'s of the same name; a refusal is 409 with its line.
+  `GET /screens/desk/settings` (the sidebar's Settings) is fleet.toml as one form per table, grouped by section
+  (`[limits]` with every key and its default, `[chat]`, `[orchestrator.*]`, `[hosts.*]`, `[[notify]]`, `[job.*]`,
+  then each `[fleet.<n>]` with its roles, jobs, mirrors and notify); a `secret:` value shows as that reference only.
+  [Check] (`config-check`) draws the diff and errors and writes nothing; [Reset to default] checks the key removed;
+  [Save as proposal] (`config-propose`) files the checked change as a proposal; `CONFIG_MOVED` draws a card with
+  [Reload];
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows

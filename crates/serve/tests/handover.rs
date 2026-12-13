@@ -619,7 +619,7 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
     std::fs::create_dir_all(&bin).unwrap();
     for (name, says) in [
         ("launchctl", "echo \"state = running\"; echo \"\tpid = $PPID\""),
-        ("systemctl", "echo \"MainPID=$PPID\"; echo LoadState=loaded"),
+        ("systemctl", "echo ActiveState=active; echo \"MainPID=$PPID\""),
     ] {
         let f = bin.join(name);
         std::fs::write(&f, format!("#!/bin/sh\n{says}\n")).unwrap();

@@ -124,3 +124,17 @@ fn a_remote_build_route_or_the_runners_group_fails_to_load_naming_the_retired_ke
         );
     }
 }
+
+#[test]
+fn a_fleet_still_setting_flow_fails_to_load_naming_the_retired_key() {
+    for v in ["on", "shadow", "legacy"] {
+        let text = CONFIG.replace("[fleet.sendmeter]\n", &format!("[fleet.sendmeter]\nflow = \"{v}\"\n"));
+        let c = ctx(&tmpdir("retired-flow"), &text);
+        let (code, out) = run(&c, &Fake::default(), &["doctor", "--config-only"]);
+        assert_eq!(code, 1, "{v}: {out}");
+        assert!(
+            out.starts_with("✗ config — ") && out.contains("fleet.sendmeter.flow is retired (#2710: "),
+            "{out}"
+        );
+    }
+}

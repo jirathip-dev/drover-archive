@@ -5,6 +5,7 @@ use crate::gate::refused;
 use crate::host::{self, Host};
 use crate::runner::{ok, Out, Runner, Until};
 use crate::session::{Session, Status};
+use crate::shed::proto::MemLevel;
 use crate::Ctx;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,9 @@ impl Runner for Pass<'_> {
     }
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.r.cpu_ticks()
+    }
+    fn load(&self) -> Option<(f64, f64)> {
+        self.r.load()
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
@@ -822,7 +826,7 @@ pub fn cards<'a>(cfg: &'a Config, r: &dyn Runner) -> Vec<(String, Option<&'a Hos
     )]
 }
 
-/// One row a minute per host in `<state dir>/host-history.jsonl`, written by the fast step; 24 h kept.
+/// One minute of a host from `machine.stats` history, its lanes counted from drover's log.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable, rename = "HostRow"))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -835,14 +839,6 @@ pub struct Row {
     pub mem_free_gb: Option<f64>,
     pub disk_free_gb: Option<f64>,
     pub lanes: usize,
-    /// Percent of one core drover's own processes used, on the main host only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub own_cpu: Option<f64>,
-    /// `own_cpu` by subcommand (`drive`, `serve`, …), each in percent of one core.
-    pub own_procs: BTreeMap<String, f64>,
-    /// MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub procs: Option<[u64; 5]>,
 }
 
 impl Row {
@@ -860,89 +856,76 @@ impl Row {
 }
 
 const DAY: u64 = 86_400;
-/// The history's size bound per host: 1,600 rows (also its row cap) of up to 200 B, so 25 h fit.
-pub const BOUND: usize = 320_000;
 
-fn history_file(ctx: &Ctx) -> PathBuf {
-    ctx.state.with_file_name("host-history.jsonl")
+#[derive(Default, Serialize, Deserialize)]
+struct Read {
+    at: u64,
+    rows: Vec<Row>,
 }
 
-pub fn history(ctx: &Ctx) -> Vec<Row> {
-    let text = std::fs::read_to_string(history_file(ctx)).unwrap_or_default();
-    text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+fn read_file(ctx: &Ctx) -> PathBuf {
+    ctx.state.with_file_name("host-stats.json")
 }
 
-/// Append `rows`; once the oldest row is over 25 h old or the file over `BOUND` for each of `hosts`, it is rewritten to the last 24 h and 1,600 rows each, newest first within 9/10 of the bound: once an hour at most.
-pub fn record(ctx: &Ctx, rows: &[Row], hosts: usize) -> Result<()> {
-    let (p, bound) = (history_file(ctx), BOUND * hosts.max(1));
-    let new: String = rows
+fn rows(host: &str, history: &[crate::shed::proto::Sample], events: &[Event]) -> Vec<Row> {
+    let (mut st, mut from, mut swap) = (crate::events::States::new(), 0, None::<(u64, u64)>);
+    let num = |n: u64| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+    let tenth = |mb: u64| Some((num(mb) / 102.4).round() / 10.0);
+    history
         .iter()
-        .map(|r| serde_json::to_string(r).unwrap_or_default() + "\n")
-        .collect();
-    let ts = |l: &str| serde_json::from_str::<Row>(l).map_or(0, |r| r.ts);
-    let first = std::fs::File::open(&p)
-        .ok()
-        .and_then(|f| std::io::BufRead::lines(std::io::BufReader::new(f)).next())
-        .and_then(Result::ok);
-    let len = std::fs::metadata(&p).map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX)) + new.len();
-    let fresh = first.is_none_or(|l| ts(&l) + DAY + 3600 >= ctx.now);
-    if fresh && len <= bound {
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p)?;
-        return Ok(f.write_all(new.as_bytes())?);
-    }
-    let (text, mut size) = (std::fs::read_to_string(&p)? + &new, 0);
-    let keep: Vec<&str> = (text.lines().rev().filter(|l| ts(l) + DAY >= ctx.now))
-        .take(1_600 * hosts.max(1))
-        .take_while(|l| {
-            size += l.len() + 1;
-            size <= bound / 10 * 9
+        .map(|s| {
+            let upto = events
+                .get(from..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|e| e.ts <= s.at)
+                .count();
+            st = crate::events::fold_into(
+                std::mem::take(&mut st),
+                events.get(from..from + upto).unwrap_or_default(),
+            );
+            from += upto;
+            let pages =
+                |(t, n): (u64, u64)| num(s.swap_out_pages.saturating_sub(n)) * 2.0 / num(s.at.saturating_sub(t).max(1));
+            let row = Row {
+                ts: s.at,
+                host: host.into(),
+                cpu_idle: Some((100.0 * (1.0 - s.load_per_cpu)).clamp(0.0, 100.0).round()),
+                pressure: s.mem_level.map(|l| match l {
+                    MemLevel::Normal => 0,
+                    MemLevel::Warn => 1,
+                    MemLevel::Critical => 2,
+                }),
+                swap_out: swap.map(pages).map(f64::round),
+                mem_free_gb: tenth(s.mem_free_mb),
+                disk_free_gb: tenth(s.disk_free_mb),
+                lanes: st.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
+            };
+            swap = Some((s.at, s.swap_out_pages));
+            row
         })
-        .collect();
-    write_atomic(&p, &keep.iter().rev().map(|l| format!("{l}\n")).collect::<String>())
+        .collect()
 }
 
-fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>)) -> Row {
-    let q = |x: Option<f64>, m: f64| x.map(|x| (x * m).round() / m);
-    Row {
-        ts,
-        host: host.into(),
-        cpu_idle: q(s.idle, 1.0),
-        pressure: s.pressure,
-        swap_out: q(s.swap, 1.0),
-        mem_free_gb: q(s.mem, 10.0),
-        disk_free_gb: q(s.disk, 10.0),
-        lanes,
-        own_cpu: None,
-        own_procs: BTreeMap::new(),
-        procs,
+/// This host's last 24 h, a row a minute, from shed's `machine.stats` history: read at most once a minute, kept between reads in `<state dir>/host-stats.json`.
+pub fn history(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<Row> {
+    let file = read_file(ctx);
+    let kept: Read = (std::fs::read_to_string(&file).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if kept.at + 60 > ctx.now || crate::runner::in_request() {
+        return kept.rows;
     }
-}
-
-/// The fast step: this host's history row, a minute apart; `procs`.
-pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<()> {
-    let mut hs = host::sample_kept(ctx, r);
-    host::pace(&ctx.state, &mut hs, ctx.now);
-    let s = Seen {
-        idle: hs.cpu_idle,
-        mem: hs.free_mem_gb,
-        disk: host::free_gb(r),
-        pressure: hs.pressure.as_deref().map(level),
-        swap: hs.swapout,
-        ..Seen::default()
+    let name = cards(cfg, r).into_iter().next().map_or_else(String::new, |c| c.0);
+    let stats = crate::shed::history(r, None, ctx.now.saturating_sub(DAY), 0);
+    let read = Read {
+        at: ctx.now,
+        rows: stats.map_or(kept.rows, |s| rows(&name, &s.history, events)),
     };
-    let cards = cards(cfg, r);
-    let main = cards.first();
-    let watch = std::fs::read_to_string(ctx.state.with_file_name("host-watch.at")).unwrap_or_default();
-    let procs = (watch.trim().parse::<u64>().is_ok_and(|t| t + 120 >= ctx.now)).then(|| host::groups(r));
-    let rows: Vec<Row> = main
-        .map(|(n, _)| Row {
-            own_cpu: (!hs.own_procs.is_empty()).then(|| hs.own_procs.values().sum::<f64>().round()),
-            own_procs: (hs.own_procs.iter()).map(|(k, v)| (k.clone(), v.round())).collect(),
-            ..row(ctx.now, n, &s, (lanes_on(events, n).len(), procs))
-        })
-        .into_iter()
-        .collect();
-    record(ctx, &rows, 1)
+    if let Ok(text) = serde_json::to_string(&read) {
+        write_atomic(&file, &text).ok();
+    }
+    read.rows
 }
 
 /// Host `h`'s key `k` over the `secs` up to `now` in `n` buckets, each its worst row (the max; for free space the min) and that row's time, so a peak is never averaged away; None where no row fell.

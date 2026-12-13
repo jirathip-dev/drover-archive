@@ -30,6 +30,8 @@ fn killed(name: &str, fix: bool) -> (drover::Ctx, FakeShed, String) {
         ev(&c, t + 12, "spawn", d);
     }
     ev(&c, t + 13, "pushed", json!({"sha": sha(head)}));
+    let done = json!({"state": "done", "role": "impl", "agent": IMPL, "head": sha(head)});
+    ev(&c, t + 13, "turn-end", done);
     let rwt = c.worktrees.join("sendmeter/rev-12-r1");
     std::fs::create_dir_all(&rwt).unwrap();
     let d = json!({"role": "rev", "agent": REV, "pane": REV, "worktree": rwt, "branch": "rev",

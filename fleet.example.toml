@@ -22,7 +22,7 @@ harness = "claude"
 profile = "lane-impl"
 model = "opus"
 effort = "xhigh"                 # none|low|medium|high|xhigh: Claude effort
-mcp = ["supabase-dev"]        # only these servers from the repo's .mcp.json; default none
+mcp = ["supabase-dev"]        # narrows the repo's .agents/tools.toml (unset: its whole list); without it, these from .mcp.json; default none
 
 [fleet.api.role.rev]
 harness = "claude"
@@ -36,6 +36,11 @@ integration = "staging"
 # Each lane builds in its own `<root>/.build/<agent>`, cloned at spawn from an idle CI slot (#2506);
 # a fleet-wide CARGO_TARGET_DIR is refused at load (docs/lanes.md).
 
+# #2164: security-sensitive globs (empty by default); PRs touching one get rev's security section.
+# sensitive_paths = ["crates/core/src/hook.rs", "crates/core/src/hook/**", "crates/api/src/serve/**", "crates/server/src/**"]
+# #2897: who may cut patch/minor releases ("owner" default; "orchestrator" for internal tooling; major is always owner-only).
+# release_by = "orchestrator"
+
 [fleet.drover.role.impl]
 harness = "claude"
 profile = "lane-impl"
@@ -44,6 +49,10 @@ model = "opus"
 [fleet.drover.role.rev]
 harness = "claude"
 profile = "lane-rev"
+
+# #2164: scheduled deep-scan job (off by default; private trackers only).
+# [fleet.drover.job.security]
+# every = "7d"
 
 [fleet.web]
 repo = "acme/web"
@@ -60,7 +69,6 @@ integration = "staging"
 # env = { PORT = "$DROVER_PORT" }   # each lane's own port (a hash of fleet/branch), for dev servers
 # fast_max_lines = 50   # #2486: a `--fast` PR's most changed lines (lockfiles and generated files aside) before it takes the normal path (docs/config/fast.md)
 # fast_max_unverified = 2   # #2486: fast merges whose full tier has not passed yet before fast PRs wait like normal ones (docs/config/fast.md)
-# flow = "shadow"   # #1649: today's drive acts and the flow table runs beside it, logging only (`drover flow report`); "on" drive acts on the table's rows (#2085); "legacy" today's drive alone
 # hygiene = { merge = "merge", docs_trust = [] }   # #1101: this fleet's keys over [hygiene]'s (docs/config/hygiene.md); "off" opts a key out
 # issue_start = 2300   # with tracker = "local": new issues are numbered from here, above the repo's highest GitHub issue or PR, so #N never collides (required there)
 # max_impl = 2   # optional caps (CAP); unset = no cap, the host check protects the Mac

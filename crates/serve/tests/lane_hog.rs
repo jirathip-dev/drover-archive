@@ -31,7 +31,11 @@ fn hog(name: &str, idle: u32) -> (drover::Ctx, Fake, FakeShed) {
         lsof += &format!("p{}\ncyes\nfcwd\nn{}\n", 600 + i, scratch.display());
     }
     sh.lock().procs.insert(LANE.into(), tree);
-    sh.lock().stats = common::fake_shed::load(f64::from(idle));
+    let mut stats = common::fake_shed::load(f64::from(idle));
+    let mut sample = common::fake_shed::load(f64::from(idle));
+    sample["at"] = json!(c.now);
+    stats["history"] = json!([sample]);
+    sh.lock().stats = stats;
     let r = Fake::default().reply("lsof", &lsof).reply("kill", "");
     (c, r, sh)
 }
@@ -41,11 +45,18 @@ fn cancels(sh: &FakeShed) -> Vec<serde_json::Value> {
     sh.all("send").into_iter().filter(cancel).collect()
 }
 
-fn pass(c: &drover::Ctx, r: &Fake, secs: u64) {
+fn pass(c: &drover::Ctx, r: &Fake, sh: &FakeShed, secs: u64) {
     let at = drover::Ctx {
         now: c.now + secs,
         ..c.clone()
     };
+    {
+        let mut st = sh.lock();
+        let mut sample = st.stats.clone();
+        sample.as_object_mut().unwrap().remove("history");
+        sample["at"] = json!(at.now);
+        st.stats["history"] = json!([sample]);
+    }
     run(&at, r, &["drive"]);
     run(&at, r, &["housekeep", "--only", "hogs"]);
 }
@@ -54,7 +65,7 @@ fn pass(c: &drover::Ctx, r: &Fake, secs: u64) {
 fn a_busy_lane_on_a_host_under_its_load_limit_is_left_alone() {
     let (c, r, sh) = hog("lane-hog-calm", 60);
     for p in 0..5 {
-        pass(&c, &r, p * 300);
+        pass(&c, &r, &sh, p * 300);
     }
     assert!(kinds(&c, "lane-hog").is_empty());
     assert_eq!(cancels(&sh), <[serde_json::Value; 0]>::default());
@@ -64,7 +75,7 @@ fn a_busy_lane_on_a_host_under_its_load_limit_is_left_alone() {
 fn a_lane_over_half_the_cpu_three_passes_running_is_paused_once_and_killed_only_on_the_owners_tap() {
     let (c, r, sh) = hog("lane-hog", 5);
     let pass = |secs: u64| {
-        pass(&c, &r, secs);
+        pass(&c, &r, &sh, secs);
     };
     for p in 0..2 {
         pass(p * 300);

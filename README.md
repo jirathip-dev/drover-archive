@@ -29,7 +29,7 @@ drover-serve (the page relay, webpush, paired devices) and drover-tui (a termina
 ## Non-goals
 
 - **shed** owns the runtime: terminals, ACP sessions, the link to machines it can reach (ssh, exec, files), their
-  processes, CPU and memory, accounts and credentials, secrets, usage, self-update and provider
+  processes, CPU and memory, accounts and credentials, secrets, usage and provider
   facts as catalog records. drover uses shed-client; it has no ssh plumbing, protocol client or provider facts of
   its own.
 - **shed-cloud** owns what a machine has on it (toolchains, sccache, disk) and pool VM lifecycle: drover runs no
@@ -40,7 +40,7 @@ drover-serve (the page relay, webpush, paired devices) and drover-tui (a termina
 - No third-party callers or agents (the owner's own local and tailnet agents are not third-party), no public API, no
   OIDC, no Slack, no Linear and no hosted credential broker.
 - **gatekeeper** owns repo gate checks and what passing means; **runners** owns CI runners; **compact** owns history
-  rewrite; **farrier** owns timer jobs.
+  rewrite; **farrier** owns self-update and service install (drover's own binary and its timer jobs).
 - Tests stay at most 1x src.
 
 ## Today

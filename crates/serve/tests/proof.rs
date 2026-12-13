@@ -321,3 +321,50 @@ fn ci_red_at_the_same_check_for_two_fix_rounds_is_one_card_naming_it() {
     }
     assert!(cards(&c).is_empty(), "{:?}", cards(&c));
 }
+
+#[test]
+fn security_blocker_accepts_run_proof_and_refuses_spec_and_screenshot() {
+    let run_ok = "FAIL\n\n- blocking [security] crates/server/src/serve/tails.rs:41: `../` reads any file\n  \
+        Proof: run\n  ```\n  curl -s localhost:8080/api/v1/tail?name=../../../etc/hosts\n  ```\n  \
+        ```\n  # Host Database\n  ```\n\n\
+        - follow-up [security] crates/core/src/card.rs:88: trimmed sha, unproven\n";
+    let (code, out, c) = verdict("FAIL", run_ok);
+    assert_eq!((code, verdicts(&c)), (0, 1), "{out}");
+    assert!(out.contains("recorded FAIL"), "{out}");
+
+    let bad_cases = [
+        (
+            "Proof: spec\n  > never allow path traversal\n  crates/server/src/serve/tails.rs:41\n",
+            "a [security] blocker needs Proof: run; without one it is a follow-up [security]",
+        ),
+        (
+            "Proof: run\n  verify/ui-390/board.png\n",
+            "a [security] proof is a command and its output, not a screenshot",
+        ),
+        (
+            "Proof: run\n  ```\n  curl -s localhost:8080/x\n  ```\n  verify/ui-390/board.png\n",
+            "a [security] proof is a command and its output, not a screenshot",
+        ),
+        (
+            "Proof: run\n  ```\n  curl -s localhost:8080/x\n  ```\n  un-fenced output\n",
+            "run proof has no output",
+        ),
+        (
+            "Proof: run\n  ```sh\n  ```\n  ```txt\n  ok\n  ```\n",
+            "run proof has no fenced command",
+        ),
+        (
+            "Proof: run\n  ```sh\n  curl -s localhost:8080/x\n  ```\n  ```txt\n  ```\n",
+            "run proof has no output",
+        ),
+    ];
+    for (proof, why) in bad_cases {
+        let line = "- blocking [security] crates/server/src/serve/tails.rs:41: traversal";
+        let (code, out, c) = verdict("FAIL", &format!("FAIL\n\n{line}\n  {proof}"));
+        assert_eq!((code, verdicts(&c)), (3, 0), "{proof}: {out}");
+        assert!(
+            out.contains(&format!("REFUSED NO_PROOF: `{line}` ({why})")),
+            "{proof}: {out}"
+        );
+    }
+}

@@ -4,10 +4,16 @@ use std::path::Path;
 
 const ADAPTERS: [&str; 2] = ["crates/core/src/tracker/gh.rs", "crates/core/src/forge/gh.rs"];
 
-const GH_LITERAL: [(&str, &str); 1] = [(
-    "crates/core/src/doctor.rs",
-    "doctor checks gh itself: its login, repo access, the fast checks on recent PRs",
-)];
+const GH_LITERAL: [(&str, &str); 2] = [
+    (
+        "crates/core/src/doctor.rs",
+        "doctor checks gh itself: its login, repo access, the fast checks on recent PRs",
+    ),
+    (
+        "crates/core/src/ci/call.rs",
+        "mirror-ci polls GitHub Actions mirror runs via gh api",
+    ),
+];
 
 const CLI_NAME: [(&str, &str); 7] = [
     ("crates/core/src/hook.rs", "the hook vets a lane's own gh commands"),

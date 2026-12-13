@@ -141,6 +141,7 @@ pub fn load(ctx: &Ctx, cfg: &Config, seen: &Seen) -> Result<Board> {
     let open = st.values().filter(|s| !s.done());
     let mut entries = vec![];
     for s in open {
+        let s = &super::facts::as_read(ev, s);
         let ep = seen.episode(s);
         let (c, clock) = (seen.cond(s, &ep).0, seen.clock(&ep));
         let Some(step) = decide(t, s, &c, &ep, &clock, l) else {

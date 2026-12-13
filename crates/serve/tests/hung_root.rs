@@ -100,7 +100,7 @@ fn a_root_whose_listing_never_returns_costs_one_probe_and_the_pass_goes_on() {
     );
     let (_, w) = run(&r.c, &f, &["waiting", "sendmeter"]);
     let line = w.lines().find(|l| l.contains("#11")).unwrap_or_default();
-    assert!(line.contains("root hung"), "{w}");
+    assert!(line.contains("the lane is working"), "{w}");
 }
 
 #[test]

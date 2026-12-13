@@ -81,7 +81,7 @@ fn demo_export_writes_the_file_set_without_running_anything() {
     assert_eq!(sheets.len(), 10, "{sheets:?}");
     for l in &sheets {
         let j = screen(&site, &format!("screens/lanes/{l}"));
-        assert_eq!(j["type"], "sheet", "{l}: {j}");
+        assert_eq!(j["type"], "screen", "{l}: {j}");
         assert!(
             lanes.contains(&format!("\"/screens/lanes/{l}\"")),
             "{l}: no row opens it"

@@ -5,10 +5,10 @@ mod ci_on;
 use crate::common;
 #[path = "flow_shadow/design_on.rs"]
 mod design_on;
+#[path = "flow_shadow/fixed_on.rs"]
+mod fixed_on;
 #[path = "flow_shadow/flow_on.rs"]
 mod flow_on;
-#[path = "flow_shadow/report_groups.rs"]
-mod report_groups;
 #[path = "flow_shadow/respawn_on.rs"]
 mod respawn_on;
 #[path = "flow_shadow/review_on.rs"]
@@ -81,7 +81,7 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let s = step("impl", ended, &fresh, quiet);
     assert_eq!(
         (s.row.as_str(), s.now.due(), s.expired),
-        ("issue/build/lane-ended", None, true)
+        ("issue/build/lane-ended", Some(Action::Nudge), true)
     );
     let row = "issue/build/lane-ended";
     assert_eq!(
@@ -490,210 +490,6 @@ fn a_start_that_keeps_failing_backs_off_repairs_then_holds_quietly() {
     assert_eq!((h.code.as_str(), &h.release), ("RESPAWN_LOOP", &Release::Repair));
     assert_eq!(s.deadline.at(), Some(NOW + l.start_hold_hours * 3600));
     assert_eq!((s.exit.clone(), s.owner), (Exit::Retry(Action::Start), Owner::Drive));
-}
-
-fn ready(name: &str, config: &str) -> (drover::Ctx, Fake, FakeShed) {
-    let c = ctx(&tmpdir(name), config);
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    let wt = c.worktrees.join("sendmeter").join("issue-12");
-    std::fs::create_dir_all(&wt).unwrap();
-    let ev = |ts, kind: &str, d| append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
-    let head = format!("abc{}", "0".repeat(37));
-    ev(
-        10,
-        "spawn",
-        json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "workspace": "",
-            "runtime": "shed", "worktree": wt, "branch": "issue-12"}),
-    );
-    ev(30, "verdict", json!({"verdict": "PASS", "sha": head, "body": "PASS"}));
-    let check = json!({"__typename": "CheckRun", "name": "actionlint", "status": "IN_PROGRESS",
-        "conclusion": null, "databaseId": 4242, "startedAt": "1970-01-12T13:00:00Z",
-        "detailsUrl": "https://github.com/jirathip-dev/sendmeter/actions/runs/777/job/4242"});
-    let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
-        "statusCheckRollup": [check]});
-    let r = Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
-        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
-        .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("gh pr view issue-12", &pr.to_string())
-        .reply(
-            "gh api repos/jirathip-dev/sendmeter/actions/runs/777 --jq",
-            "completed 1970-01-12T13:40:00Z\n",
-        )
-        .reply(
-            "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
-            &format!("{head}\n"),
-        )
-        .reply("gh run rerun", "")
-        .reply("git -C", "");
-    (c, r, sh)
-}
-
-const SHADOW: [&str; 4] = ["row-entered", "row-tried", "row-escalated", "flow-disagree"];
-
-fn shadow_cfg() -> String {
-    CONFIG.replace(
-        "integration = \"staging\"   # never main",
-        "integration = \"staging\"\nflow = \"shadow\"",
-    )
-}
-
-fn drive(c: &drover::Ctx, r: &Fake) -> (Vec<String>, Vec<Event>) {
-    let (code, out) = run(c, r, &["drive"]);
-    assert_eq!(code, 0, "{out}");
-    let all = read(&c.state).unwrap().to_vec();
-    let (shadow, today): (Vec<Event>, Vec<Event>) = all.into_iter().partition(|e| SHADOW.contains(&e.kind.as_str()));
-    (today.into_iter().map(|e| e.kind).collect(), shadow)
-}
-
-#[test]
-fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does() {
-    let legacy_cfg = CONFIG.replace(
-        "integration = \"staging\"   # never main",
-        "integration = \"staging\"\nflow = \"legacy\"",
-    );
-    let (lc, lr, _ls) = ready("flow-legacy", &legacy_cfg);
-    let (today_legacy, none) = drive(&lc, &lr);
-    assert!(none.is_empty(), "legacy logs no shadow event: {none:?}");
-
-    let (c, r, _sh) = ready("flow-shadow", &shadow_cfg());
-    let (today, shadow) = drive(&c, &r);
-    assert_eq!(today, today_legacy, "today's drive logged the same events");
-    let dir = |r: &Fake, c: &drover::Ctx| {
-        let root = c.state.parent().unwrap().parent().unwrap().display().to_string();
-        let calls = r.calls.borrow();
-        let mine = calls.iter().filter(|x| !x.starts_with("date -r "));
-        mine.map(|x| x.replace(&root, "")).collect::<Vec<_>>()
-    };
-    assert_eq!(dir(&r, &c), dir(&lr, &lc), "today's drive ran the same commands");
-
-    let entered = shadow.iter().find(|e| e.kind == "row-entered").unwrap();
-    assert_eq!(entered.str("row"), Some("issue/ready/ci-running"));
-    assert_eq!(entered.data["shadow"], true);
-    assert!(entered.is_passive());
-    let action: Vec<&Event> = shadow.iter().filter(|e| e.kind == "flow-disagree").collect();
-    assert_eq!(action.len(), 1, "{shadow:?}");
-    assert_eq!(action[0].str("kind"), Some("action"));
-    assert_eq!(action[0].data["table"]["owner"], "ci");
-
-    let (_, again) = drive(&c, &r);
-    let n = |v: &[Event], k: &str| v.iter().filter(|e| e.kind == k).count();
-    assert_eq!(n(&again, "flow-disagree"), 1, "once per issue, row and episode");
-    assert_eq!(n(&again, "row-entered"), 1, "the row did not change");
-
-    let (code, out) = run(&c, &r, &["flow", "report", "sendmeter"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("action issue/ready/ci-running · today wait · 1 ·"),
-        "{out}"
-    );
-    assert!(out.contains("e.g. sendmeter #12"), "{out}");
-}
-
-#[test]
-fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
-    let (c, r, _sh) = ready("flow-late", &shadow_cfg());
-    drive(&c, &r);
-    let d = json!({"agent": "sendmeter-impl-12", "bytes": 1});
-    append(&c.state, &Event::new(5, "sendmeter", Some(12), "build-freed", d)).unwrap();
-    let (_, again) = drive(&c, &r);
-    let n = again.iter().filter(|e| e.kind == "flow-disagree").count();
-    assert_eq!(n, 1, "once per issue, row and episode: {again:?}");
-}
-
-#[test]
-fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
-    let (c, r, _sh) = ready("flow-tries", &shadow_cfg());
-    drive(&c, &r);
-    let l = Limits::default();
-    let mut c = c;
-    for _ in 0..3 {
-        c.now += l.ci_stuck_minutes * 60 + 1;
-        drive(&c, &r);
-    }
-    let (_, shadow) = drive(&c, &r);
-    let tries: Vec<&Event> = shadow.iter().filter(|e| e.kind == "row-tried").collect();
-    assert_eq!(tries.len(), 3, "{shadow:?}");
-    assert!(tries
-        .iter()
-        .all(|e| e.str("code") == Some("TIMEOUT") && e.data["shadow"] == true));
-    assert_eq!(tries[1].str("action"), Some("unstick-ci"));
-    let up: Vec<&Event> = shadow.iter().filter(|e| e.kind == "row-escalated").collect();
-    assert_eq!(up.len(), 1);
-    assert_eq!(up[0].str("level"), Some("orchestrator"));
-    assert!(
-        !read(&c.state).unwrap().iter().any(|e| e.kind == "needs-human"),
-        "a shadow escalation raises no card"
-    );
-    c.now += l.act_minutes * 60;
-    let (_, shadow) = drive(&c, &r);
-    let esc: Vec<&Event> = (shadow.iter())
-        .filter(|e| e.kind == "flow-disagree" && e.str("kind") == Some("escalation"))
-        .collect();
-    assert_eq!(esc.len(), 1, "the table reached a person and today did not");
-    assert_eq!(
-        (esc[0].str("table_level"), esc[0].data["drive_at"].is_null()),
-        (Some("orchestrator"), true)
-    );
-}
-
-#[test]
-fn the_report_counts_respawns_per_fleet_per_day() {
-    let (c, r, _sh) = ready("flow-respawns", CONFIG);
-    let ev = |kind: &str, d| append(&c.state, &Event::new(c.now, "sendmeter", Some(12), kind, d)).unwrap();
-    ev("respawn", json!({"role": "impl", "why": "lane gone"}));
-    ev(
-        "supersede",
-        json!({"role": "impl", "by": "drive", "killed": ["sendmeter-impl-12"]}),
-    );
-    ev("supersede", json!({"role": "impl", "by": "drive", "killed": []}));
-    let (code, out) = run(&c, &r, &["flow", "report", "sendmeter"]);
-    assert_eq!(code, 0, "{out}");
-    let day = drover::lesson::ymd(c.now / 86400);
-    let line = format!("respawns sendmeter {day} · 2 (1 lane gone or stalled, 1 live lane replaced)");
-    assert!(out.contains(&line), "{out}");
-}
-
-#[test]
-fn the_board_logs_a_start_disagreement_where_the_start_count_holds_what_today_admits() {
-    let c = ctx(&tmpdir("flow-board"), &shadow_cfg());
-    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    for ago in [30, 20, 10] {
-        let d = json!({"step": "spawn", "role": "impl", "error": "prompt never landed"});
-        append(
-            &c.state,
-            &Event::new(c.now - ago * 60, "sendmeter", Some(12), "spawn-error", d),
-        )
-        .unwrap();
-    }
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    let r = Fake::default()
-        .reply("which shed", "/opt/shed/bin/shed\n")
-        .pressure("1\n")
-        .idle(90)
-        .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
-        .reply("git -C", "");
-    let (code, out) = run(&c, &r, &["drive"]);
-    assert_eq!(code, 0, "{out}");
-    let ev = read(&c.state).unwrap().to_vec();
-    let start: Vec<&Event> = (ev.iter())
-        .filter(|e| e.kind == "flow-disagree" && e.str("kind") == Some("start"))
-        .collect();
-    assert_eq!(start.len(), 1, "{ev:?}");
-    assert_eq!(start[0].str("row"), Some("issue/queued/start"));
-    assert_eq!(
-        (
-            start[0].data["table"]["admit"].clone(),
-            start[0].data["drive"]["admit"].clone()
-        ),
-        (json!(false), json!(true))
-    );
-    assert!(start[0].is_passive());
 }
 
 #[test]

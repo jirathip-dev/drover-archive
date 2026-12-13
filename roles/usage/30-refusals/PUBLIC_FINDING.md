@@ -1,0 +1,1 @@
+- PUBLIC_FINDING: `drover security file` (#2164): the fleet's tracker is public, so filing a confirmed finding would publish a working exploit before a fix exists; nothing is filed, leave the write-up in the lane's pane and end with `drover done --no-change`
