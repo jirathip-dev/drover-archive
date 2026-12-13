@@ -32,13 +32,17 @@ fn job_end(j: &Value) -> (JobEnd, Option<String>) {
     }
 }
 
+fn is_nightly(event: &str) -> bool {
+    matches!(event, "schedule" | "workflow_dispatch")
+}
+
 impl Adapter for Github {
     fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>> {
         let repo = &c.project.path;
         let all = c.get(&format!("repos/{repo}/actions/runs?branch={branch}&per_page={limit}"))?;
         Ok(list(&all, "/workflow_runs")
             .iter()
-            .filter(|r| (str_at(r, "/event") == "schedule") == (t == Trigger::Schedule))
+            .filter(|r| is_nightly(&str_at(r, "/event")) == (t == Trigger::Schedule))
             .map(|r| Run {
                 id: u64_at(r, "/id"),
                 pipeline: str_at(r, "/name"),
@@ -85,5 +89,15 @@ impl Adapter for Github {
             c.project.path, job.rerun_id
         );
         c.send("POST", &path, None)
+    }
+
+    fn dispatch(&self, c: &Call, branch: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
+        let wf = workflow.unwrap_or("nightly.yml");
+        let path = format!("repos/{}/actions/workflows/{wf}/dispatches", c.project.path);
+        let body = match runner {
+            Some(r) => serde_json::json!({"ref": branch, "inputs": {"runner": r}}),
+            None => serde_json::json!({"ref": branch}),
+        };
+        c.send("POST", &path, Some(&body))
     }
 }

@@ -67,17 +67,33 @@ impl<'a> Call<'a> {
             a.splice(1..1, argv(&["--method", method]));
         }
         a.push(path.to_string());
-        if let Some(b) = body {
-            a.extend(argv(&["--body", &b.to_string()]));
-        }
+        let stdin_body = match (self.project.host, body) {
+            (Host::Azure, Some(b)) => {
+                a.extend(argv(&["--body", &b.to_string()]));
+                None
+            }
+            (Host::Github | Host::Gitlab, Some(b)) => {
+                a.extend(argv(&["--input", "-"]));
+                Some(b.to_string())
+            }
+            (_, None) => None,
+        };
         let prog = self.prog();
-        let o = match &self.token {
-            None => self.r.run_for(prog, &a, "", self.wait)?,
-            Some(t) => {
+        let o = match (&self.token, stdin_body) {
+            (None, None) => self.r.run_for(prog, &a, "", self.wait)?,
+            (None, Some(b)) => self.r.run_for(prog, &a, &b, self.wait)?,
+            (Some(t), None) => {
                 let sh = format!("{}=\"$(cat)\"; export {0}; exec \"$@\"", self.token_var());
                 let mut all = argv(&["-c", &sh, "sh", prog]);
                 all.extend(a);
                 self.r.run_for("sh", &all, t, self.wait)?
+            }
+            (Some(t), Some(b)) => {
+                let sh = format!("IFS= read -r {0}; export {0}; exec \"$@\"", self.token_var());
+                let mut all = argv(&["-c", &sh, "sh", prog]);
+                all.extend(a);
+                let input = format!("{t}\n{b}");
+                self.r.run_for("sh", &all, &input, self.wait)?
             }
         };
         if o.code == 124 {

@@ -109,8 +109,14 @@ pub(crate) const DAILY: &str = "daily";
 
 pub(crate) const NIGHTLY: &str = "nightly";
 
-/// The sweep of the integration head: with gatekeeper, each daily gate of `tiers` unscoped, its nightly gates as CI and `local/coverage` when `f.local_nightly` is true and the tree has it; then each `[run]` command; every part runs.
+/// The sweep of the integration head: with gatekeeper, each daily gate of `tiers` unscoped, its nightly gates as CI and `local/coverage` when local sweep runs and the tree has it; overrides `check_on` to `[<tag>]` when `nightly = "runners:<tag>"`.
 pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (bool, bool)) -> Plan {
+    let target = f.nightly_target();
+    let runs_nightly = target.runs_local_sweep();
+    let (on, then_on) = match target.runners_tag() {
+        Some(tag) => (Some(tag), vec![]),
+        None => super::spec::split(&f.check_on),
+    };
     let gates = tiers
         .daily()
         .iter()
@@ -125,13 +131,15 @@ pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (boo
     ];
     let ci = ci
         .into_iter()
-        .filter(|(n, _)| f.local_nightly && ((coverage && !has_cov) || *n == NIGHTLY));
+        .filter(|(n, _)| runs_nightly && ((coverage && !has_cov) || *n == NIGHTLY));
     let gates = gates.chain(ci).filter(|_| gatekeeper);
     let runs = tiers.run().iter().map(|(n, c)| (n.as_str(), c.clone()));
     let parts = gates
         .chain(runs)
         .map(|(name, run)| Step {
             reuse: false,
+            on,
+            then_on: then_on.clone(),
             ..part(name, &run, f, Tier::Daily)
         })
         .collect();
@@ -265,5 +273,22 @@ mod tests {
                 assert!(p.run.contains("--all"), "{}: missing --all in `{}`", p.name, p.run);
             }
         }
+    }
+
+    #[test]
+    fn daily_plan_runners_target_overrides_check_on() {
+        let f = fleet_cfg("check_on = [\"macos\"]\nnightly = \"runners:linux\"");
+        let plan = daily(&f, &Tiers::for_test(&["rust/complexity"]), (true, true));
+        let names: Vec<&str> = plan.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["rust/complexity", "nightly", "local/coverage"]);
+        for p in &plan.parts {
+            assert_eq!(p.on, Some(crate::config::Platform::Linux), "{}", p.name);
+            assert!(p.then_on.is_empty(), "{}", p.name);
+        }
+
+        let off = fleet_cfg("nightly = \"off\"");
+        let plan_off = daily(&off, &Tiers::for_test(&["rust/complexity"]), (true, true));
+        let names_off: Vec<&str> = plan_off.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names_off, ["rust/complexity"]);
     }
 }

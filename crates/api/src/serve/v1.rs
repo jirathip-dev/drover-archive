@@ -735,10 +735,14 @@ const KEPT: [&str; 3] = ["pipelines", "mirrors", "followups"];
 fn unread(cfg: &Config, (part, fleet): (&str, &str), why: &str) -> Value {
     match part {
         "mirrors" => {
-            let all = cfg.fleet.get(fleet).map_or(&[][..], |f| f.mirror.as_slice());
-            (all.iter())
+            let Some(f) = cfg.fleet.get(fleet) else {
+                return Value::Array(vec![]);
+            };
+            let nightly = f.nightly_target().label();
+            (f.mirror.iter())
                 .map(|m| {
-                    json!({"mirror": m.name, "url": m.url, "public": m.public, "refs": [], "pushing_since": null,
+                    json!({"mirror": m.name, "url": m.url, "public": m.public, "watch": m.active_watches(f),
+                    "nightly": nightly, "refs": [], "pushing_since": null,
                     "unreachable": why, "pushed_at": null, "error": null, "error_at": null})
                 })
                 .collect()

@@ -48,23 +48,48 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
 
 `drover status` and the board show the last sweep: `sweep <sha> clean|red: <gates> <age> ago · cleanup #N`.
 
+## Nightly target, runner selection, and per-mirror `watch` filter (#2968)
+
+Each fleet chooses where its nightly runs and which mirrors `drover mirror watch` polls from `fleet.toml`, without repo PRs:
+
 ```toml
 [fleet.web]
-local_nightly = false # external CI (GitLab SaaS / Azure DevOps) runs nightly & coverage
+nightly = "mirror:github"       # "local" | "runners:<tag>" | "mirror:<name>" | "off"
+nightly_runner = "ubuntu-latest" # passed as dispatch input `runner` (GitHub) or variable `NIGHTLY_RUNNER` (GitLab)
+# local_nightly = false          # legacy fallback when `nightly` is omitted (`true` -> "local", `false` -> off-host mirror watch)
+
+[[fleet.web.mirror]]
+name = "github"
+url = "https://github.com/owner/web"
+watch = ["push", "nightly"]     # subset of ["push", "nightly"]; [] disables CI watching; omitted keeps host defaults
+nightly_workflow = "nightly.yml" # GitHub workflow file to dispatch (default: "nightly.yml")
+
+[[fleet.web.mirror]]
+name = "gitlab"
+url = "git@gitlab.com:group/web.git"
+watch = []                      # push-only standby mirror: pushed on merge, ignored by `drover mirror watch`
 
 [limits]
-sweep_hours = 0       # disable local daily sweeps globally
+sweep_hours = 0       # disable daily sweeps and cloud nightly dispatches globally
 
 [fleet.web.job.cleanup]
 every = "off"         # no sweep for this fleet
 ```
+
+- **`nightly` targets:**
+  - `"local"` runs the daily sweep on the main host (existing behavior).
+  - `"runners:<tag>"` (`macos` or `linux`) runs the daily sweep through `runners` with `check_on` overridden to `[<tag>]` for that sweep run.
+  - `"mirror:<name>"` skips the local daily sweep; on the daily sweep schedule (when the integration head moved since the last dispatch and `sweep_hours` elapsed), `drover integration <fleet> sweep` dispatches nightly on that single mirror — GitHub `POST repos/{repo}/actions/workflows/{nightly_workflow}/dispatches` (`{"ref": "<integration>", "inputs": {"runner": "<nightly_runner>"}}`, omitting `inputs` when `nightly_runner` is unset) or GitLab `POST projects/{id}/pipeline` (`ref` + `variables` `NIGHTLY=1` and optional `NIGHTLY_RUNNER`) — and records a passive `nightly-dispatched` event `(fleet, mirror, sha, runner)` to prevent duplicate dispatches for the same head.
+  - `"off"` disables both local daily sweeps and cloud nightly watches; `drover promote` does not block on nightly.
+  - When `nightly` is omitted, `local_nightly` keeps backward compatibility (`true` -> `"local"`, `false` -> legacy off-host watch on every supported CI mirror). When `nightly` is set, it takes precedence over `local_nightly`.
+- **Per-mirror `watch`:** `watch` accepts `"push"` (release/push watch) and `"nightly"` (nightly watch), or `[]` to disable CI watching on a standby mirror. When `watch` is omitted on a supported CI host (GitHub, GitLab, Azure), `"push"` is active and `"nightly"` is active on the selected `nightly = "mirror:<name>"` mirror (or all supported CI mirrors under legacy `local_nightly = false`). `drover mirror ci <fleet>` and `drover mirror status <fleet>` show both each mirror's active `watch` roles and the fleet's active `nightly` target.
 
 ## Three-tier CI split (PR, cloud nightly, promotion)
 
 Heavy fleets split verification and delivery into three tiers so the main host stays fast for PR checks and agent lanes:
 
 1. **PR checks (main host, minutes).** `.gatekeeper/gates/` PR gates stay within `core/pr-speed` budgets: formatting, lint, types, architecture/law proofs, diff-scoped unit tests (`[select]` / `[scope]`), and at most one smoke browser test.
-2. **Cloud nightly (GitLab SaaS / Azure DevOps, off-hours).** Heavy gates marked `when = "nightly"` (full test matrices, `llvm-cov` coverage, soak/sim, perf benchmarks, multi-browser UI audits) run on scheduled cloud runners against the integration branch (`staging`) with `local_nightly = false` on `[fleet.<n>]`. Failures feed back via one deduplicated standing issue per fleet (with suspect PRs since the last green nightly, auto-closed on green), Desk triage on first red / infra flake, and the `sweep_red_max` ratchet only once a green baseline exists.
+2. **Cloud nightly (GitHub Actions / GitLab SaaS / Azure DevOps, off-hours).** Heavy gates marked `when = "nightly"` (full test matrices, `llvm-cov` coverage, soak/sim, perf benchmarks, multi-browser UI audits) run on cloud runners against the integration branch (`staging`) with `nightly = "mirror:<name>"` (or legacy `local_nightly = false`) on `[fleet.<n>]`. Drover dispatches nightly on `mirror:github` (`workflow_dispatch`) and `mirror:gitlab` (`api`) and watches both scheduled and dispatched runs. Failures feed back via one deduplicated standing issue per fleet (with suspect PRs since the last green nightly, auto-closed on green), Desk triage on first red / infra flake, and the `sweep_red_max` ratchet only once a green baseline exists.
 3. **Promotion and release (`.drover/pipelines/`).** Packaging, signing, publishing, and deploy pipelines live strictly in `.drover/pipelines/`, never inside code-verification gates. Production promotions (`staging` -> `main`) should gate on the latest cloud nightly being green (for example a `promotion.toml` `nightly-green` step or a `pre-receive` promotion guard with an audited force-override option) rather than fast-forwarding a red `staging` branch blindly.
 
 ### End-to-end issue flow (`design` -> `impl` -> `gates` / `rev` -> `staging` -> nightly -> `main`)

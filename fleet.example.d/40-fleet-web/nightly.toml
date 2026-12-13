@@ -1,0 +1,2 @@
+# nightly = "mirror:github"   # #2968: where nightly runs: "local" (default), "runners:<tag>" (macos/linux), "mirror:<name>", or "off"; takes precedence over `local_nightly`
+# nightly_runner = "ubuntu-latest"   # #2968: runner label passed as `runner` input (GitHub) or `NIGHTLY_RUNNER` variable (GitLab) when dispatching cloud nightly

@@ -75,7 +75,7 @@ pub struct Job {
     pub infra: Option<String>,
 }
 
-/// A CI host's reads and its one write, a rerun.
+/// A CI host's reads, rerun, and nightly dispatch.
 pub trait Adapter: Sync {
     fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>>;
     fn jobs(&self, c: &Call, run: &Run) -> Result<Vec<Job>>;
@@ -86,6 +86,7 @@ pub trait Adapter: Sync {
         Ok(cause::classify(&c.text(&job.log)?, job.step.clone()))
     }
     fn rerun(&self, c: &Call, job: &Job) -> Result<()>;
+    fn dispatch(&self, c: &Call, branch: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()>;
 }
 
 /// A mirror whose CI drover reads.
@@ -121,9 +122,28 @@ pub fn of<'a>(ctx: &Ctx, r: &'a dyn Runner, m: &'a Mirror) -> Option<Ci<'a>> {
     })
 }
 
-/// Whether any of the fleet's mirrors is on a CI host drover reads.
+/// Dispatch the configured nightly workflow on named CI mirror `mirror_name` for `f.integration`.
+pub fn dispatch_nightly(ctx: &Ctx, r: &dyn Runner, f: &Fleet, mirror_name: &str) -> Result<()> {
+    let m = f
+        .mirror
+        .iter()
+        .find(|m| m.name == mirror_name)
+        .ok_or_else(|| anyhow::anyhow!("{}: unknown mirror \"{mirror_name}\"", f.name))?;
+    let ci = of(ctx, r, m)
+        .ok_or_else(|| anyhow::anyhow!("{}: mirror \"{mirror_name}\" is not on a supported CI host", f.name))?;
+    ci.adapter.dispatch(
+        &ci.call,
+        &f.integration,
+        m.nightly_workflow.as_deref(),
+        f.nightly_runner.as_deref(),
+    )
+}
+
+/// Whether any of the fleet's mirrors has at least one active CI watch.
 pub fn watched(f: &Fleet) -> bool {
-    f.mirror.iter().any(|m| host::project(&m.url).is_some())
+    f.mirror
+        .iter()
+        .any(|m| watches().into_iter().any(|w| (w.applies)(f, m)))
 }
 
 /// The watches every watched mirror runs.
@@ -173,11 +193,12 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         return Ok(());
     };
     for m in &f.mirror {
+        let active: Vec<&Watch> = watches().into_iter().filter(|w| (w.applies)(f, m)).collect();
+        if active.is_empty() {
+            continue;
+        }
         let Some(ci) = of(ctx, r, m) else { continue };
-        let read = watches()
-            .into_iter()
-            .filter(|w| (w.applies)(f))
-            .try_for_each(|w| poll(ctx, cfg, r, out, (f, &ci, w)));
+        let read = active.into_iter().try_for_each(|w| poll(ctx, cfg, r, out, (f, &ci, w)));
         let err = read.err().map(|e| crate::lanes::mask(&format!("{e:#}")));
         reach(ctx, cfg, out, (fleet, m), err.as_deref())?;
     }
@@ -361,13 +382,27 @@ fn row(fleet: &str, (m, w): (&Mirror, &str), job: &str, ep: &Episode) -> Value {
     json!({"fleet": fleet, "mirror": m.name, "watch": w, "job": job, "state": state, "detail": detail})
 }
 
-/// `drover mirror ci <fleet>`: each watched job's episode per mirror and watch, from the log; no CI call.
+fn watch_words(roles: &[&str]) -> String {
+    if roles.is_empty() {
+        "none".into()
+    } else {
+        roles.join(", ")
+    }
+}
+
+/// `drover mirror ci <fleet>`: active nightly target, each mirror's watch roles, and each watched job's episode from the log; no CI call.
 pub fn show(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
     let log = working(&ctx.state)?;
+    let nightly = f.nightly_target().label();
+    let mirrors: Vec<Value> = f
+        .mirror
+        .iter()
+        .map(|m| json!({"mirror": m.name, "watch": m.active_watches(f)}))
+        .collect();
     let mut rows = vec![];
-    for m in f.mirror.iter().filter(|m| host::project(&m.url).is_some()) {
-        for w in watches() {
+    for m in &f.mirror {
+        for w in watches().into_iter().filter(|w| (w.applies)(f, m)) {
             let key = Key {
                 fleet,
                 watch: w.name,
@@ -379,8 +414,18 @@ pub fn show(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, as_json): (&st
         }
     }
     if as_json {
-        writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
+        let payload = json!({
+            "fleet": fleet,
+            "nightly": nightly,
+            "mirrors": mirrors,
+            "jobs": rows,
+        });
+        writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
         return Ok(0);
+    }
+    writeln!(out, "{fleet}: nightly {nightly}")?;
+    for m in &f.mirror {
+        writeln!(out, "  {}: watch {}", m.name, watch_words(&m.active_watches(f)))?;
     }
     if rows.is_empty() {
         writeln!(out, "{fleet}: no watched job seen yet")?;
@@ -401,11 +446,11 @@ pub fn show(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, as_json): (&st
     Ok(0)
 }
 
-/// `drover integration <fleet> nightly` for a `local_nightly = false` fleet: each watched mirror's last scheduled run, green or red, with its link; the nightly watch owns the standing issue, so it exits 0.
+/// `drover integration <fleet> nightly` for an off-host nightly fleet: each nightly-watched mirror's last run, green or red, with its link; the nightly watch owns the standing issue, so it exits 0.
 pub fn report(ctx: &Ctx, out: &mut dyn Write, fleet: &str, f: &Fleet) -> Result<i32> {
     let log = working(&ctx.state)?;
-    for m in f.mirror.iter().filter(|m| host::project(&m.url).is_some()) {
-        let w = &nightly::NIGHTLY;
+    let w = &nightly::NIGHTLY;
+    for m in f.mirror.iter().filter(|m| (w.applies)(f, m)) {
         let key = Key {
             fleet,
             watch: w.name,
@@ -453,12 +498,14 @@ pub fn green_night(log: &[Event], fleet: &str) -> bool {
     })
 }
 
-/// Latest finished scheduled nightly on `f.integration` across watched mirrors: `Ok(())` when seen and every reporting mirror's latest is green.
+/// Latest finished cloud nightly on `f.integration` across nightly-watched mirrors: `Ok(())` when seen and every reporting mirror's latest is green.
 pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::Result<(), String> {
-    let watched: Vec<&Mirror> = f.mirror.iter().filter(|m| host::project(&m.url).is_some()).collect();
+    let w = &nightly::NIGHTLY;
+    let watched: Vec<&Mirror> = f.mirror.iter().filter(|m| (w.applies)(f, m)).collect();
     if watched.is_empty() {
         return Err(format!(
-            "local_nightly = false but {fleet} has no watched CI mirror configured"
+            "nightly ({}) expects cloud CI but {fleet} has no watched CI mirror configured",
+            f.nightly_target().label()
         ));
     }
     let runs = of_kind(log, &["watch-run"]);

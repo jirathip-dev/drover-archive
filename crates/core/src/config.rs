@@ -387,6 +387,10 @@ pub struct Fleet {
     /// Run daily sweeps and nightly/coverage gates locally on the main host (default `true`); `false` when external CI (GitLab or Azure DevOps) runs nightly.
     #[serde(default = "yes")]
     pub local_nightly: bool,
+    /// Where nightly runs: `"local"`, `"runners:<tag>"`, `"mirror:<name>"`, or `"off"`; takes precedence over `local_nightly`.
+    pub nightly: Option<String>,
+    /// Runner label passed as dispatch input/variable when dispatching nightly to a cloud mirror.
+    pub nightly_runner: Option<String>,
     /// The runners tags its check and pipeline steps run on, first free first (`"linux"`, `["macos", "linux"]`); empty: the main host.
     #[serde(default, deserialize_with = "platform::list")]
     pub check_on: Vec<Platform>,
@@ -550,6 +554,10 @@ pub struct Mirror {
     /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
     #[serde(default = "yes")]
     pub public: bool,
+    /// CI watches to poll on this mirror (`"push"`, `"nightly"`, or `[]` to disable); unset preserves host defaults.
+    pub watch: Option<Vec<String>>,
+    /// Workflow file dispatched for cloud nightly on this mirror (default `"nightly.yml"` on GitHub).
+    pub nightly_workflow: Option<String>,
 }
 
 impl Mirror {
@@ -1151,9 +1159,11 @@ impl Default for Limits {
 
 mod forge;
 mod limit_docs;
+mod nightly;
 mod platform;
 mod release;
 pub use limit_docs::{show, LIMIT_DOCS};
+pub use nightly::NightlyTarget;
 pub use platform::Platform;
 pub use release::ReleaseKind;
 

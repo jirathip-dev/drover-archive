@@ -699,7 +699,8 @@ pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result
             Value::Null
         };
         all.push(
-            json!({"mirror": m.name, "url": m.url, "public": m.public, "refs": rows, "pushing_since": since,
+            json!({"mirror": m.name, "url": m.url, "public": m.public, "watch": m.active_watches(f),
+            "nightly": f.nightly_target().label(), "refs": rows, "pushing_since": since,
             "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at")}),
         );
     }
@@ -707,7 +708,8 @@ pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result
 }
 
 fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
-    if cfg.fleet(fleet)?.mirror.is_empty() {
+    let f = cfg.fleet(fleet)?;
+    if f.mirror.is_empty() {
         writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
         return Ok(0);
     }
@@ -716,8 +718,18 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
         return Ok(0);
     }
+    writeln!(out, "{fleet}: nightly {}", f.nightly_target().label())?;
     print_status(out, &all)?;
     Ok(0)
+}
+
+fn watch_line(v: &Value) -> String {
+    let roles: Vec<&str> = v.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if roles.is_empty() {
+        "none".into()
+    } else {
+        roles.join(", ")
+    }
 }
 
 fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
@@ -728,9 +740,10 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
             .map_or("never".into(), |t| format!("{}Z", crate::spawn::iso(t)));
         writeln!(
             out,
-            "{} {} · last push {pushed}",
+            "{} {} · watch {} · last push {pushed}",
             m.at("mirror").as_str().unwrap_or_default(),
-            m.at("url").as_str().unwrap_or_default()
+            m.at("url").as_str().unwrap_or_default(),
+            watch_line(m.at("watch"))
         )?;
         if let Some(t) = m.at("pushing_since").as_u64() {
             writeln!(out, "  pushing since {}Z", crate::spawn::iso(t))?;

@@ -19,6 +19,13 @@ paths = ["supabase/migrations/**"]
 # fast = ["lint", "unit"]   # names of existing CI checks; `doctor` warns about names no recent PR reports
 # full_first_paths = ["supabase/migrations/**", ".github/workflows/**"]   # a PR touching these waits for the full suite
 
+# #2968: per-mirror CI watch filter (`["push", "nightly"]`, `[]` for push-only standby) and GitHub workflow file to dispatch for `nightly = "mirror:<name>"`.
+# [[fleet.web.mirror]]
+# name = "github"
+# url = "https://github.com/<owner>/web"
+# watch = ["push", "nightly"]
+# nightly_workflow = "nightly.yml"
+
 # #1756: scheduled jobs (docs/config/jobs.md): built in lesson 7d, triage 1d, deps 30d, advisory 1d; "off" opts out.
 # [fleet.web.job.triage]
 # every = "off"

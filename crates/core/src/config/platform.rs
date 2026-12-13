@@ -30,6 +30,14 @@ impl Platform {
             Platform::Linux => "linux",
         }
     }
+    /// Parse a runners tag word (`"macos"` or `"linux"`).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "macos" => Some(Platform::Macos),
+            "linux" => Some(Platform::Linux),
+            _ => None,
+        }
+    }
     /// This host's: a result's platform when it ran on the main host.
     pub fn here() -> Platform {
         if cfg!(target_os = "linux") {

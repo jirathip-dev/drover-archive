@@ -200,7 +200,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "sweep_hours",
-        "the `cleanup` job asks for a sweep of the integration head's daily gates when the head moved and this long passed since the last sweep was asked (0: off; per-fleet off: `[fleet.<n>] local_nightly = false`)",
+        "the `cleanup` job asks for a sweep or cloud nightly dispatch of the integration head when the head moved and this long passed since the last one (0: off; per-fleet off: `[fleet.<n>] nightly = \"off\"` or `local_nightly = false`)",
     ),
     (
         "sweep_red_max",

@@ -54,12 +54,16 @@ fn guard(ctx: &Ctx, r: &dyn Runner, fleet: &str, f: &Fleet, dir: &Path, sha: &st
             ),
         };
     }
-    if !f.local_nightly {
-        let log = working(&ctx.state)?;
-        return match crate::ci::nightly_standing(&log, fleet, f) {
-            Ok(()) => Ok(()),
-            Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
-        };
+    match f.nightly_target() {
+        crate::config::NightlyTarget::Off => return Ok(()),
+        crate::config::NightlyTarget::Mirror(_) | crate::config::NightlyTarget::OffHost => {
+            let log = working(&ctx.state)?;
+            return match crate::ci::nightly_standing(&log, fleet, f) {
+                Ok(()) => Ok(()),
+                Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
+            };
+        }
+        crate::config::NightlyTarget::Local | crate::config::NightlyTarget::Runners(_) => {}
     }
     if crate::gatekeeper::has_nightly_at(r, dir, sha) {
         let log = working(&ctx.state)?;

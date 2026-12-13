@@ -296,7 +296,7 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &s
         );
     }
     let st = fold(&events);
-    if f.local_nightly && crate::sweep::held(&events, &st, fleet).is_some() {
+    if f.nightly_target().runs_local_sweep() && crate::sweep::held(&events, &st, fleet).is_some() {
         return gate::refused(
             "STAGING_RED",
             format!("{fleet}: integration branch is held by red sweep; fix staging and rerun"),

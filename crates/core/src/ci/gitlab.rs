@@ -29,13 +29,17 @@ fn job_end(status: &str, allowed: bool) -> JobEnd {
     }
 }
 
+fn is_nightly(source: &str) -> bool {
+    matches!(source, "schedule" | "api")
+}
+
 impl Adapter for Gitlab {
     fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>> {
         let path = format!("projects/{}/pipelines?ref={branch}&per_page={limit}", project(c));
         let all = c.get(&path)?;
         Ok(list(&all, "")
             .iter()
-            .filter(|p| (str_at(p, "/source") == "schedule") == (t == Trigger::Schedule))
+            .filter(|p| is_nightly(&str_at(p, "/source")) == (t == Trigger::Schedule))
             .map(|p| Run {
                 id: u64_at(p, "/id"),
                 pipeline: String::new(),
@@ -93,5 +97,15 @@ impl Adapter for Gitlab {
             &format!("projects/{}/jobs/{}/retry", project(c), job.rerun_id),
             None,
         )
+    }
+
+    fn dispatch(&self, c: &Call, branch: &str, _workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
+        let path = format!("projects/{}/pipeline", project(c));
+        let mut vars = vec![serde_json::json!({"key": "NIGHTLY", "value": "1"})];
+        if let Some(r) = runner {
+            vars.push(serde_json::json!({"key": "NIGHTLY_RUNNER", "value": r}));
+        }
+        let body = serde_json::json!({"ref": branch, "variables": vars});
+        c.send("POST", &path, Some(&body))
     }
 }

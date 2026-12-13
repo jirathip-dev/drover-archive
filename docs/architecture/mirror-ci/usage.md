@@ -2,20 +2,44 @@
 
 ## The owner and the orchestrators
 
-Nothing to configure. A fleet with a `[[fleet.<n>.mirror]]` whose URL is on `gitlab.com`, `dev.azure.com` (or
-`ssh.dev.azure.com`, `*.visualstudio.com`) or `github.com` is watched. Any other URL (a path, `file://`, a host
-drover does not know) is pushed as today and not watched.
+By default, every `[[fleet.<n>.mirror]]` whose URL is on `gitlab.com`, `dev.azure.com` (or `ssh.dev.azure.com`,
+`*.visualstudio.com`) or `github.com` is watched for `push` (and for `nightly` when selected by `nightly = "mirror:<name>"`
+or legacy `local_nightly = false`). Any other URL (a path, `file://`, a host drover does not know) is pushed and not
+watched.
+
+For dual-mirror fleets or config-driven nightly dispatch (#2968), set `watch` and `nightly_workflow` per mirror and
+`nightly` / `nightly_runner` on `[fleet.<n>]`:
+
+```toml
+[fleet.app]
+nightly = "mirror:github"       # "local" | "runners:<tag>" | "mirror:<name>" | "off"
+nightly_runner = "ubuntu-latest"
+
+[[fleet.app.mirror]]
+name = "github"
+url = "https://github.com/owner/app"
+watch = ["push", "nightly"]
+nightly_workflow = "nightly.yml"
+
+[[fleet.app.mirror]]
+name = "gitlab"
+url = "git@gitlab.com:group/app.git"
+watch = []                      # push-only standby mirror: ignored by `drover mirror watch`
+```
 
 ```text
 $ drover mirror ci app
-app gitlab   release  staging  build-image   red     2 runs  since 4f1c2aa  #2861 fix(1)   <run url>
-app gitlab   release  staging  test          green           at 9be01d3
-app gitlab   release  main     build-image   green           at 77a0c1e
-app azure    release  main     Deploy        rerun 1/1       at 77a0c1e                    <run url>
-app gitlab   nightly  staging  soak          red     1 night since 9be01d3  (desk told)    <run url>
+app: nightly mirror:github
+  github: watch push, nightly
+  gitlab: watch none
+app github   release  staging  build-image   red     2 runs  since 4f1c2aa  #2861 fix(1)   <run url>
+app github   release  staging  test          green           at 9be01d3
+app github   release  main     build-image   green           at 77a0c1e
+app github   nightly  staging  soak          red     1 night since 9be01d3  (desk told)    <run url>
 ```
 
-`--json` gives the same rows. `drover mirror status` is unchanged.
+`--json` returns `{"fleet", "nightly", "mirrors", "jobs"}`. `drover mirror status <fleet>` also prints the active
+`nightly` target and each mirror's `watch` roles (and includes `watch` and `nightly` on each JSON mirror entry).
 
 The desk thread gets one line when an issue is filed, through the same door a lane's ask uses:
 

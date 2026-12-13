@@ -1,11 +1,11 @@
 use super::{Cause, Trigger};
-use crate::config::Fleet;
+use crate::config::{Fleet, Mirror};
 
-/// A watch over a mirror's CI: which fleets and runs it reads, on which branches, and how a red becomes an issue.
+/// A watch over a mirror's CI: which fleets and mirrors it reads, on which branches, and how a red becomes an issue.
 pub struct Watch {
     pub name: &'static str,
     pub trigger: Trigger,
-    pub applies: fn(&Fleet) -> bool,
+    pub applies: fn(&Fleet, &Mirror) -> bool,
     pub branches: fn(&Fleet) -> Vec<String>,
     pub rerun_first: bool,
     pub one_issue: bool,
@@ -13,8 +13,8 @@ pub struct Watch {
     pub title: fn(&Red) -> String,
 }
 
-fn every(_: &Fleet) -> bool {
-    true
+fn push_watch(f: &Fleet, m: &Mirror) -> bool {
+    m.watches_role(f, "push")
 }
 
 fn release_branches(_: &Fleet) -> Vec<String> {
@@ -25,7 +25,7 @@ fn release_branches(_: &Fleet) -> Vec<String> {
 pub const RELEASE: Watch = Watch {
     name: "release",
     trigger: Trigger::Push,
-    applies: every,
+    applies: push_watch,
     branches: release_branches,
     rerun_first: true,
     one_issue: false,

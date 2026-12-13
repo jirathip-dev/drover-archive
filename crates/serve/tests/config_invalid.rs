@@ -121,3 +121,31 @@ fn a_cargo_target_dir_in_a_fleets_env_or_shared_cache_does_not_load_and_names_th
         assert_eq!(run(&ok, &Fake::default(), &["config", "show"]).0, 0);
     }
 }
+
+#[test]
+fn invalid_mirror_watch_and_nightly_show_in_banner() {
+    let c = ctx(&tmpdir("config-invalid-nightly"), GOOD);
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some(HOST.into()));
+    let cases = [
+        (
+            "[[fleet.acme.mirror]]\nname = \"gh\"\nurl = \"https://github.com/acme/app\"\nwatch = [\"bogus\"]\n",
+            "unknown watch",
+        ),
+        ("nightly = \"runners:\"\n", "needs a runners tag"),
+        ("nightly = \"mirror:missing\"\n", "unknown mirror"),
+        (
+            "nightly = \"mirror:plain\"\n[[fleet.acme.mirror]]\nname = \"plain\"\nurl = \"git@git.example.org:acme/app.git\"\n",
+            "not on a supported CI host",
+        ),
+    ];
+    for (extra, want) in cases {
+        std::fs::write(&c.config, format!("{GOOD}{extra}")).unwrap();
+        let needs: Value = serde_json::from_str(&api(&s, HOST, "", c.now, "needs")).unwrap();
+        let banner = needs["config"].as_str().unwrap_or_default();
+        assert!(
+            banner.contains("config invalid:") && banner.contains(want),
+            "{extra}: {banner}"
+        );
+    }
+}

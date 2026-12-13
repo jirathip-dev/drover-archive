@@ -84,5 +84,6 @@ fn mirrors_ok(name: &str, f: &Fleet) -> Result<()> {
             }
         }
     }
+    super::nightly::check(name, f)?;
     super::release::check(name, f)
 }

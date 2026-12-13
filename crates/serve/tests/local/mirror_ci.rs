@@ -704,3 +704,107 @@ fn a_fleet_that_runs_its_nightly_on_host_has_no_nightly_watch() {
     }
     assert!(kinds(&c, "watch-red").is_empty() && kinds(&c, "watch-run").is_empty());
 }
+
+fn dual_config(nightly: &str, github_watch: &str, gitlab_watch: &str) -> String {
+    CONFIG.replacen(
+        "[fleet.sendmeter]\n",
+        &format!("[fleet.sendmeter]\npaused = true\npublic = false\nnightly = \"{nightly}\"\n"),
+        1,
+    ) + &format!(
+        "\n[[fleet.sendmeter.mirror]]\nname = \"github\"\nurl = \"{}\"\npublic = false\n{github_watch}\
+         \n[[fleet.sendmeter.mirror]]\nname = \"gitlab\"\nurl = \"{}\"\npublic = false\n{gitlab_watch}\
+         \n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n",
+        Host::Github.url(),
+        Host::Gitlab.url()
+    )
+}
+
+#[test]
+fn dual_mirror_watch_filter_queries_only_selected_mirror_and_matches_workflow_dispatch_and_api() {
+    let cfg = dual_config("mirror:github", "", "watch = []\n");
+    let c = ctx(&tmpdir("mirror-ci-dual-gh"), &cfg);
+    let dispatched = Host::Github
+        .runs(&[(200, St::Green)])
+        .replace(r#""event":"push""#, r#""event":"workflow_dispatch""#);
+    let f = fake_of(
+        Host::Github,
+        &poll(&[(200, St::Green)], &[(200, 1, St::Green)]),
+        &dispatched,
+    );
+    let (code, out) = run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        f.calls.borrow().iter().all(|l| !l.starts_with("glab")),
+        "gitlab with watch = [] must never be queried: {:?}",
+        f.calls.borrow()
+    );
+    let runs = kinds(&c, "watch-run");
+    assert_eq!(runs.len(), 1, "workflow_dispatch matches nightly watch only: {runs:?}");
+    assert_eq!(runs[0].str("watch"), Some("nightly"));
+    assert_eq!(runs[0].str("mirror"), Some("github"));
+
+    let cfg_gl = dual_config("mirror:gitlab", "watch = []\n", "watch = [\"push\", \"nightly\"]\n");
+    let c_gl = ctx(&tmpdir("mirror-ci-dual-gl"), &cfg_gl);
+    let api_run = Host::Gitlab
+        .runs(&[(300, St::Green)])
+        .replace(r#""source":"push""#, r#""source":"api""#);
+    let f_gl = fake_of(
+        Host::Gitlab,
+        &poll(&[(300, St::Green)], &[(300, 1, St::Green)]),
+        &api_run,
+    );
+    let (code, out) = run(&c_gl, &f_gl, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        f_gl.calls.borrow().iter().all(|l| !l.starts_with("gh api")),
+        "github with watch = [] must never be queried: {:?}",
+        f_gl.calls.borrow()
+    );
+    let gl_runs = kinds(&c_gl, "watch-run");
+    assert_eq!(gl_runs.len(), 1, "api pipeline matches nightly watch only: {gl_runs:?}");
+    assert_eq!(gl_runs[0].str("watch"), Some("nightly"));
+    assert_eq!(gl_runs[0].str("mirror"), Some("gitlab"));
+}
+
+#[test]
+fn mirror_ci_and_mirror_status_show_watch_roles_and_nightly_target() {
+    let dir = tmpdir("mirror-ci-status-view");
+    let local = dir.join("repo");
+    std::fs::create_dir_all(&local).unwrap();
+    let cfg = dual_config("mirror:github", "watch = [\"push\", \"nightly\"]\n", "watch = []\n")
+        .replace("/tmp/does-not-matter/sendmeter", &local.to_string_lossy());
+    let c = ctx(&dir, &cfg);
+    let f = Fake::default().reply("git -C", "").reply("env ", "");
+
+    let (code, ci_text) = run(&c, &f, &["mirror", "ci", "sendmeter"]);
+    assert_eq!(code, 0, "{ci_text}");
+    assert!(ci_text.contains("sendmeter: nightly mirror:github"), "{ci_text}");
+    assert!(ci_text.contains("github: watch push, nightly"), "{ci_text}");
+    assert!(ci_text.contains("gitlab: watch none"), "{ci_text}");
+
+    let (code, ci_json) = run(&c, &f, &["mirror", "ci", "sendmeter", "--json"]);
+    assert_eq!(code, 0, "{ci_json}");
+    let v: Value = serde_json::from_str(&ci_json).unwrap();
+    assert_eq!(v["nightly"], json!("mirror:github"));
+    assert_eq!(
+        v["mirrors"],
+        json!([
+            {"mirror": "github", "watch": ["push", "nightly"]},
+            {"mirror": "gitlab", "watch": []}
+        ])
+    );
+
+    let (code, st_text) = run(&c, &f, &["mirror", "status", "sendmeter"]);
+    assert_eq!(code, 0, "{st_text}");
+    assert!(st_text.contains("sendmeter: nightly mirror:github"), "{st_text}");
+    assert!(st_text.contains("watch push, nightly"), "{st_text}");
+    assert!(st_text.contains("watch none"), "{st_text}");
+
+    let (code, st_json) = run(&c, &f, &["mirror", "status", "sendmeter", "--json"]);
+    assert_eq!(code, 0, "{st_json}");
+    let rows: Value = serde_json::from_str(&st_json).unwrap();
+    assert_eq!(rows[0]["nightly"], json!("mirror:github"));
+    assert_eq!(rows[0]["watch"], json!(["push", "nightly"]));
+    assert_eq!(rows[1]["nightly"], json!("mirror:github"));
+    assert_eq!(rows[1]["watch"], json!([]));
+}

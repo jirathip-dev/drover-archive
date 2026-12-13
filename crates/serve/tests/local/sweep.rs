@@ -831,3 +831,218 @@ fn a_sweep_where_every_gate_skipped_for_scope_is_not_counted_as_green() {
         "closed"
     );
 }
+
+fn world_nightly(name: &str, fleet_extra: &str, mirrors: &str) -> World {
+    let w = super::world_with(name, "");
+    let mut cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    if !fleet_extra.is_empty() {
+        cfg = cfg.replacen("[fleet.sendmeter]\n", &format!("[fleet.sendmeter]\n{fleet_extra}\n"), 1);
+    }
+    if !mirrors.is_empty() {
+        cfg.push('\n');
+        cfg.push_str(mirrors);
+    }
+    std::fs::write(&w.c.config, cfg).unwrap();
+    w
+}
+
+#[test]
+fn mirror_github_sweep_dispatches_workflow_with_runner_and_dedupes_per_sha() {
+    let w = world_nightly(
+        "sweep-mirror-gh",
+        "\nnightly = \"mirror:github\"\nnightly_runner = \"ubuntu-latest\"",
+        "[[fleet.sendmeter.mirror]]\nname = \"github\"\nurl = \"https://github.com/owner/app\"\nnightly_workflow = \"custom-nightly.yml\"\n",
+    );
+    let head1 = land(&w, &[("a.txt", Some("1\n"))], "first (#60)");
+    let fake = Fake::default().reply("gh api --method POST repos/owner/app/actions/workflows/", "");
+    let r = Host::new(&fake);
+
+    let (code, out) = sweep(&w.c, &r);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("dispatched nightly to mirror github at {head1:.7}")),
+        "{out}"
+    );
+    assert!(
+        runs::list(&w.c, "sendmeter", Some("daily")).unwrap().is_empty(),
+        "mirror nightly skips local daily sweep"
+    );
+    let inputs = fake.inputs.borrow().clone();
+    let (cmd, stdin) = inputs
+        .iter()
+        .find(|(c, _)| c.starts_with("gh api --method POST"))
+        .expect("expected gh workflow_dispatch POST");
+    assert_eq!(
+        cmd,
+        "gh api --method POST repos/owner/app/actions/workflows/custom-nightly.yml/dispatches --input -"
+    );
+    let payload: serde_json::Value = serde_json::from_str(stdin).unwrap();
+    assert_eq!(
+        payload,
+        json!({"ref": "staging", "inputs": {"runner": "ubuntu-latest"}})
+    );
+    let dispatched = kinds(&w, "nightly-dispatched");
+    assert_eq!(dispatched.len(), 1);
+    assert!(dispatched[0].is_passive());
+    assert_eq!(dispatched[0].str("mirror"), Some("github"));
+    assert_eq!(dispatched[0].str("sha"), Some(head1.as_str()));
+    assert_eq!(dispatched[0].str("runner"), Some("ubuntu-latest"));
+
+    for hours in [0, 25] {
+        let fake2 = Fake::default().reply("gh api --method POST", "");
+        let (code, out) = sweep(&at(&w, hours), &Host::new(&fake2));
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("is dispatched to mirror github already"), "{out}");
+        assert!(
+            !fake2.called("gh api --method POST"),
+            "same sha must not dispatch twice"
+        );
+    }
+
+    let head2 = land(&w, &[("b.txt", Some("2\n"))], "second (#61)");
+    let fake3 = Fake::default().reply("gh api --method POST", "");
+    let (code, out) = sweep(&at(&w, 1), &Host::new(&fake3));
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("the next nightly dispatch is due in"), "{out}");
+    assert!(!fake3.called("gh api --method POST"));
+
+    let fake4 = Fake::default().reply("gh api --method POST", "");
+    let (code, out) = sweep(&at(&w, 25), &Host::new(&fake4));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("dispatched nightly to mirror github at {head2:.7}")),
+        "{out}"
+    );
+    assert_eq!(fake4.count("gh api --method POST"), 1);
+    assert_eq!(kinds(&w, "nightly-dispatched").len(), 2);
+
+    let w_def = world_nightly(
+        "sweep-mirror-gh-default",
+        "\nnightly = \"mirror:github\"",
+        "[[fleet.sendmeter.mirror]]\nname = \"github\"\nurl = \"https://github.com/owner/app\"\n",
+    );
+    let fake_def = Fake::default().reply("gh api --method POST", "");
+    let (code, out) = sweep(&w_def.c, &Host::new(&fake_def));
+    assert_eq!(code, 0, "{out}");
+    let inputs_def = fake_def.inputs.borrow().clone();
+    let (cmd_def, stdin_def) = inputs_def
+        .iter()
+        .find(|(c, _)| c.starts_with("gh api --method POST"))
+        .expect("expected default gh workflow_dispatch POST");
+    assert_eq!(
+        cmd_def,
+        "gh api --method POST repos/owner/app/actions/workflows/nightly.yml/dispatches --input -"
+    );
+    let payload_def: serde_json::Value = serde_json::from_str(stdin_def).unwrap();
+    assert_eq!(payload_def, json!({"ref": "staging"}));
+    assert!(kinds(&w_def, "nightly-dispatched")[0].val("runner").is_null());
+}
+
+#[test]
+fn mirror_gitlab_sweep_dispatches_pipeline_with_nightly_and_runner_variables() {
+    let w = world_nightly(
+        "sweep-mirror-gl",
+        "\nnightly = \"mirror:gitlab\"\nnightly_runner = \"saas-linux-large\"",
+        "[[fleet.sendmeter.mirror]]\nname = \"gitlab\"\nurl = \"git@gitlab.com:group/app.git\"\n",
+    );
+    let head = land(&w, &[("gl.txt", Some("1\n"))], "gl (#62)");
+    let fake = Fake::default().reply("glab api --method POST projects/group%2Fapp/pipeline", "{}");
+    let (code, out) = sweep(&w.c, &Host::new(&fake));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("dispatched nightly to mirror gitlab at {head:.7}")),
+        "{out}"
+    );
+    let inputs = fake.inputs.borrow().clone();
+    let (cmd, stdin) = inputs
+        .iter()
+        .find(|(c, _)| c.starts_with("glab api --method POST"))
+        .expect("expected glab pipeline POST");
+    assert_eq!(cmd, "glab api --method POST projects/group%2Fapp/pipeline --input -");
+    let payload: serde_json::Value = serde_json::from_str(stdin).unwrap();
+    assert_eq!(
+        payload,
+        json!({
+            "ref": "staging",
+            "variables": [
+                {"key": "NIGHTLY", "value": "1"},
+                {"key": "NIGHTLY_RUNNER", "value": "saas-linux-large"}
+            ]
+        })
+    );
+    let evs = kinds(&w, "nightly-dispatched");
+    assert_eq!(evs.len(), 1);
+    assert_eq!(evs[0].str("mirror"), Some("gitlab"));
+    assert_eq!(evs[0].str("runner"), Some("saas-linux-large"));
+
+    let w2 = world_nightly(
+        "sweep-mirror-gl-norunner",
+        "\nnightly = \"mirror:gitlab\"",
+        "[[fleet.sendmeter.mirror]]\nname = \"gitlab\"\nurl = \"git@gitlab.com:group/app.git\"\n",
+    );
+    let fake2 = Fake::default().reply("glab api --method POST", "{}");
+    let (code, out) = sweep(&w2.c, &Host::new(&fake2));
+    assert_eq!(code, 0, "{out}");
+    let inputs2 = fake2.inputs.borrow().clone();
+    let (_, stdin2) = inputs2
+        .iter()
+        .find(|(c, _)| c.starts_with("glab api --method POST"))
+        .expect("expected glab pipeline POST");
+    let payload2: serde_json::Value = serde_json::from_str(stdin2).unwrap();
+    assert_eq!(
+        payload2,
+        json!({
+            "ref": "staging",
+            "variables": [{"key": "NIGHTLY", "value": "1"}]
+        })
+    );
+}
+
+#[test]
+fn runners_nightly_sweep_targets_configured_runners_tag() {
+    let w = world_nightly(
+        "sweep-runners-linux",
+        "\ncheck_on = [\"macos\"]\nnightly = \"runners:linux\"",
+        "",
+    );
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = land(
+        &w,
+        &[(".gatekeeper/run", Some(GK)), (".drover/tiers.toml", Some(TIERS))],
+        "tiers (#63)",
+    );
+    let id = asked(&w.c, &r, &head, 3);
+    let queued = runs::steps(&w.c, id).unwrap();
+    assert_eq!(queued.len(), 3);
+    for s in &queued {
+        assert_eq!(
+            s.spec.on,
+            Some(drover::config::Platform::Linux),
+            "step {} must target linux runners",
+            s.name
+        );
+        assert!(s.spec.then_on.is_empty(), "step {} must not fall back to macos", s.name);
+    }
+    swept(&w, &r, id, 0);
+    let ran = r.argvs.lock().unwrap().join("\n");
+    assert!(
+        ran.contains(r"'\''--tag'\'' '\''linux'\''"),
+        "expected runners invocation for linux tag: {ran}"
+    );
+    assert!(!ran.contains("macos"), "must not invoke macos tag: {ran}");
+}
+
+#[test]
+fn nightly_off_skips_sweep_and_nightly_check() {
+    let w = world_nightly("sweep-nightly-off", "\nnightly = \"off\"", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let (code, out) = sweep(&w.c, &r);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("nightly = \"off\""), "{out}");
+    assert_eq!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap(), Vec::new());
+    let (code, out) = run(&w.c, &r, &["integration", "sendmeter", "nightly"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("nightly = \"off\""), "{out}");
+}

@@ -37,8 +37,8 @@ Open questions: 1. The CI is read, and a job rerun, with the main host's own `gl
 
 ## What I decided that the issue left open
 
-- **A scheduled run is the nightly watch's, never the release watch's.** Both watch `staging`; the run's trigger
-  splits them. Until slice 5 lands, scheduled runs are unread, as today.
+- **A scheduled or dispatched nightly run is the nightly watch's, never the release watch's.** Both watch `staging`; the run's trigger splits them (`schedule` and `workflow_dispatch` on GitHub, `schedule` and `api` on GitLab, `schedule` on Azure).
+- **Per-mirror `watch` filter and `nightly` target (#2968).** Each `[[fleet.<n>.mirror]]` may set `watch = [...]` (`"push"`, `"nightly"`, or `[]` for a push-only standby mirror), and `[fleet.<n>]` may set `nightly = "local" | "runners:<tag>" | "mirror:<name>" | "off"` plus `nightly_runner = "<label>"`. On `nightly = "mirror:<name>"`, the daily sweep dispatches nightly on that mirror via `workflow_dispatch` (GitHub) or pipeline API (GitLab) once per integration head and records a passive `nightly-dispatched` event.
 - **A red after the fix merged** sends the same issue back to `fix(n)`; no second issue, no manual step.
 - **Infra reruns are capped** at `check_infra_tries` (3) per run, then one `watch-down` alert. Never an issue.
 - **A newer run of the branch counts as the rerun.** If one already started, drover waits for it and spends no CI

@@ -108,8 +108,15 @@ pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
 /// `drover integration <fleet> nightly`, the `nightly` job's check: each red gate of the last nightly run on the integration branch (on a local fleet the last read sweep's nightly part, else gatekeeper's last scheduled run) as one JSON line; any: exit 1.
 pub fn nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
-    if !f.local_nightly && crate::ci::watched(f) {
-        return crate::ci::report(ctx, out, fleet, f);
+    match f.nightly_target() {
+        crate::config::NightlyTarget::Off => {
+            writeln!(out, "{fleet} has nightly = \"off\"")?;
+            return Ok(0);
+        }
+        crate::config::NightlyTarget::Mirror(_) | crate::config::NightlyTarget::OffHost if crate::ci::watched(f) => {
+            return crate::ci::report(ctx, out, fleet, f);
+        }
+        _ => {}
     }
     if crate::pipelines::home(f).is_some() {
         return swept(ctx, out, fleet);

@@ -13,12 +13,19 @@ use std::io::Write;
 use std::path::Path;
 
 const KIND: &str = "sweep-checked";
+const DISPATCHED: &str = "nightly-dispatched";
 const RED: &str = "sweep-red";
 const JOB: &str = "cleanup";
 const TAIL: usize = 20;
 
 fn checks<'a>(events: &'a [Event], fleet: &'a str) -> impl DoubleEndedIterator<Item = &'a Event> {
     events.iter().filter(move |e| e.kind == KIND && e.fleet == fleet)
+}
+
+fn dispatches<'a>(events: &'a [Event], fleet: &'a str, mirror: &'a str) -> impl DoubleEndedIterator<Item = &'a Event> {
+    events
+        .iter()
+        .filter(move |e| e.kind == DISPATCHED && e.fleet == fleet && e.str("mirror") == Some(mirror))
 }
 
 fn green(e: &Event) -> bool {
@@ -48,14 +55,79 @@ pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fle
     Ok(())
 }
 
+fn integration_head(r: &dyn Runner, f: &crate::config::Fleet) -> Result<Option<String>> {
+    if let Some(dir) = f.forge_dir().filter(|d| d.exists()) {
+        let sha = git::commit_at(r, &dir, &format!("refs/heads/{}", f.integration))?.into_string();
+        return Ok(Some(sha));
+    }
+    let dir = f.local_path();
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let sha = git::commit_at(r, &dir, &format!("refs/remotes/origin/{}", f.integration))
+        .or_else(|_| git::commit_at(r, &dir, &format!("refs/heads/{}", f.integration)))?
+        .into_string();
+    Ok(Some(sha))
+}
+
+fn dispatch_mirror(
+    ctx: &Ctx,
+    cfg: &Config,
+    (r, out): (&dyn Runner, &mut dyn Write),
+    f: &crate::config::Fleet,
+    mirror_name: &str,
+    now: bool,
+) -> Result<i32> {
+    let fleet = f.name.as_str();
+    if cfg.limits.sweep_hours == 0 {
+        writeln!(out, "daily sweep is off (sweep_hours = 0): nothing to dispatch")?;
+        return Ok(0);
+    }
+    let Some(head) = integration_head(r, f)? else {
+        writeln!(out, "{fleet}: no home repo yet; nothing to dispatch")?;
+        return Ok(0);
+    };
+    let events = working(&ctx.state)?;
+    let last = dispatches(&events, fleet, mirror_name).next_back();
+    if last.and_then(|e| e.str("sha")) == Some(head.as_str()) {
+        writeln!(out, "{head:.7} is dispatched to mirror {mirror_name} already")?;
+        return Ok(0);
+    }
+    let next = last.map_or(0, |e| e.ts.saturating_add(cfg.limits.sweep_hours.saturating_mul(3600)));
+    if !now && ctx.now < next {
+        let wait = crate::events::age(next.saturating_sub(ctx.now));
+        writeln!(out, "the next nightly dispatch is due in {wait} (sweep_hours)")?;
+        return Ok(0);
+    }
+    crate::ci::dispatch_nightly(ctx, r, f, mirror_name)?;
+    let d = json!({"mirror": mirror_name, "sha": head, "runner": f.nightly_runner});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, fleet, None, DISPATCHED, d).passive(),
+    )?;
+    writeln!(out, "dispatched nightly to mirror {mirror_name} at {head:.7}")?;
+    Ok(0)
+}
+
 fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet: &str, now: bool) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
-    if !f.local_nightly {
-        writeln!(
-            out,
-            "{fleet} runs nightly off-host (local_nightly = false): nothing to sweep"
-        )?;
-        return Ok(0);
+    match f.nightly_target() {
+        crate::config::NightlyTarget::Off => {
+            writeln!(out, "{fleet} has nightly = \"off\": nothing to sweep")?;
+            return Ok(0);
+        }
+        crate::config::NightlyTarget::OffHost => {
+            writeln!(
+                out,
+                "{fleet} runs nightly off-host (local_nightly = false): nothing to sweep"
+            )?;
+            return Ok(0);
+        }
+        crate::config::NightlyTarget::Mirror(ref mirror_name) => {
+            return dispatch_mirror(ctx, cfg, (r, out), f, mirror_name, now);
+        }
+        crate::config::NightlyTarget::Local | crate::config::NightlyTarget::Runners(_) => {}
     }
     if cfg.limits.sweep_hours == 0 {
         writeln!(out, "local daily sweep is off (sweep_hours = 0): nothing to sweep")?;
