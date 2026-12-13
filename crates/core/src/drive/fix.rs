@@ -81,7 +81,19 @@ pub(super) fn no_change(
     if v.str("verdict") != Some("FAIL") || !at || since.iter().any(|e| e.is("fix-no-change", fleet, n)) {
         return Ok(false);
     }
-    let pass = ci == "green" && !premerge && crate::gate::ci_only(cfg.fleet(fleet)?, v);
+    let f = cfg.fleet(fleet)?;
+    let at_head = |e: &Event| e.is("verdict", fleet, n) && e.str("sha").is_some_and(|x| x.eq_ignore_ascii_case(head));
+    let after_pass = ev
+        .get(..i)
+        .and_then(|b| b.iter().rposition(|e| at_head(e) && e.str("verdict") == Some("PASS")))
+        .map_or(0, |p| p + 1);
+    let all_ci_only = ev
+        .get(after_pass..=i)
+        .into_iter()
+        .flatten()
+        .filter(|e| at_head(e) && e.str("verdict") == Some("FAIL"))
+        .all(|e| crate::gate::ci_only(f, e));
+    let pass = ci == "green" && !premerge && all_ci_only;
     let done = since
         .iter()
         .rfind(|e| e.is("fix-done", fleet, n))

@@ -70,8 +70,7 @@ pub fn post(
     store(&p, &all)
 }
 
-/// Log verdict event `ev`, then show it at its sha: `drover/verify` for verify's, else `drover/review`, with its round and blocking count.
-pub fn verdict(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ev: Event) -> Result<()> {
+fn verdict_fields(ev: &Event) -> (String, u64, String, &'static str, &'static str, String) {
     let s = |k: &str| ev.str(k).unwrap_or_default();
     let (sha, pass) = (s("sha"), s("verdict") == "PASS");
     let blocking = crate::gate::findings(s("body")).iter().filter(|f| f.0).count();
@@ -83,8 +82,25 @@ pub fn verdict(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ev: Event) -> Result<()>
     let desc = format!("{} · round {} · {sha:.7}{tail}", s("verdict"), ev.val("round"));
     let context = if s("stage") == "verify" { VERIFY } else { REVIEW };
     let outcome = if pass { "success" } else { "failure" };
-    let (fleet, issue, sha) = (ev.fleet.clone(), ev.issue.unwrap_or_default(), sha.to_string());
+    (
+        ev.fleet.clone(),
+        ev.issue.unwrap_or_default(),
+        sha.to_string(),
+        context,
+        outcome,
+        desc,
+    )
+}
+
+/// Log verdict event `ev`, then show it at its sha: `drover/verify` for verify's, else `drover/review`, with its round and blocking count.
+pub fn verdict(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ev: Event) -> Result<()> {
+    let (fleet, issue, sha, context, outcome, desc) = verdict_fields(&ev);
     crate::events::emit(&ctx.state, cfg, ev)?;
+    post(ctx, cfg, r, (&fleet, issue), &sha, (context, outcome, &desc))
+}
+
+pub(crate) fn post_verdict(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ev: &Event) -> Result<()> {
+    let (fleet, issue, sha, context, outcome, desc) = verdict_fields(ev);
     post(ctx, cfg, r, (&fleet, issue), &sha, (context, outcome, &desc))
 }
 

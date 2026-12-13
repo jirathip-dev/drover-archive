@@ -11,6 +11,8 @@ use std::path::Path;
 
 pub mod cmd;
 pub(crate) mod shape;
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug)]
 pub struct Refusal {
@@ -317,14 +319,18 @@ fn fit<'a>(
     out: &mut dyn Write,
     f: &'a Fleet,
     (fleet, issue): (&str, u64),
-    (evs, st): (&[Event], Option<&'a IssueState>),
+    (evs, st, at): (&'a [Event], Option<&'a IssueState>, Option<&'a Event>),
     (pass, body): (bool, String),
     (branch, head): (&str, &str),
 ) -> Result<Fit<'a>> {
-    let stage = match st {
-        Some(s) if s.state.starts_with("review") && s.check.is_some() => s.stage.as_str(),
-        _ => f.flow().gate(),
-    };
+    let stage = at
+        .and_then(|sp| sp.str("stage").or_else(|| sp.str("role")))
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            st.filter(|s| s.state.starts_with("review") && s.check.is_some())
+                .map(|s| s.stage.as_str())
+        })
+        .unwrap_or_else(|| f.flow().gate());
     let prose = pass && stage != "verify" && crate::lesson::is_lesson(ctx, st, (fleet, issue)) && {
         crate::lesson::prose_only(&pr_diff(ctx, r, f, branch, head)?)
     };
@@ -407,7 +413,7 @@ pub fn lint(
             out,
             f,
             (fleet, issue),
-            (evs, st),
+            (evs, st, at),
             (pass, body.clone()),
             (&branch, &head),
         )
@@ -470,7 +476,7 @@ fn verdict(
         out,
         f,
         (fleet, issue),
-        (&evs, st.as_ref()),
+        (&evs, st.as_ref(), at),
         (pass, body),
         (&branch, &head),
     )?;
@@ -478,33 +484,21 @@ fn verdict(
     let lp = p.loop_of(stage);
     let cnt = p.counts(lp);
     let (used, of) = (st.as_ref().map_or(0, |s| s.form), f.form_rounds.unwrap_or_default());
-    let tagged = !pass && body.lines().next().is_some_and(|l| l.trim() == "FAIL (form-only)");
-    let demoted = if !tagged {
-        None
-    } else if !form_only(&body, f.form_categories.as_deref().unwrap_or_default()) {
-        Some("form-only-rejected")
-    } else {
-        (used >= of).then_some("form-rounds-exhausted")
-    };
-    if let Some(k) = demoted {
-        writeln!(out, "{k}: recorded as a plain FAIL")?;
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, Some(issue), k, json!({"sha": head})),
-        )?;
-    }
-    let form = tagged && demoted.is_none();
+    let (form, demoted) = demote(pass, &body, f, used);
     let round = st.as_ref().map_or(1, |s| {
         let new = !s.verdicts.iter().any(|x| x.0.eq_ignore_ascii_case(&head) && x.2 == cnt);
         s.stage_rounds.get(cnt).copied().unwrap_or_default() + u32::from(new && !form)
     });
+    let norm = norm_path(file).to_string_lossy().into_owned();
     let lane = at.filter(|_| stage == "verify").and_then(|e| e.str("worktree"));
-    let shots = crate::verify::shots(&body, Path::new(file), lane);
-    let data = json!({"verdict": v, "sha": head, "branch": branch, "file": file, "body": body, "round": round,
+    let shots = crate::verify::shots(&body, Path::new(&norm), lane);
+    let data = json!({"verdict": v, "sha": head, "branch": branch, "file": norm, "body": body, "round": round,
         "stage": stage, "loop": lp, "form_only": form, "spawn_sha": at.and_then(|e| e.str("sha")), "files": shots, "repro": repro,
         "follow_ups": follow_ups(&body)});
-    crate::status::verdict(ctx, cfg, r, Event::new(ctx.now, fleet, Some(issue), "verdict", data))?;
+    let ev = Event::new(ctx.now, fleet, Some(issue), "verdict", data);
+    if !emit_verdict(ctx, cfg, r, out, (fleet, issue, at), (file, sha, &head, demoted), &ev)? {
+        return Ok(());
+    }
     crate::chore::lessons(ctx, cfg, fleet)?;
     let (v, note) = if form {
         ("FAIL (form-only)", format!(" · not counted · form {}/{of}", used + 1))
@@ -577,18 +571,122 @@ fn verdict(
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), kind, d))
 }
 
+fn demote(pass: bool, body: &str, f: &Fleet, used: u32) -> (bool, Option<&'static str>) {
+    if pass || body.lines().next().is_none_or(|l| l.trim() != "FAIL (form-only)") {
+        return (false, None);
+    }
+    if !form_only(body, f.form_categories.as_deref().unwrap_or_default()) {
+        return (false, Some("form-only-rejected"));
+    }
+    if used >= f.form_rounds.unwrap_or_default() {
+        return (false, Some("form-rounds-exhausted"));
+    }
+    (true, None)
+}
+
+fn emit_verdict(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue, at): (&str, u64, Option<&Event>),
+    (file, sha, head, demoted): (&str, &str, &str, Option<&str>),
+    verdict_ev: &Event,
+) -> Result<bool> {
+    let mut pending = Vec::new();
+    if let Some(k) = demoted {
+        pending.push(Event::new(ctx.now, fleet, Some(issue), k, json!({"sha": head})));
+    }
+    pending.push(verdict_ev.clone());
+    let took = crate::events::emit_if(&ctx.state, cfg, &pending, (fleet, issue), "'verdict'", |fresh| {
+        at.is_none_or(|sp| !recorded(fresh, sp, file, head))
+    })?;
+    if !took {
+        writeln!(out, "skipped: {file} @ {sha} is recorded already")?;
+        return Ok(false);
+    }
+    if let Some(k) = demoted {
+        writeln!(out, "{k}: recorded as a plain FAIL")?;
+    }
+    crate::status::post_verdict(ctx, cfg, r, verdict_ev)?;
+    Ok(true)
+}
+
+fn clean_path(path: &Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn norm_path(path: &str) -> std::path::PathBuf {
+    let p = Path::new(path);
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| p.to_path_buf(), |d| d.join(p))
+    };
+    let clean = clean_path(&abs);
+    if let Ok(c) = std::fs::canonicalize(&clean) {
+        return c;
+    }
+    let mut tail = Vec::new();
+    let mut cur = clean.as_path();
+    while let Some(parent) = cur.parent() {
+        if let Some(name) = cur.file_name() {
+            tail.push(name.to_os_string());
+        }
+        if let Ok(mut base) = std::fs::canonicalize(parent) {
+            for name in tail.into_iter().rev() {
+                base.push(name);
+            }
+            return base;
+        }
+        cur = parent;
+    }
+    clean
+}
+
+fn same_verdict_file(sp: &Event, stored: &str, want: &Path) -> bool {
+    if norm_path(stored) == want {
+        return true;
+    }
+    let p = Path::new(stored);
+    !p.is_absolute()
+        && sp
+            .str("worktree")
+            .filter(|w| !w.is_empty())
+            .is_some_and(|w| norm_path(&Path::new(w).join(p).to_string_lossy()) == want)
+}
+
 fn reviewer<'a>(evs: &'a [Event], (fleet, issue): (&str, u64), file: &str) -> Option<&'a Event> {
+    if file.is_empty() {
+        return None;
+    }
+    let want = norm_path(file);
     let spawn = |e: &&Event| e.is("spawn", fleet, issue) && crate::events::checks(e);
-    evs.iter()
-        .rfind(spawn)
-        .filter(|e| e.str("worktree").is_some_and(|w| file.starts_with(w)))
+    evs.iter().rfind(spawn).filter(|e| {
+        e.str("worktree")
+            .filter(|w| !w.is_empty())
+            .is_some_and(|w| want.starts_with(norm_path(w)))
+    })
 }
 
 fn recorded(evs: &[Event], sp: &Event, file: &str, sha: &str) -> bool {
+    let want = norm_path(file);
     evs.iter().any(|e| {
         e.seq > sp.seq
             && e.is("verdict", &sp.fleet, sp.issue.unwrap_or_default())
-            && e.str("file") == Some(file)
+            && e.str("file").is_some_and(|f| same_verdict_file(sp, f, &want))
             && e.str("sha").is_some_and(|s| s.eq_ignore_ascii_case(sha))
     })
 }
@@ -696,8 +794,17 @@ pub fn ci_green(rollup: &Value, required: &[String]) -> Result<(), String> {
 }
 
 pub(crate) fn ci_only(f: &Fleet, v: &Event) -> bool {
+    let body = v.str("body").unwrap_or_default();
+    let blockers: Vec<String> = findings(body)
+        .iter()
+        .filter(|x| x.0)
+        .filter_map(|x| x.1.first().map(|l| l.to_lowercase()))
+        .collect();
+    if blockers.iter().any(|l| tag(l).as_deref() != Some("ci")) {
+        return false;
+    }
     let gate = (f.flow().get(v.str("stage").unwrap_or_default())).is_some_and(|g| g.kind == "gate");
-    gate || form_only(v.str("body").unwrap_or_default(), &["ci".into()])
+    !blockers.is_empty() || gate
 }
 
 pub(crate) fn full_ci_first(f: &Fleet, events: &[Event], s: &IssueState) -> bool {

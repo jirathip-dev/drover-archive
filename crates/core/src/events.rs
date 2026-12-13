@@ -314,6 +314,21 @@ pub(crate) fn emit_once(state: &Path, cfg: &Config, id: &str, ev: &Event) -> Res
     Ok(took)
 }
 
+pub(crate) fn emit_if(
+    state: &Path,
+    cfg: &Config,
+    evs: &[Event],
+    target: (&str, u64),
+    kinds: &str,
+    allow: impl FnOnce(&[Event]) -> bool,
+) -> Result<bool> {
+    let took = crate::db::append_if(state, evs, target, kinds, allow)?;
+    if took {
+        evs.iter().try_for_each(|ev| notify(state, cfg, ev))?;
+    }
+    Ok(took)
+}
+
 /// `db::ask`, then notify each event logged: they, the asks numbered, or none when `once` is logged already.
 pub fn ask(state: &Path, cfg: &Config, evs: Vec<Event>, once: Option<&str>) -> Result<Vec<Event>> {
     let evs = crate::db::ask(state, evs, once)?.unwrap_or_default();

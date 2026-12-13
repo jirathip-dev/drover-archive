@@ -1020,17 +1020,41 @@ pub(crate) fn events(state: &Path, filter: &str, arg: impl rusqlite::ToSql) -> R
     with(state, false, vec![], |c| rows(c, filter, arg))
 }
 
-pub(crate) fn issue(state: &Path, (fleet, n): (&str, u64), kinds: &str) -> Result<Vec<Event>> {
-    with(state, false, vec![], |c| {
-        let q = format!("SELECT seq, json FROM events WHERE fleet = ?1 AND issue = ?2 AND type IN ({kinds}) AND archived = 0 ORDER BY seq");
-        let mut q = c.prepare_cached(&q)?;
-        let rows = q.query_map(params![fleet, n], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
-        rows.map(|r| {
-            let (seq, json) = r?;
-            ROWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(events::aliased(numbered(seq, &json)?))
-        })
-        .collect()
+fn issue_rows(c: &Connection, (fleet, n): (&str, u64), kinds: &str) -> Result<Vec<Event>> {
+    let q = format!("SELECT seq, json FROM events WHERE fleet = ?1 AND issue = ?2 AND type IN ({kinds}) AND archived = 0 ORDER BY seq");
+    let mut q = c.prepare_cached(&q)?;
+    let rows = q.query_map(params![fleet, n], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
+    rows.map(|r| {
+        let (seq, json) = r?;
+        ROWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(events::aliased(numbered(seq, &json)?))
+    })
+    .collect()
+}
+
+pub(crate) fn issue(state: &Path, target: (&str, u64), kinds: &str) -> Result<Vec<Event>> {
+    with(state, false, vec![], |c| issue_rows(c, target, kinds))
+}
+
+pub(crate) fn append_if(
+    state: &Path,
+    evs: &[Event],
+    target: (&str, u64),
+    kinds: &str,
+    allow: impl FnOnce(&[Event]) -> bool,
+) -> Result<bool> {
+    for ev in evs {
+        crate::sim::point(&crate::sim::Point::Append(ev));
+    }
+    with(state, true, false, |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let fresh = issue_rows(&tx, target, kinds)?;
+        if !allow(&fresh) {
+            return Ok(false);
+        }
+        evs.iter().try_for_each(|ev| log(&tx, ev))?;
+        tx.commit()?;
+        Ok(true)
     })
 }
 

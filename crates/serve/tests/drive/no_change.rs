@@ -151,3 +151,58 @@ fn a_no_change_round_is_reviewed_while_a_check_that_waits_for_the_label_is_absen
     assert_eq!((e.str("sha"), e.str("ci")), (Some(head.as_str()), Some("pending")));
     assert!(state(&c).starts_with("review"), "{}", state(&c));
 }
+
+#[test]
+fn a_gates_fail_with_blocking_ac_findings_is_not_auto_passed_when_ci_is_green() {
+    let body = "FAIL\n\n- blocking [ac] src/x.rs:9: missing check\n  Proof: spec\n  > AC 1\n  src/x.rs:9\n";
+    let (c, r, _) = no_change("drive-noop-gates-ac", "gates", body, "green");
+    let (out, steps) = drive(&c, &r);
+    assert!(kinds(&c, "fix-no-change").is_empty(), "{out}");
+    assert!(
+        !kinds(&c, "verdict").iter().any(|e| e.str("verdict") == Some("PASS")),
+        "{out}"
+    );
+    assert!(!steps.iter().any(|s| s == "merge"), "{out}");
+    assert_eq!(state(&c), "fix(1)", "{out}");
+}
+
+#[test]
+fn an_earlier_rev_blocking_fail_followed_by_a_gates_fail_at_same_head_is_not_auto_passed() {
+    let ac = "FAIL\n\n- blocking [ac] src/x.rs:9: missing check\n  Proof: spec\n  > AC 1\n  src/x.rs:9\n";
+    for (label, second) in [("ci-red", "FAIL\n\nCI is red at abc: ci."), ("dup-ac", ac)] {
+        let c = ctx(&tmpdir(&format!("drive-noop-rev-then-gates-{label}")), CONFIG);
+        let head = sha("abc");
+        lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+        ev(&c, 20, "pushed", json!({"sha": head}));
+        let rev = json!({"role": "rev", "stage": "rev", "check": true, "agent": "sendmeter-rev-12-r1"});
+        ev(&c, 25, "spawn", rev);
+        ev(
+            &c,
+            30,
+            "verdict",
+            json!({"verdict": "FAIL", "sha": head, "body": ac, "stage": "rev", "loop": "rev"}),
+        );
+        ev(
+            &c,
+            32,
+            "verdict",
+            json!({"verdict": "FAIL", "sha": head, "body": second, "stage": "gates", "loop": "rev"}),
+        );
+        let wt = lane(&c, c.now - 900, "impl", "sendmeter-impl-12", "issue-12");
+        assert_eq!(state(&c), "fix(1)");
+        let r = fake(&[("sendmeter-impl-12", "idle", &wt.to_string_lossy())])
+            .reply("gh pr view issue-12", &pr(&head, "green"))
+            .reply("gh pr merge 100", "")
+            .reply("gh pr view 100", r#"{"mergeCommit":{"oid":"m3rg3"}}"#)
+            .reply("gh issue", "")
+            .reply("git -C", "");
+        let (out, steps) = drive(&c, &r);
+        assert!(kinds(&c, "fix-no-change").is_empty(), "{label}: {out}");
+        assert!(
+            !kinds(&c, "verdict").iter().any(|e| e.str("verdict") == Some("PASS")),
+            "{label}: {out}"
+        );
+        assert!(!steps.iter().any(|s| s == "merge"), "{label}: {out}");
+        assert_eq!(state(&c), "fix(1)", "{label}: {out}");
+    }
+}
