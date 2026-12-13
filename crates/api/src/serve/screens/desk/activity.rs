@@ -90,7 +90,7 @@ fn opened(cfg: &Config, o: &Opens) -> Option<k::Tap> {
         "run" => Some(sheet(super::gates::run_path(&o.fleet, id.parse().ok()?))),
         "lane" => Some(sheet(format!("/screens/lanes/{id}"))),
         "thread" => Some(thread(id)),
-        "ask" => issue().or_else(|| Some(open("/screens/cards"))),
+        "ask" => issue().or_else(|| Some(open("/screens/desk/needs"))),
         _ => issue(),
     }
 }

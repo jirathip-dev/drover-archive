@@ -137,7 +137,9 @@ impl Server<'_> {
         let snap = Some(self.snapshot().1.ts).filter(|t| *t > 0);
         let age = snap.map(|t| ctx.now.saturating_sub(t));
         if let Some(b) = match &mut v {
-            k::Block::Screen(s) if !s.id.as_deref().is_some_and(|i| i.starts_with("lane-")) => s.blocks.as_mut(),
+            k::Block::Screen(s) if !s.id.as_deref().is_some_and(|i| i == "side" || i.starts_with("lane-")) => {
+                s.blocks.as_mut()
+            }
             _ => None,
         } {
             let line = snap.map_or(Shown::from("as of: not yet known"), |t| {

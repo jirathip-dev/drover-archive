@@ -151,6 +151,45 @@
   {
    "blocks": [
     {
+     "edges": [
+      {
+       "from": "sendmeter#17",
+       "to": "sendmeter#20"
+      }
+     ],
+     "id": "issue-deps-sendmeter-17",
+     "layout": "layers",
+     "nodes": [
+      {
+       "id": "sendmeter#17",
+       "label": "#17",
+       "state": "idle",
+       "tap": {
+        "sheet": "/screens/issue?repo=sendmeter&issue=17"
+       }
+      },
+      {
+       "id": "sendmeter#20",
+       "label": "#20",
+       "state": "idle",
+       "tap": {
+        "sheet": "/screens/issue?repo=sendmeter&issue=20"
+       }
+      }
+     ],
+     "selected": "sendmeter#17",
+     "source": "",
+     "title": "Dependencies · #17",
+     "type": "diagram"
+    }
+   ],
+   "header": "dependencies",
+   "id": "deps",
+   "type": "section"
+  },
+  {
+   "blocks": [
+    {
      "id": "history-list",
      "rows": [
       {

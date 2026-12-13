@@ -1,28 +1,6 @@
 {
   "blocks": [
     {
-      "blocks": [
-        {
-          "id": "age-list",
-          "rows": [
-            {
-              "id": "age-row",
-              "subtitle": {
-                "text": "as of: not yet known",
-                "tone": "warn"
-              },
-              "title": "Snapshot",
-              "type": "row"
-            }
-          ],
-          "type": "list"
-        }
-      ],
-      "header": "snapshot",
-      "id": "age",
-      "type": "section"
-    },
-    {
       "footer": [
         {
           "href": "#settings",

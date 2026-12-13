@@ -1,10 +1,11 @@
 use super::area::{Answer, Area, Built, Call, Req};
 use super::parts::{ask_choice, ask_outcome, card_of, cut, iso, link, option, recommended, rows_list, state, LINE, Q};
-use crate::serve::kit::{confirm, fields, plain, sheet, titled, Kind};
+use crate::serve::kit::{confirm, fields, plain, sheet, text, titled, typed, Kind};
 use crate::serve::{working, Config, Ctx, Event, NeedAsk, NeedIssue, Result, Server};
 use anyhow::Context;
 use blocks as k;
 use k::{Confirm, Tone};
+use serde_json::Value;
 
 mod later;
 
@@ -17,17 +18,34 @@ pub(super) const AREA: Area = Area {
 fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     Some(match r.path {
         "/screens/cards" => Built::Wire(s.chat_cards(ctx, r.paired)),
+        "/screens/desk/needs" => Built::Block(needs_screen(s, ctx, r.paired)),
         "/screens/ask" => Built::Block(ask_sheet(ctx, r.q)?),
         "/screens/drive-health" => Built::Block(health_sheet(ctx.now, &working(&ctx.state).ok()?)),
         _ => return None,
     })
 }
 
+fn needs_screen(s: &Server<'_>, ctx: &Ctx, paired: bool) -> k::Block {
+    let mut blocks: Vec<k::Block> = match s.chat_cards(ctx, paired) {
+        Value::Array(items) => items.into_iter().map(typed).collect(),
+        _ => vec![],
+    };
+    if blocks.is_empty() {
+        blocks.push(text("needs-none", "Nothing needs you."));
+    }
+    k::Screen::new()
+        .id("needs")
+        .title("Needs you")
+        .stream("/screens/desk/needs/stream")
+        .blocks(blocks)
+        .block()
+}
+
 fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
     let (ctx, block) = (c.ctx, c.block);
     Some(match c.name {
         "answer" => answer(s, c).map(|t| {
-            let said = if c.screen == "cards" {
+            let said = if matches!(c.screen, "cards" | "needs") {
                 Answer::said(t)
             } else {
                 Answer::closing(t)

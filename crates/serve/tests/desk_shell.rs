@@ -123,10 +123,11 @@ fn every_screen_of_todays_page_is_reachable_from_desks_sidebar_with_the_old_hash
         "/screens/notify".into(),
     ]);
     for (old, view) in [
+        ("/screens/cards", "/screens/desk/needs"),
         ("/screens/queue", "/screens/desk/backlog"),
         ("/screens/events", "/screens/desk/activity"),
     ] {
-        assert!(today.remove(old), "#2495, #2496: {view} stands in for {old}");
+        assert!(today.remove(old), "#2495, #2496, #2953: {view} stands in for {old}");
         today.insert(view.into());
     }
     let nodes = main_nodes();
@@ -137,6 +138,7 @@ fn every_screen_of_todays_page_is_reachable_from_desks_sidebar_with_the_old_hash
         "placed in /desk"
     );
     for (id, path) in [
+        ("needs", "/screens/desk/needs"),
         ("queue", "/screens/desk/backlog"),
         ("events", "/screens/desk/activity"),
         ("lanes", "/screens/lanes"),
@@ -156,8 +158,13 @@ fn every_screen_of_todays_page_is_reachable_from_desks_sidebar_with_the_old_hash
         } else if id != "new" {
             assert!(linked.contains(&format!("#{id}")), "the sidebar links #{id}: {side}");
         }
-        let (head, _) = get(&s, path);
+        let (head, body) = get(&s, path);
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            matches!(v["type"].as_str(), Some("screen" | "sheet")),
+            "{path} must be a Blocks Screen or Sheet: {v}"
+        );
     }
 }
 
@@ -335,4 +342,221 @@ fn the_command_bar_opens_on_mod_k_and_lists_views_actions_and_the_issues_matchin
     assert!(res.starts_with("HTTP/1.1 200"), "the row's tap runs its action: {res}");
     let again = rows(&screen("/screens/desk/commands?q=sendmeter"));
     assert!(again.iter().any(|r| r.0 == "Resume sendmeter"), "{again:?}");
+}
+
+#[test]
+fn desk_side_contains_only_nav_and_no_snapshot_section() {
+    let d = tmpdir("desk-side-only-nav");
+    let c = ctx(&d, CONFIG);
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let (head, body) = get(&s, "/screens/desk/side");
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    let side: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(side["type"], "screen");
+    assert_eq!(side["id"], "side");
+    let blocks = side["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "side must hold only the nav block: {side}");
+    assert_eq!(blocks[0]["type"], "nav");
+    assert_eq!(blocks[0]["id"], "side-nav");
+    assert!(!side.to_string().contains("age-list"), "{side}");
+    assert!(!side.to_string().contains("\"Snapshot\""), "{side}");
+}
+
+#[test]
+fn desk_needs_wraps_cards_handles_empty_state_and_runs_card_actions() {
+    let d = tmpdir("desk-needs-screen");
+    let c = ctx(
+        &d,
+        &format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\nmodel = \"opus\"\n"),
+    );
+    let l: Value = serde_json::from_str(LAYOUT).unwrap();
+    assert_eq!(l["root"]["slots"]["main"][0]["path"], "/screens/desk/needs");
+    assert_eq!(l["root"]["slots"]["detail"][0]["path"], "/screens/desk/needs");
+
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone) Safari/604.1", T);
+    let authed_get = |path: &str| -> Value {
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n{ck}\r\n");
+        let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
+        let (head, body) = res.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{path}: {head}");
+        serde_json::from_str(body).unwrap()
+    };
+    let act = |body: Value| -> Value {
+        let text = body.to_string();
+        let req = format!(
+            "POST /action HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Length: {}\r\n\r\n{text}",
+            text.len()
+        );
+        let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
+        let (head, body) = res.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{text}: {head}\n{body}");
+        serde_json::from_str(body).unwrap()
+    };
+
+    let empty_cards = authed_get("/screens/cards");
+    assert_eq!(empty_cards, json!([]), "/screens/cards stays a JSON array");
+    let empty_needs = authed_get("/screens/desk/needs");
+    assert_eq!(empty_needs["type"], "screen");
+    assert_eq!(empty_needs["id"], "needs");
+    assert_eq!(empty_needs["title"], "Needs you");
+    assert_eq!(empty_needs["stream"], "/screens/desk/needs/stream");
+    let empty_blocks: Vec<&Value> = empty_needs["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["id"] != "age")
+        .collect();
+    assert_eq!(empty_blocks.len(), 1, "{empty_needs}");
+    assert_eq!(empty_blocks[0]["type"], "text");
+    assert_eq!(empty_blocks[0]["markdown"], "Nothing needs you.");
+
+    assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Desk"]).0, 0);
+    let proposed = c.config.with_file_name("proposed.toml");
+    let old = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&proposed, old.replacen("model = \"opus\"", "model = \"sonnet\"", 1)).unwrap();
+    let (code, out) = run(
+        &c,
+        &Fake::default(),
+        &[
+            "config",
+            "propose",
+            "t1",
+            proposed.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ],
+    );
+    assert_eq!((code, out.as_str()), (0, "c1\n"));
+
+    let ev = |issue, kind, data| append(&c.state, &Event::new(T - 100, "sendmeter", issue, kind, data)).unwrap();
+    ev(
+        Some(5),
+        "needs-human",
+        json!({"code": "STUCK", "reason": "round limit"}),
+    );
+    ev(
+        Some(7),
+        "needs-decision",
+        json!({"id": "q1", "kind": "owner", "question": "Pick one?", "options": ["a", "b"]}),
+    );
+    ev(
+        Some(8),
+        "needs-decision",
+        json!({"id": "q2", "kind": "owner", "question": "Hide me?", "options": ["x", "y"]}),
+    );
+    ev(
+        None,
+        "run-card",
+        json!({
+            "id": "r1",
+            "cmd": "git push origin --delete wip/old",
+            "why": "Clean old branch",
+            "blast": "origin: 1 branch",
+            "dir": "/srv/sendmeter",
+            "host": "mini",
+            "sha": "3b7e0c55a1d9",
+            "expires": T + 900,
+        }),
+    );
+
+    let later_reply = act(json!({
+        "screen": "needs",
+        "block": "ask-q2-later",
+        "action": "later",
+        "values": {"card": "ask-q2"}
+    }));
+    assert_eq!(later_reply["ops"][0], json!({"op": "remove", "id": "ask-q2"}));
+
+    let cards = authed_get("/screens/cards");
+    let cards_arr = cards.as_array().expect("/screens/cards must remain a JSON array");
+    let needs = authed_get("/screens/desk/needs");
+    assert_eq!(needs["type"], "screen");
+    assert_eq!(needs["id"], "needs");
+    assert_eq!(needs["title"], "Needs you");
+    assert_eq!(needs["stream"], "/screens/desk/needs/stream");
+    let needs_cards: Vec<Value> = needs["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["id"] != "age")
+        .cloned()
+        .collect();
+    assert_eq!(
+        needs_cards, *cards_arr,
+        "/screens/desk/needs blocks must match /screens/cards"
+    );
+    let ids: BTreeSet<&str> = needs_cards.iter().filter_map(|b| b["id"].as_str()).collect();
+    for want in ["ask-q1", "nhc-sendmeter-5", "run-r1", "later"] {
+        assert!(ids.contains(want), "missing {want} in {ids:?}");
+    }
+    let cfg_id = needs_cards
+        .iter()
+        .find(|b| {
+            b["buttons"].as_array().is_some_and(|bs| {
+                bs.iter()
+                    .any(|btn| btn["action"] == "config-card" && btn["values"]["id"] == "c1")
+            })
+        })
+        .and_then(|b| b["id"].as_str())
+        .expect("missing config card c1 in /screens/desk/needs");
+    assert!(!needs.to_string().contains("Nothing needs you."), "{needs}");
+
+    let sent_reply = act(json!({
+        "screen": "needs",
+        "block": "ask-q1-desk",
+        "action": "send-to-desk",
+        "values": {"card": "ask-q1", "ask-q1-note": "check this"}
+    }));
+    assert_eq!(sent_reply["close"], false, "{sent_reply}");
+
+    let ans_reply = act(json!({
+        "screen": "needs",
+        "block": "q1",
+        "action": "answer",
+        "values": {"choice": "a"}
+    }));
+    assert_eq!(ans_reply["close"], false, "{ans_reply}");
+    assert_eq!(ans_reply["ops"][0], json!({"op": "remove", "id": "ask-q1"}));
+
+    let nh_reply = act(json!({
+        "screen": "needs",
+        "block": "nh-sendmeter-5",
+        "action": "needs-human",
+        "values": {"fleet": "sendmeter", "issue": 5, "choice": "park"}
+    }));
+    assert_eq!(nh_reply["ops"][0], json!({"op": "remove", "id": "nhc-sendmeter-5"}));
+
+    let run_reply = act(json!({
+        "screen": "needs",
+        "block": "r1",
+        "action": "run-card",
+        "values": {"choice": "deny", "sha": "3b7e0c55a1d9"}
+    }));
+    assert_eq!(run_reply["ops"][0], json!({"op": "remove", "id": "run-r1"}));
+
+    let cfg_reply = act(json!({
+        "screen": "needs",
+        "block": format!("{cfg_id}-discard"),
+        "action": "config-card",
+        "values": {"id": "c1", "act": "discard"}
+    }));
+    assert_eq!(cfg_reply["ops"][0], json!({"op": "remove", "id": cfg_id}));
+
+    let after = authed_get("/screens/desk/needs");
+    let after_ids: BTreeSet<&str> = after["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["id"].as_str())
+        .collect();
+    for gone in ["ask-q1", "nhc-sendmeter-5", "run-r1", cfg_id] {
+        assert!(!after_ids.contains(gone), "{gone} still in {after_ids:?}");
+    }
+    assert!(
+        after_ids.contains("later"),
+        "hidden card remains under later: {after_ids:?}"
+    );
 }

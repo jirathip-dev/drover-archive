@@ -208,7 +208,7 @@
           "id": "act-95",
           "subtitle": "acme-api",
           "tap": {
-            "open": "/screens/cards"
+            "open": "/screens/desk/needs"
           },
           "title": "you answered q32 · 600 a minute, burst 100",
           "type": "row",
@@ -224,7 +224,7 @@
           "id": "act-94",
           "subtitle": "acme-api",
           "tap": {
-            "open": "/screens/cards"
+            "open": "/screens/desk/needs"
           },
           "title": "asks you (q32) · How much per key?",
           "type": "row",
@@ -256,7 +256,7 @@
           "id": "act-92",
           "subtitle": "acme-api",
           "tap": {
-            "open": "/screens/cards"
+            "open": "/screens/desk/needs"
           },
           "title": "you answered q31 · per API key",
           "type": "row",
@@ -272,7 +272,7 @@
           "id": "act-91",
           "subtitle": "acme-api",
           "tap": {
-            "open": "/screens/cards"
+            "open": "/screens/desk/needs"
           },
           "title": "asks you (q31) · Limit per API key or per client…",
           "type": "row",
@@ -320,7 +320,7 @@
           "id": "act-85",
           "subtitle": "acme-web",
           "tap": {
-            "open": "/screens/cards"
+            "open": "/screens/desk/needs"
           },
           "title": "asks you (q30) · Hand off \"Search calls from the…",
           "type": "row",

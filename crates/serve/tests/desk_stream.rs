@@ -164,3 +164,81 @@ fn a_fifth_stream_of_one_device_evicts_its_oldest() {
     assert_eq!(first.next(), ("bye".to_string(), r#"{"why":"evicted"}"#.to_string()));
     drop(rest);
 }
+
+#[test]
+fn desk_needs_streams_live_updates_when_asks_open_and_settle() {
+    const NEEDS: &str = "/screens/desk/needs";
+    let (c, r) = v1_board("desk-stream-needs");
+    let b = Board::start(&c, r);
+    let mut ev = Events::open(&b);
+    let (kind, hello) = ev.next();
+    assert_eq!(kind, "hello");
+    let hello: Hello = serde_json::from_str(&hello).unwrap();
+    let mut m = Mirror::default();
+    m.hello(&hello).unwrap();
+    m.open(NEEDS);
+    let (sent, got) = sync(&b, &hello.sid, &m, vec![]);
+    assert!(m.synced(&sent, got).contains(&Took::Replaced));
+    let as_served = |m: &Mirror| serde_json::to_value(m.screen(NEEDS).unwrap()).unwrap();
+    let initial = as_served(&m);
+    assert_eq!(initial, screen(&b, NEEDS));
+    assert!(initial.to_string().contains("Nothing needs you."), "{initial}");
+
+    let q = serde_json::json!({
+        "id": "q99",
+        "agent": "sendmeter-impl-99",
+        "question": "Ship the screen wrapper?",
+        "options": ["yes", "no"]
+    });
+    drover::events::append(
+        &c.state,
+        &drover::events::Event::new(drover::now(), "sendmeter", Some(99), "needs-decision", q),
+    )
+    .unwrap();
+    let opened = loop {
+        let (kind, data) = ev.next();
+        assert_eq!(kind, "", "{data}");
+        let f: Frame = serde_json::from_str(&data).unwrap();
+        if f.k == NEEDS {
+            let took = m.frame(f);
+            assert!(matches!(took, Took::Patched | Took::Replaced), "{took:?}");
+            let cur = as_served(&m);
+            if cur.to_string().contains("ask-q99") {
+                break cur;
+            }
+        }
+    };
+    assert_eq!(opened, screen(&b, NEEDS));
+    assert!(!opened.to_string().contains("Nothing needs you."), "{opened}");
+
+    let ans = serde_json::json!({
+        "screen": "needs",
+        "block": "q99",
+        "action": "answer",
+        "values": {"choice": "yes"}
+    })
+    .to_string();
+    let (status, body) = post(&b, "/action", &ans);
+    assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    let reply: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        reply["close"], false,
+        "answering on /desk needs must not close: {reply}"
+    );
+
+    let settled = loop {
+        let (kind, data) = ev.next();
+        assert_eq!(kind, "", "{data}");
+        let f: Frame = serde_json::from_str(&data).unwrap();
+        if f.k == NEEDS {
+            let took = m.frame(f);
+            assert!(matches!(took, Took::Patched | Took::Replaced), "{took:?}");
+            let cur = as_served(&m);
+            if !cur.to_string().contains("ask-q99") {
+                break cur;
+            }
+        }
+    };
+    assert_eq!(settled, screen(&b, NEEDS));
+    assert!(settled.to_string().contains("Nothing needs you."), "{settled}");
+}

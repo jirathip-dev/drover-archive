@@ -80,6 +80,7 @@ fn vocabulary() -> BTreeMap<String, BTreeSet<String>> {
         "own-cards",
         "fleets",
         "lane-sheet",
+        "issue",
     ] {
         walk(&fixture_json(f), "", &mut out);
     }

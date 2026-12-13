@@ -1,27 +1,27 @@
 [
   {
     "rule": "lint/placeholder",
-    "at": "screen#cards/card#ask-q2",
+    "at": "screen#needs/card#ask-q2",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#cards/card#ask-q3",
+    "at": "screen#needs/card#ask-q3",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#cards/card#ask-q33",
+    "at": "screen#needs/card#ask-q33",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#cards/card#nhc-acme-api-22",
+    "at": "screen#needs/card#nhc-acme-api-22",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#cards/card#nhc-acme-api-22/form#nhc-acme-api-22-desk",
+    "at": "screen#needs/card#nhc-acme-api-22/form#nhc-acme-api-22-desk",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

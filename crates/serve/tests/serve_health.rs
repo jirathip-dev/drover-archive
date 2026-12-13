@@ -30,6 +30,7 @@ const READS: &[&str] = &[
     "/api/v1/health",
     "/api/v1/issues?view=flight",
     "/screens/desk/issues",
+    "/screens/desk/needs",
     "/screens/desk/side",
     "/screens/desk/code/sendmeter",
     "/screens/desk/code/sendmeter/branches",

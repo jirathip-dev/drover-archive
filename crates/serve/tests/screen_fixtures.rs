@@ -129,12 +129,7 @@ fn built() -> BTreeMap<String, String> {
             .into_owned();
         let (head, body) = res.split_once("\r\n\r\n").unwrap();
         assert!(head.starts_with("HTTP/1.1 200"), "/desk view {path}: {res}");
-        let v = match serde_json::from_str(body).unwrap() {
-            Value::Array(blocks) => {
-                serde_json::json!({ "type": "screen", "id": path.trim_start_matches("/screens/").replace('/', "-"), "title": path, "blocks": blocks })
-            }
-            v => v,
-        };
+        let v: Value = serde_json::from_str(body).unwrap();
         assert!(
             matches!(v["type"].as_str(), Some("screen" | "sheet")),
             "/desk view {path} is no screen: {body}"

@@ -183,7 +183,7 @@ fn rerun(r: &GateRun) -> Act {
 fn card(r: &GateRun) -> Option<Act> {
     r.card.as_ref().map(|c| Act {
         label: format!("run card {c}"),
-        tap: Some(open("/screens/cards")),
+        tap: Some(open("/screens/desk/needs")),
         ..Act::default()
     })
 }
