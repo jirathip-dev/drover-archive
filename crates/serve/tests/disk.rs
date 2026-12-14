@@ -797,3 +797,67 @@ fn clean_clears_a_stale_index_lock_and_skips_a_minified_three_js() {
     let got = (cleared.len(), cleared[0].str("path"), &cleared[0].data["age_secs"]);
     assert_eq!(got, (1, Some(lock.to_str().unwrap()), &json!(3600)));
 }
+
+fn paused_lanes(name: &str, limits: &str) -> (drover::Ctx, FakeShed, [PathBuf; 2], [PathBuf; 2]) {
+    let cfg = CONFIG
+        .replace("[fleet.sendmeter]\n", "[fleet.sendmeter]\npaused = true\n")
+        .replace("[limits]\n", &format!("[limits]\n{limits}"));
+    let c = ctx(&tmpdir(name), &cfg);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    let (idle, busy) = (lane(&c, 10, 7, "impl", "issue-7"), lane(&c, 20, 9, "impl", "issue-9"));
+    let builds = [build(&idle, "target", 4096), build(&busy, "target", 4096)];
+    sh.lane("sendmeter-impl-9", "working", "/x");
+    (c, sh, [idle, busy], builds)
+}
+
+fn housekeep_budget(c: &drover::Ctx, sh: &FakeShed, now: u64) -> drover::Ctx {
+    let c = drover::Ctx { now, ..c.clone() };
+    let r = Fake::default().reply("git -C", "");
+    let (code, out) = run(&c, &sh.on(&r), &["housekeep", "--only", "budget"]);
+    assert_eq!(code, 0, "{out}");
+    c
+}
+
+#[test]
+fn housekeep_frees_a_fleet_paused_past_paused_reclaim_days_of_idle_build_folders_only() {
+    const DAY: u64 = 86_400;
+    let (c, sh, [idle, busy], [it, bt]) = paused_lanes("disk-paused", "");
+    append(&c.state, &Event::new(NOW, "sendmeter", None, "pause", json!({}))).unwrap();
+    housekeep_budget(&c, &sh, NOW + 7 * DAY);
+    assert!(
+        it.exists() && events(&c, "paused-reclaim").is_empty(),
+        "paused 7 days: not past 7"
+    );
+
+    housekeep_budget(&c, &sh, NOW + 7 * DAY + 1);
+    assert!(
+        !it.exists() && idle.exists(),
+        "the idle lane's target goes, its worktree stays"
+    );
+    assert!(bt.exists() && busy.exists(), "a busy lane keeps its build folders");
+    let ev = events(&c, "paused-reclaim");
+    assert_eq!(ev.len(), 1);
+    assert_eq!(
+        (
+            ev[0].fleet.as_str(),
+            ev[0].val("bytes").as_u64(),
+            ev[0].val("paths").clone()
+        ),
+        ("sendmeter", Some(4096), json!([idle.display().to_string()]))
+    );
+    housekeep_budget(&c, &sh, NOW + 8 * DAY);
+    assert_eq!(events(&c, "paused-reclaim").len(), 1, "nothing left: no second event");
+
+    let (c, sh, [_, _], [it, _]) = paused_lanes("disk-paused-off", "paused_reclaim_days = 0\n");
+    append(&c.state, &Event::new(NOW, "sendmeter", None, "pause", json!({}))).unwrap();
+    housekeep_budget(&c, &sh, NOW + 365 * DAY);
+    assert!(it.exists() && events(&c, "paused-reclaim").is_empty(), "0 turns it off");
+
+    let (c, sh, [idle, _], [it, _]) = paused_lanes("disk-paused-mtime", "");
+    let mtime = drover::check::mtime(&idle);
+    housekeep_budget(&c, &sh, mtime + 7 * DAY);
+    assert!(it.exists(), "no pause event: the worktree's mtime, 7 days ago");
+    housekeep_budget(&c, &sh, mtime + 7 * DAY + 1);
+    assert!(!it.exists() && idle.exists(), "past it by the worktree's mtime");
+}

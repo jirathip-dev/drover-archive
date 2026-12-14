@@ -23,7 +23,7 @@ pub const CHORES: [(&str, &[&str]); 9] = [
         ],
     ),
     ("clean", &[]),
-    ("budget", &["disk_walk_minutes"]),
+    ("budget", &["disk_walk_minutes", "paused_reclaim_days"]),
     ("hogs", &[]),
     ("backlog", &[]),
     (
@@ -61,8 +61,14 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
     match name {
         "check" => crate::check::check(ctx, cfg, r, out),
         "clean" => crate::check::scheduled(ctx, cfg, r, out),
-        "budget" if !walk()? => crate::check::sweep(ctx, cfg, r, "local", out, crate::check::Sweep::Tick).map(drop),
-        "budget" => crate::check::budget(ctx, cfg, r, out),
+        "budget" => {
+            crate::check::paused_reclaim(ctx, cfg, r, out)?;
+            if walk()? {
+                crate::check::budget(ctx, cfg, r, out)
+            } else {
+                crate::check::sweep(ctx, cfg, r, "local", out, crate::check::Sweep::Tick).map(drop)
+            }
+        }
         "cache" if !walk()? => crate::pipelines::kept::prune(ctx, cfg, out, false).map(drop),
         "hogs" => crate::check::hogs(ctx, cfg, r, out),
         "backlog" => backlog(ctx, cfg, r, out),

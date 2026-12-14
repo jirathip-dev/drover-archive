@@ -43,7 +43,8 @@ fn held(ctx: &Ctx, log: &Log, cfg: &Config, q: &Q) -> Vec<Held> {
     let text = q.get("q").map(|t| t.trim().trim_start_matches('#').to_lowercase());
     let text = text.filter(|t| !t.is_empty());
     let mut out = vec![];
-    for f in cfg.fleet.keys().filter(|f| fleet.is_none_or(|x| x == *f)) {
+    for (f, fc) in cfg.fleet.iter().filter(|f| fleet.is_none_or(|x| x == f.0)) {
+        let paused = fleet.is_none() && fc.paused;
         let queue = crate::queue::view(log, &log.states, f);
         let unseen = (queue.iter())
             .filter(|i| !log.states.contains_key(&(f.clone(), i.issue)))
@@ -57,7 +58,9 @@ fn held(ctx: &Ctx, log: &Log, cfg: &Config, q: &Q) -> Vec<Held> {
         let mine = log.states.values().filter(|s| s.fleet == *f).cloned().chain(unseen);
         for s in mine.filter(|s| !gh::cached_spec(ctx, f, s.issue).is_some_and(|v| gh::is_pr(&v))) {
             let pr = !crate::queue::in_flight(&s.state) && !s.done() && open_pr(ctx, &s);
-            let Some(view) = view_of(&s, pr, ctx.now) else { continue };
+            let Some(view) = view_of(&s, pr, ctx.now).filter(|v| !(paused && *v == "flight")) else {
+                continue;
+            };
             let title = gh::cached_title(ctx, f, s.issue).unwrap_or_default().to_lowercase();
             if text
                 .as_ref()

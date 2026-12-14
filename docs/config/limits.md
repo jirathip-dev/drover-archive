@@ -154,3 +154,4 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `desk_triage_cap` | `2` | orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off) |
 | `release_wait_secs` | `1800` | a `drover release` subcommand with `--wait` polls this many seconds for the bump PR to land, promote and tag before timing out |
 | `pause_kill_minutes` | `15` | live lane panes on a paused fleet have dirty or unpushed work snapshotted to `wip/` and their panes closed after this long, keeping worktrees and issue state for `drover resume` (0 = off) |
+| `paused_reclaim_days` | `7` | housekeeping's `budget` chore removes the build folders of a paused fleet's lanes no busy session holds once it has been paused longer than this many days (since its last `pause`, else the worktree's mtime), keeping worktrees, branches and issue state for `drover resume` (0 = off) |

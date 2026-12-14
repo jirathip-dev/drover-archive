@@ -945,6 +945,7 @@ pub struct Limits {
     pub desk_triage_cap: u32,
     pub release_wait_secs: u64,
     pub pause_kill_minutes: u64,
+    pub paused_reclaim_days: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -1129,6 +1130,7 @@ impl Default for Limits {
             desk_triage_cap: 2,
             release_wait_secs: 1800,
             pause_kill_minutes: 15,
+            paused_reclaim_days: 7,
         }
     }
 }

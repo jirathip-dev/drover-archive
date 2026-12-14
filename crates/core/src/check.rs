@@ -33,6 +33,7 @@ mod wip;
 
 use idle::{idle, Idle};
 pub(crate) use outside::closed_on_github;
+pub use pause::reclaim as paused_reclaim;
 pub use remove::remove;
 pub use sweep::{drop_scratch, sweep, Sweep};
 pub use wip::prune;

@@ -125,3 +125,46 @@ fn in_flight_pages_with_a_more_row_and_each_view_draws_only_its_read() {
     assert_eq!(badge(1), (json!("Queued"), json!("#issues?view=queued"), json!(2)));
     assert_eq!(badge(2), (json!("Done"), json!("#issues?view=done"), json!(1)));
 }
+
+#[test]
+fn a_paused_fleets_issues_leave_in_flight_unless_filtered_by_that_fleet_and_return_on_resume() {
+    let c = seeded("desk-paused");
+    let pinto = "\n[fleet.pinto]\nrepo = \"o/pinto\"\nlocal = \"/p/pinto\"\nintegration = \"staging\"\npaused = true\n";
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, format!("{cfg}{pinto}")).unwrap();
+    let spawn = json!({"role": "impl", "agent": "pinto-impl-3", "branch": "issue-3"});
+    append(&c.state, &Event::new(T - 10, "pinto", Some(3), "spawn", spawn)).unwrap();
+    let r = Fake::default();
+    let flight = |s: &Server, q: &str| get(s, &format!("/api/v1/issues?view=flight{q}"));
+    let badge = |s: &Server| {
+        let side = get(s, "/screens/desk/side");
+        common::by_id(&side, "side-nav").unwrap()["groups"][1]["links"][0]["badge"]["count"].clone()
+    };
+
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let all = flight(&s, "");
+    assert_eq!(all["counts"]["flight"], 51, "{all}");
+    assert!(!ids(&all).contains(&3), "{all}");
+    assert_eq!(badge(&s), json!(51));
+    let only = flight(&s, "&fleet=pinto");
+    assert_eq!((ids(&only), only["counts"]["flight"].clone()), (vec![3], json!(1)));
+    let logged = drover::events::read(&c.state).unwrap().len();
+
+    std::fs::write(
+        &c.config,
+        std::fs::read_to_string(&c.config)
+            .unwrap()
+            .replace("paused = true\n", ""),
+    )
+    .unwrap();
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let all = flight(&s, "");
+    assert_eq!(all["counts"]["flight"], 52, "{all}");
+    assert_eq!(ids(&all)[0], 3, "newest first, back in flight");
+    assert_eq!(badge(&s), json!(52));
+    assert_eq!(
+        drover::events::read(&c.state).unwrap().len(),
+        logged,
+        "the reads log nothing"
+    );
+}

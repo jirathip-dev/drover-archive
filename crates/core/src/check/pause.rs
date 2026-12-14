@@ -58,15 +58,73 @@ fn due_pauses<'a>(cfg: &Config, events: &'a [Event], now: u64) -> BTreeMap<&'a s
         if !f.paused {
             continue;
         }
-        let last = events
-            .iter()
-            .rev()
-            .find(|e| e.fleet == *name && matches!(e.kind.as_str(), "pause" | "resume"));
-        if let Some(p) = last.filter(|e| e.kind == "pause" && now.saturating_sub(e.ts) >= wait) {
+        if let Some(p) = last_pause(events, name).filter(|e| now.saturating_sub(e.ts) >= wait) {
             out.insert(p.fleet.as_str(), p);
         }
     }
     out
+}
+
+fn last_pause<'a>(events: &'a [Event], fleet: &str) -> Option<&'a Event> {
+    let last = events
+        .iter()
+        .rev()
+        .find(|e| e.fleet == fleet && matches!(e.kind.as_str(), "pause" | "resume"));
+    last.filter(|e| e.kind == "pause")
+}
+
+/// Build folders of a fleet's lanes no busy session holds, once it is paused past `paused_reclaim_days` (since its last `pause`, else the worktree's mtime); worktrees, branches and issue state stay (`paused-reclaim`). Bytes freed.
+pub fn reclaim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<u64> {
+    let after = cfg.limits.paused_reclaim_days.saturating_mul(86_400);
+    if after == 0 || !cfg.fleet.values().any(|f| f.paused) {
+        return Ok(0);
+    }
+    let (events, agents) = (working(&ctx.state)?, crate::session::live_on(r)?);
+    let builds = super::builds(ctx, cfg);
+    let (mut seen, mut total) = (BTreeSet::new(), 0);
+    for name in cfg.fleet.iter().filter(|f| f.1.paused).map(|f| f.0) {
+        let paused_at = last_pause(&events, name).map(|e| e.ts);
+        let (mut bytes, mut paths) = (0, vec![]);
+        let spawns =
+            (crate::events::lanes(&events).into_iter().rev()).filter(|e| e.kind == "spawn" && e.fleet == *name);
+        for (agent, wt) in spawns.filter_map(|e| Some((e.str("agent")?, Path::new(e.str("worktree")?)))) {
+            if !wt.starts_with(&ctx.worktrees) || !wt.is_dir() || !seen.insert(wt) {
+                continue;
+            }
+            let since = paused_at.unwrap_or_else(|| super::mtime(wt));
+            if ctx.now.saturating_sub(since) <= after || agents.iter().any(|a| a.name == agent && a.busy()) {
+                continue;
+            }
+            let caches: Vec<_> = (builds.iter().map(|b| b.join(agent))).filter(|c| c.is_dir()).collect();
+            if caches.iter().any(|c| super::building(c, 1)) {
+                continue;
+            }
+            let mut freed = super::purge(r, cfg, name, out, wt, false)?;
+            for c in caches {
+                let n = super::du(&c);
+                freed += std::fs::remove_dir_all(&c).map_or(0, |()| n);
+            }
+            if freed > 0 {
+                writeln!(
+                    out,
+                    "paused-reclaim: {name}: freed {freed} bytes of build folders of {}",
+                    wt.display()
+                )?;
+                bytes += freed;
+                paths.push(wt.display().to_string());
+            }
+        }
+        if !paths.is_empty() {
+            let d = json!({"bytes": bytes, "paths": paths, "days": cfg.limits.paused_reclaim_days});
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, name, None, "paused-reclaim", d).passive(),
+            )?;
+            total += bytes;
+        }
+    }
+    Ok(total)
 }
 
 pub(super) fn run(

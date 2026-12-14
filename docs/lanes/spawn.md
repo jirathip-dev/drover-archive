@@ -22,6 +22,9 @@
   skips the question. Idle means no live lane, no process with its cwd there, HEAD not moved and no changed or
   untracked file modified in 7 days. Sources, branches and worktree registrations stay. Sizes are logical: an
   APFS-cloned folder shares blocks, so freeing it may save less. A verdict frees its reviewer's scratch folder.
+- #2911: a fleet paused longer than `[limits] paused_reclaim_days` (default 7, `0` off; since its last `pause`, else the
+  worktree's mtime) has the same build folders of its lanes freed by housekeeping's `budget` chore, a busy lane's kept;
+  worktrees, branches and issue state stay for `drover resume`, and each run that frees any logs `paused-reclaim`.
 - `LANE_LIVE`: a live agent is in the worktree, or the log has an unfinished lane whose terminal is still up. A logged lane whose terminal is gone from the host it started on is a failed start (#2228): the spawn replaces it, logs `supersede` and counts it in the start count, with no card.
 - `WORKTREE_DIRTY`: unpushed or uncommitted work from no known lane.
 - `SERIAL_BUSY`, `CAP`, `MCP_FORBIDDEN`, `MERGED`: see `drover help --agent`.

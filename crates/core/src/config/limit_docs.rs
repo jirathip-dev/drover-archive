@@ -517,4 +517,8 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "pause_kill_minutes",
         "live lane panes on a paused fleet have dirty or unpushed work snapshotted to `wip/` and their panes closed after this long, keeping worktrees and issue state for `drover resume` (0 = off)",
     ),
+    (
+        "paused_reclaim_days",
+        "housekeeping's `budget` chore removes the build folders of a paused fleet's lanes no busy session holds once it has been paused longer than this many days (since its last `pause`, else the worktree's mtime), keeping worktrees, branches and issue state for `drover resume` (0 = off)",
+    ),
 ];
