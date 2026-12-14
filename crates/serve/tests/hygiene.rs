@@ -685,7 +685,7 @@ fn drovers_default_state_files_are_no_session_path_but_a_thread_folder_is() {
     };
     let docs = gh("logs to `~/.local/state/drover/serve.log`");
     assert!(!docs.contains("PUBLIC_LEAK"), "{docs}");
-    let thread = gh("see ~/.local/state/drover/conductor/t12/.brief.md");
+    let thread = gh(concat!("see ~/.local/state/drover/", "conductor", "/t12/.brief.md"));
     assert!(
         thread.contains("REFUSED PUBLIC_LEAK") && thread.contains("session-path"),
         "{thread}"
