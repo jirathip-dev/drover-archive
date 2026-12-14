@@ -59,3 +59,20 @@ gatekeeper's result cache. A part that passed on a tree is not run again on that
 parts are `skipped` (their log says `red: <gates>`) and give up their slot place, and the check ends red naming every
 failed fast gate. Once the fast tier is green, the first red PR-tier part ends the check and skips the remaining PR-tier
 parts (`red: <gate>`); an infra error skips nothing and is tried again.
+
+## Required PR sections (#2996)
+
+`.drover/pr-sections.toml` at `HEAD` lists the PR body sections a change to some paths requires. Each `[[section]]`
+has a `heading` (the text after `## `), `paths` (globs) and `why`. When `origin/<integration>...HEAD` changes a file
+matching a section's `paths` and the PR body has no `## <heading>` line, `turn done` refuses `PR_BODY` naming the file,
+the heading and the `why`; a file that fails to load is refused too. `drover pr open` and `drover pr edit` refuse
+`PR_BODY` before writing a body `turn done` would refuse for its head sha, `## For humans`, a "Generated with" line or
+the issue's `## AC check`, and an impl lane's `.brief.md` carries a `## AC check` scaffold quoting each AC line the
+check reads.
+
+```toml
+[[section]]
+heading = "Parity"
+paths = ["web/**", "assets/**", "**/screens.rs", "**/serve.rs"]
+why = "name each docs/parity.md row the PR changes or drops, or `none`"
+```

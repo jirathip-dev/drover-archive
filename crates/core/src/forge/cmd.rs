@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, Fleet};
 use crate::gate::{branch_of, issue_state, refused};
 use crate::runner::Runner;
 use crate::Ctx;
@@ -149,12 +149,14 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             let url = if f.forge_dir().is_some() {
                 crate::hygiene::pr_text(ctx, r, cfg, &fleet, "pr open --title", title)?;
                 crate::hygiene::pr_text(ctx, r, cfg, &fleet, "pr open --body-file", &body)?;
+                preflight(ctx, r, f, (&fleet, issue), &branch, &body)?;
                 let l = super::local::LocalForge::new(ctx, r, f);
                 let p = l.open(Some(issue), (&f.integration, &branch), (title, &body))?;
                 l.url(p.number)
             } else {
                 let fields = [("--title", title), ("--body", body.as_str())];
                 crate::hygiene::fields(ctx, r, cfg, &fleet, "pr create", &fields)?;
+                preflight(ctx, r, f, (&fleet, issue), &branch, &body)?;
                 f.forge(ctx, r).pr_create(&f.integration, &branch, title, &body)?
             };
             crate::gh::forget_pr(ctx, &fleet, issue);
@@ -174,12 +176,28 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             } else {
                 crate::hygiene::pr_text(ctx, r, cfg, &fleet, "pr edit --body-file", &body)?;
             }
+            preflight(ctx, r, f, (&fleet, issue), &branch, &body)?;
             f.forge(ctx, r).pr_edit_body(&branch, &body)?;
             crate::gh::forget_pr(ctx, &fleet, issue);
             writeln!(out, "{fleet}#{issue} PR body edited")?;
         }
     }
     Ok(0)
+}
+
+fn preflight(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, n): (&str, u64), branch: &str, body: &str) -> Result<()> {
+    let head = f.forge(ctx, r).branch_head(branch)?;
+    let clone = f.local_path().to_string_lossy().into_owned();
+    let git = |a: &[&str]| {
+        let args = [&["-C", clone.as_str()][..], a].concat();
+        crate::runner::ok(r, "git", &args).ok().map(|s| s.trim().to_string())
+    };
+    let subject = |c: &str| git(&["log", "-1", "--format=%s", c]);
+    let parent = |c: &str| git(&["rev-parse", &format!("{c}^1")]);
+    match crate::done::body_refusal(ctx, r, f, (fleet, n), (body, head.trim()), (&subject, &parent)) {
+        Some(why) => refused("PR_BODY", why),
+        None => Ok(()),
+    }
 }
 
 /// Run `drover pr <fleet> <issue>`.

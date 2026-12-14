@@ -959,12 +959,9 @@ fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
     opened(&w, &r, ("echo ok", 0));
     let bad = file(&w.c, "bad.md", "Closes #2300\n");
     let args = ["pr", "edit", "sendmeter", "2300", "--body-file", &bad];
-    assert_eq!(run(&w.c, &r, &args).0, 0);
-    set_env("DROVER_LANE", "sendmeter:2300:impl");
-    let (code, out) = run_only(&w.c, &r, &["turn", "done"]);
-    without_lane_env();
-    assert_ne!(code, 0, "{out}");
-    assert!(out.contains("PR_BODY"), "{out}");
+    let (code, out) = run(&w.c, &r, &args);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED PR_BODY"), "{out}");
     assert!(
         out.contains("`drover pr edit sendmeter 2300 --body-file <file>`"),
         "{out}"

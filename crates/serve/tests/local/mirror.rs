@@ -179,7 +179,7 @@ fn ready(w: &World, r: &dyn Runner, (file, text): (&str, &str)) -> (u64, String)
     let pr = body_file(
         &w.c,
         "pr.md",
-        "Meters every send.\n\n## For humans\n- sends are metered\n",
+        &format!("Meters every send.\n\n## For humans\n- sends are metered\n\n## AC check\n\n- \"metered\": {file}:1\n\nAt {head:.7}\n"),
     );
     let ns = n.to_string();
     let args = [
@@ -376,7 +376,12 @@ fn a_pr_body_naming_a_private_name_is_refused_at_open_and_edit_before_ci_sees_it
         "leak.md",
         "Meters the Acmecorp sends.\n\n## For humans\n- metered\n",
     );
-    let clean = body_file(&w.c, "clean.md", "Meters every send.\n\n## For humans\n- metered\n");
+    let at = g(&w.work, &["rev-parse", "HEAD"]);
+    let clean = body_file(
+        &w.c,
+        "clean.md",
+        &format!("Meters every send.\n\n## For humans\n- metered\n\nAt {at:.7}\n"),
+    );
     let open = |b: &str| {
         run(
             &w.c,

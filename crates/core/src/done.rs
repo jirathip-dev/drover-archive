@@ -123,24 +123,24 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     let subject = |c: &str| read(&["log", "-1", "--format=%s", c]);
     let parent = |c: &str| read(&["rev-parse", &format!("{c}^1")]);
     let text = pr.at("body").as_str().unwrap_or_default();
-    if let Err(e) = body(text, &head, &f.integration, &subject, &parent) {
+    if let Some(e) = body_refusal(ctx, r, f, (fleet, n), (text, &head), (&subject, &parent)) {
         if let Some(e) = failed.take() {
             return crate::gate::refused(CODE, e);
         }
-        let fix = format!("`drover pr edit {fleet} {n} --body-file <file>`");
-        let e = if f.forge_dir().is_some() {
-            e.replace("`gh pr edit --body`", &fix)
-        } else {
-            e
-        };
         return refuse("PR_BODY", e);
     }
-    let spec = crate::gh::spec(ctx, r, f, fleet, n, false).unwrap_or_default();
-    if let Some(e) = crate::ac_check::missing(spec.at("body").as_str().unwrap_or_default(), text) {
-        return refuse(
-            "PR_BODY",
-            format!("{e}; `drover pr edit {fleet} {n} --body-file <file>`"),
-        );
+    match crate::pr_sections::missing(r, Path::new(wt), (&base, &head), text) {
+        Ok(None) => {}
+        Ok(Some(why)) => {
+            return refuse(
+                "PR_BODY",
+                format!("{why}; `drover pr edit {fleet} {n} --body-file <file>`"),
+            )
+        }
+        Err(e) => {
+            let why = format!("could not check the PR's required sections ({e}): retry `drover turn done`");
+            return crate::gate::refused(CODE, why);
+        }
     }
     if let Some(why) = static_gates(ctx, cfg, r, f, (fleet, n), (Path::new(wt), &base, &head, text))? {
         return refuse(CODE, why);
@@ -287,6 +287,29 @@ fn named(hits: &[crate::forge::git::Touched]) -> Option<String> {
         named.join(", "),
         paths.join(" ")
     ))
+}
+
+type ShaLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Why `text` fails `PR_BODY` for `fleet#n` at `head`: `body`'s rule, then the issue's `## AC check`; None when it holds.
+pub fn body_refusal(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    (fleet, n): (&str, u64),
+    (text, head): (&str, &str),
+    (subject, parent): (ShaLookup, ShaLookup),
+) -> Option<String> {
+    let fix = format!("`drover pr edit {fleet} {n} --body-file <file>`");
+    if let Err(e) = body(text, head, &f.integration, subject, parent) {
+        return Some(if f.forge_dir().is_some() {
+            e.replace("`gh pr edit --body`", &fix)
+        } else {
+            e
+        });
+    }
+    let spec = crate::gh::spec(ctx, r, f, fleet, n, false).unwrap_or_default();
+    crate::ac_check::missing(spec.at("body").as_str().unwrap_or_default(), text).map(|e| format!("{e}; {fix}"))
 }
 
 /// `body` has `## For humans`, no "Generated with" line, and names `head`.

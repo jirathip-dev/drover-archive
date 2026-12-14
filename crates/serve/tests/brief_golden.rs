@@ -7,11 +7,12 @@ use std::path::Path;
 const DESIGN: &str = "\n[fleet.api.role.design]\nharness = \"claude\"\nprofile = \"fleet-design\"\n\n[fleet.api.role.verify]\nharness = \"claude\"\nprofile = \"fleet-verify\"\n";
 
 fn fake() -> Fake {
+    fake_spec(r#"{"title":"Fix the meter","body":"AC: it {works} \\ `ok`"}"#)
+}
+
+fn fake_spec(issue: &str) -> Fake {
     Fake::default()
-        .reply(
-            "gh issue view 12",
-            r#"{"title":"Fix the meter","body":"AC: it {works} \\ `ok`"}"#,
-        )
+        .reply("gh issue view 12", issue)
         .once_err("git -C /tmp/does-not-matter/api show origin/staging:", 128, "no rules")
         .once_err("git -C /tmp/does-not-matter/api show origin/staging:", 128, "no rules")
         .reply("git -C /tmp/does-not-matter/api show origin/staging:.blocks", "")
@@ -51,7 +52,11 @@ fn brief_with(
     if name.ends_with("repro") {
         assert_eq!(run(&c, &fake(), &["queue", "api", "add", issue, "--repro"]).0, 0);
     }
-    let mut r = fake();
+    let mut r = if name.ends_with("-ac") {
+        fake_spec(&json!({"title": "Fix the meter", "body": AC_SPEC}).to_string())
+    } else {
+        fake()
+    };
     if let Some(files) = diff_files {
         let wt = c.worktrees.join(format!("api/{role}-12-r1"));
         r = r.once(&format!("git -C {} diff --name-only", wt.display()), 0, files);
@@ -139,6 +144,38 @@ fn lane_briefs_match_staging() {
             "{name} brief differs from staging's"
         );
     }
+}
+
+const AC_SPEC: &str = "Meter it.\n\n## AC\n\n- [ ] The meter counts each retry once.\n- `drover x` exits 0.\n\n\
+## Amendments\n\n- **Amendment (2026-12-01)**: A zero-byte send counts too.\n";
+
+#[test]
+fn an_impl_brief_scaffolds_the_exact_ac_check_lines_and_turn_done_reads_them_back() {
+    let imp = brief("scaffold-impl-ac", "12", "impl", false, false);
+    let block = imp
+        .split("```markdown\n")
+        .nth(1)
+        .and_then(|b| b.split("```").next())
+        .unwrap_or_else(|| panic!("no scaffold: {imp}"));
+    let want = drover::ac_check::lines(AC_SPEC);
+    assert_eq!(want.len(), 3, "{want:?}");
+    for a in &want {
+        assert!(
+            block.contains(&format!("- \"{a}\" — <file:line or test>")),
+            "{a}: {block}"
+        );
+    }
+    let unfilled = drover::ac_check::missing(AC_SPEC, block).unwrap_or_default();
+    assert!(unfilled.contains("names no `file:line`"), "{unfilled}");
+    let filled = block.replace("<file:line or test>", "crates/meter/src/send.rs:41");
+    assert_eq!(drover::ac_check::missing(AC_SPEC, &filled), None, "{filled}");
+    let rev = brief("scaffold-rev-ac", "12", "rev", false, false);
+    assert!(!rev.contains("## AC check scaffold"), "{rev}");
+    let plain = brief("scaffold-impl", "12", "impl", false, false);
+    assert!(
+        !plain.contains("## AC check scaffold"),
+        "no AC section, no scaffold: {plain}"
+    );
 }
 
 #[test]

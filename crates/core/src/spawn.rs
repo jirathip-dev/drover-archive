@@ -439,13 +439,38 @@ pub const SCRATCH: &str = ".scratch";
 const PUSHBACK: &str = "If a finding is wrong or out of scope, say so in your report with file:line proof; \
 that is not a fix. The next reviewer decides.";
 
+fn scaffold(p: &Plan, ac: &[String]) -> String {
+    if p.family != "impl" || ac.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = ac
+        .iter()
+        .map(|a| format!("- \"{a}\" — <file:line or test>\n"))
+        .collect();
+    let lines = lines.concat();
+    format!(
+        "## AC check scaffold\n\nPaste this into your PR body; replace each `<file:line or test>` with the \
+         `file:line` or test that meets it, or `not met: <why>`. These are the exact lines `drover turn done` \
+         checks.\n\n```markdown\n## AC check\n\n{lines}```\n\n"
+    )
+}
+
+type BriefParts<'a> = (
+    Option<&'a str>,
+    &'a RepoDocs,
+    Option<&'a str>,
+    bool,
+    Option<String>,
+    &'a [String],
+);
+
 fn brief(
     f: &Fleet,
     issue: u64,
     p: &Plan,
     title: &str,
     body: &str,
-    (fix, rules, docs, repro, play): (Option<&str>, &RepoDocs, Option<&str>, bool, Option<String>),
+    (fix, rules, docs, repro, play, ac): BriefParts,
     recipe: &crate::design::Recipe,
 ) -> String {
     let (branch, integration) = (&p.branch, &f.integration);
@@ -532,7 +557,7 @@ fn brief(
     let words = Local::of(f);
     let contract = words.words(&(contract.trim_end().to_string() + "\n" + steps + play + swift));
     let head = "## Review findings to fix (latest FAIL verdict)";
-    let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
+    let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n")) + &scaffold(p, ac);
     let RepoDocs(rules, recipes, skills) = rules;
     let rules = rules.as_deref().map_or(String::new(), |r| {
         format!("## Repo rules (.drover/rules.md)\n\n{}\n\n", r.trim_end())
@@ -1425,6 +1450,7 @@ fn start(
                     .as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),
+                &crate::ac_check::lines(body),
             ),
             &recipe,
         )

@@ -1,0 +1,4 @@
+[[section]]
+heading = "Parity"
+paths = ["web/**", "assets/**", "**/screens.rs", "**/serve.rs"]
+why = "name each docs/parity.md row the PR changes or drops, or `none` (roles/rev.md, #1094)"

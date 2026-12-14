@@ -711,6 +711,49 @@ fn turn_done_needs_an_ac_check_naming_every_ac_line_with_its_evidence() {
     assert_eq!(code, 0, "an issue with no AC section needs no `## AC check`: {out}");
 }
 
+const PARITY: &str =
+    "[[section]]\nheading = \"Parity\"\npaths = [\"web/**\", \"**/screens.rs\"]\nwhy = \"name each parity row\"\n";
+
+#[test]
+fn turn_done_needs_a_repo_required_section_only_when_the_pr_touches_its_paths() {
+    let at = repo("done-pr-sections");
+    let (c, _sh) = lane(&at);
+    let head = lane_commit(
+        &at,
+        &[
+            (".drover/pr-sections.toml", Some(PARITY)),
+            ("web/src/board.ts", Some("export const x = 1;\n")),
+        ],
+        "board: tweak",
+    );
+    let (out, e) = refused(&c, &Git::new(&fake(&head)), "PR_BODY");
+    let why = "the PR touches `web/src/board.ts`, so its body needs a `## Parity` section";
+    assert!(out.contains(why) && out.contains("name each parity row"), "{out}");
+    assert!(
+        out.contains("`drover pr edit sendmeter 12 --body-file <file>`"),
+        "{out}"
+    );
+    assert_eq!(e.str("sha"), Some(head.as_str()));
+    let with = format!("{}\n\n## Parity\n\nnone", body(&head));
+    let (code, out) = run(&c, &Git::new(&fake_body(&head, &with)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+
+    let off = repo("done-pr-sections-off");
+    let (c, _sh) = lane(&off);
+    let head = lane_commit(&off, &[(".drover/pr-sections.toml", Some(PARITY))], "require parity");
+    let (code, out) = run(&c, &Git::new(&fake(&head)), &["turn", "done"]);
+    assert_eq!(code, 0, "off its paths no section is needed: {out}");
+
+    let bad = repo("done-pr-sections-bad");
+    let (c, _sh) = lane(&bad);
+    let head = lane_commit(&bad, &[(".drover/pr-sections.toml", Some("heading = 1\n"))], "bad");
+    let (out, _) = refused(&c, &Git::new(&fake(&head)), "PR_BODY");
+    assert!(
+        out.contains(".drover/pr-sections.toml at") && out.contains("fails to load"),
+        "{out}"
+    );
+}
+
 fn byte_commit(repo: &Repo, files: &[(&str, Option<&[u8]>)], msg: &str) -> String {
     for (path, bytes) in files {
         match bytes {

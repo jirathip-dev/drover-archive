@@ -115,12 +115,23 @@ fn push(w: &World, branch: &str, (file, text): (&str, &str)) -> String {
     g(&w.work, &["rev-parse", "HEAD"])
 }
 
-fn open(w: &World, r: &dyn Runner, issue: &str) -> (i32, String) {
-    let b = body_file(
-        &w.c,
-        "pr.md",
-        "Meters every send.\n\n## For humans\n- sends are metered\n",
+fn good(w: &World, name: &str, head: &str) -> String {
+    let text = format!(
+        "Meters every send.\n\n## For humans\n- sends are metered\n\n## AC check\n\n- \"metered\": meter.txt:2\n- \"hourly\": meter.txt:2\n\n\
+         Evidence at {head:.7}\n"
     );
+    body_file(&w.c, name, &text)
+}
+
+fn open(w: &World, r: &dyn Runner, issue: &str) -> (i32, String) {
+    let branch = format!("origin/issue-{issue}");
+    let at = Command::new("git")
+        .arg("-C")
+        .arg(&w.work)
+        .args(["rev-parse", "-q", "--verify", &branch])
+        .output()
+        .unwrap();
+    let b = good(w, "pr.md", String::from_utf8_lossy(&at.stdout).trim());
     run(
         &w.c,
         r,
@@ -256,23 +267,88 @@ fn pr_open_makes_one_row_per_branch_numbered_with_the_issues() {
     assert_eq!(pr["title"], "Meter it");
     assert_eq!(pr["statusCheckRollup"], json!([]));
 
-    let fixed = body_file(&w.c, "fixed.md", "Fixed body.\n");
+    let fixed = good(&w, "fixed.md", &head);
     let (code, out) = run(
         &w.c,
         &r,
         &["pr", "edit-body", "sendmeter", "2300", "--body-file", &fixed],
     );
     assert_eq!((code, out.as_str()), (0, "sendmeter#2300 PR body edited\n"));
-    assert_eq!(forge_of(&w, &r).pr_body("issue-2300").unwrap(), "Fixed body.\n");
-    let again = body_file(&w.c, "again.md", "Again.\n");
+    let kept = std::fs::read_to_string(&fixed).unwrap();
+    assert_eq!(forge_of(&w, &r).pr_body("issue-2300").unwrap(), kept);
+    let again = good(&w, "again.md", &head);
     let args = ["pr", "edit", "sendmeter", "2300", "--body-file", &again];
     assert_eq!(
         run(&w.c, &r, &args),
         (0, "sendmeter#2300 PR body edited\n".into()),
         "`pr edit` is its name"
     );
-    assert_eq!(forge_of(&w, &r).pr_body("issue-2300").unwrap(), "Again.\n");
+    assert_eq!(forge_of(&w, &r).pr_body("issue-2300").unwrap(), kept);
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn pr_open_and_edit_refuse_a_body_turn_done_would_refuse_and_write_nothing() {
+    let w = world("forge-preflight", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    let humans = "Meters.\n\n## For humans\n- metered\n";
+    let cases = [
+        (
+            "no-humans.md",
+            format!("Meters at {head:.7}.\n"),
+            "no `## For humans` section",
+        ),
+        ("no-sha.md", humans.to_string(), "names no sha of head"),
+        (
+            "no-ac.md",
+            format!("{humans}\nAt {head:.7}.\n"),
+            "no `## AC check` section",
+        ),
+        (
+            "bare-ac.md",
+            format!("{humans}\nAt {head:.7}.\n\n## AC check\n\n- \"metered\": done\n"),
+            "the `## AC check` line for `metered` names no `file:line`",
+        ),
+    ];
+    for (name, text, why) in &cases {
+        let b = body_file(&w.c, name, text);
+        let args = [
+            "pr",
+            "open",
+            "sendmeter",
+            "2300",
+            "--title",
+            "Meter it",
+            "--body-file",
+            &b,
+        ];
+        let (code, out) = run(&w.c, &r, &args);
+        assert_eq!(code, 3, "{name}: {out}");
+        assert!(out.contains("REFUSED PR_BODY: ") && out.contains(why), "{name}: {out}");
+    }
+    assert!(
+        forge_of(&w, &r).all("all").unwrap().is_empty(),
+        "a refused open opens nothing"
+    );
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    let opened = forge_of(&w, &r).pr_body("issue-2300").unwrap();
+    for (name, text, why) in &cases {
+        let b = body_file(&w.c, name, text);
+        let (code, out) = run(&w.c, &r, &["pr", "edit", "sendmeter", "2300", "--body-file", &b]);
+        assert_eq!(code, 3, "{name}: {out}");
+        assert!(out.contains("REFUSED PR_BODY: ") && out.contains(why), "{name}: {out}");
+        assert!(
+            out.contains("`drover pr edit sendmeter 2300 --body-file <file>`"),
+            "{name}: {out}"
+        );
+    }
+    assert_eq!(
+        forge_of(&w, &r).pr_body("issue-2300").unwrap(),
+        opened,
+        "a refused edit keeps the body"
+    );
 }
 
 #[test]
