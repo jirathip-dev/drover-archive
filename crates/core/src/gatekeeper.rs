@@ -62,6 +62,7 @@ const HEAVY_SUBSTRS: [&str; 10] = [
     "pnpm install",
 ];
 const HEAVY_CARGO: [&str; 7] = ["build", "check", "test", "clippy", "nextest", "run", "xtask"];
+const FORMATTERS: [&str; 1] = ["cargo fmt"];
 const HEAVY_BINS: [&str; 5] = ["swift", "xcodebuild", "kani", "just", "nextest"];
 const TOOLCHAINS: [(&str, &[&str]); 2] = [
     (
@@ -248,7 +249,8 @@ pub(crate) fn allows_single_gate(r: &dyn Runner, dir: &Path, gate_id: &str, heav
         return false;
     }
     let limit = Duration::from_secs(r.limits().gate_kill.min_secs);
-    list_for(r, dir, limit).is_ok_and(|list| is_cheap_static_gate(&list, gate_id, heavy))
+    let guard = r.limits().guard_secs;
+    list_for(r, dir, limit).is_ok_and(|list| is_cheap_static_gate(&list, gate_id, heavy, guard))
 }
 
 fn list_for(timed: &dyn Runner, wt: &Path, limit: Duration) -> Result<Value, String> {
@@ -284,6 +286,14 @@ fn heavy_run(cmd: &str, heavy: Option<&Heavy>) -> bool {
             if HEAVY_BINS.contains(&bin) {
                 return true;
             }
+            if is_wrapper(tok) {
+                let whole_check = || single_check_gate(WRAPPER, toks.get(i..).unwrap_or_default()).is_none();
+                match toks.get(i + 1) {
+                    Some(&"selftest") => return true,
+                    Some(&"check") if whole_check() => return true,
+                    _ => {}
+                }
+            }
             if bin == "cargo" {
                 let sub = toks
                     .get(i + 1..)
@@ -317,19 +327,20 @@ fn heavy_run(cmd: &str, heavy: Option<&Heavy>) -> bool {
     false
 }
 
-fn cheap_step(step: &Value, heavy: Option<&Heavy>) -> bool {
+fn cheap_step(step: &Value, heavy: Option<&Heavy>, toolchain: bool) -> bool {
     if let Some(c) = step.get("check").and_then(Value::as_str) {
         CHEAP_CHECKS.contains(&c)
     } else if let Some(t) = step.get("tool").and_then(Value::as_str) {
         CHEAP_TOOLS.contains(&t)
     } else if let Some(r) = step.get("run").and_then(Value::as_str) {
-        !r.trim().is_empty() && !heavy_run(r, heavy)
+        let r = r.trim();
+        !r.is_empty() && !heavy_run(r, heavy) && (!toolchain || FORMATTERS.iter().any(|f| r.starts_with(f)))
     } else {
         false
     }
 }
 
-pub(crate) fn is_cheap_static(entry: &Value, heavy: Option<&Heavy>) -> bool {
+pub(crate) fn is_cheap_static(entry: &Value, heavy: Option<&Heavy>, guard_secs: u64) -> bool {
     if entry.get("decision").and_then(Value::as_str) != Some("run") {
         return false;
     }
@@ -339,21 +350,23 @@ pub(crate) fn is_cheap_static(entry: &Value, heavy: Option<&Heavy>) -> bool {
     let Some(id) = g.get("id").and_then(Value::as_str) else {
         return false;
     };
-    if HEAVY_GATES.contains(&id) || g.get("timed").is_some_and(|t| !t.is_null()) {
+    let over_budget = g.get("budget").and_then(Value::as_u64).is_some_and(|b| b > guard_secs);
+    if HEAVY_GATES.contains(&id) || over_budget || g.get("timed").is_some_and(|t| !t.is_null()) {
         return false;
     }
     let Some(steps) = g.get("steps").and_then(Value::as_array).filter(|s| !s.is_empty()) else {
         return false;
     };
-    steps.iter().all(|s| cheap_step(s, heavy))
+    let toolchain = g.get("setup").and_then(Value::as_array).is_some_and(|s| !s.is_empty());
+    steps.iter().all(|s| cheap_step(s, heavy, toolchain))
 }
 
-pub(crate) fn is_cheap_static_gate(list: &Value, id: &str, heavy: Option<&Heavy>) -> bool {
+pub(crate) fn is_cheap_static_gate(list: &Value, id: &str, heavy: Option<&Heavy>, guard_secs: u64) -> bool {
     let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
     let mut entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
     entries
         .find(|e| e.get("gate").and_then(|g| g.get("id")).and_then(Value::as_str) == Some(id))
-        .is_some_and(|e| is_cheap_static(e, heavy))
+        .is_some_and(|e| is_cheap_static(e, heavy, guard_secs))
 }
 
 fn for_diff(
@@ -384,8 +397,11 @@ pub(crate) fn cheap_static_for_diff(
     heavy: Option<&Heavy>,
     tiers: Option<&Tiers>,
     keep_daily: bool,
+    guard_secs: u64,
 ) -> Vec<Gate> {
-    let mut gates = for_diff(list, changed, (tiers, keep_daily), |e| is_cheap_static(e, heavy));
+    let mut gates = for_diff(list, changed, (tiers, keep_daily), |e| {
+        is_cheap_static(e, heavy, guard_secs)
+    });
     gates.sort_by_key(|g| g.budget);
     gates
 }
@@ -416,7 +432,7 @@ pub(crate) fn done_gates(
     let list = list_for(r, wt, Duration::from_secs(limits.gate_kill.min_secs))?;
     let heavy = Heavy::of(f, None);
     Ok(DoneGates {
-        cheap: cheap_static_for_diff(&list, changed, Some(&heavy), tiers, keep_daily),
+        cheap: cheap_static_for_diff(&list, changed, Some(&heavy), tiers, keep_daily, limits.guard_secs),
         slotted: slotted_for_diff(&list, changed, tiers, keep_daily),
     })
 }
@@ -630,6 +646,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const GUARD: u64 = 180;
+
     fn sample_list() -> Value {
         json!({
             "jobs": [
@@ -685,7 +703,7 @@ mod tests {
             "local/allow-count",
         ] {
             assert!(
-                is_cheap_static_gate(&list, id, Some(&heavy)),
+                is_cheap_static_gate(&list, id, Some(&heavy), GUARD),
                 "{id} should be cheap static"
             );
         }
@@ -708,7 +726,7 @@ mod tests {
             "unknown/gate",
         ] {
             assert!(
-                !is_cheap_static_gate(&list, id, Some(&heavy)),
+                !is_cheap_static_gate(&list, id, Some(&heavy), GUARD),
                 "{id} must not be cheap static"
             );
         }
@@ -719,7 +737,7 @@ mod tests {
         let list = sample_list();
         let tiers = Tiers::for_test(&["core/duplication", "ts/complexity", "ts/knip"]);
         let rust_ids: Vec<String> =
-            cheap_static_for_diff(&list, &["crates/core/src/done.rs"], None, Some(&tiers), false)
+            cheap_static_for_diff(&list, &["crates/core/src/done.rs"], None, Some(&tiers), false, GUARD)
                 .into_iter()
                 .map(|g| g.id)
                 .collect();
@@ -736,10 +754,11 @@ mod tests {
             "heavy excluded: {rust_ids:?}"
         );
 
-        let cleanup_ids: Vec<String> = cheap_static_for_diff(&list, &["web/src/app.ts"], None, Some(&tiers), true)
-            .into_iter()
-            .map(|g| g.id)
-            .collect();
+        let cleanup_ids: Vec<String> =
+            cheap_static_for_diff(&list, &["web/src/app.ts"], None, Some(&tiers), true, GUARD)
+                .into_iter()
+                .map(|g| g.id)
+                .collect();
         assert!(cleanup_ids.contains(&"core/duplication".into()), "{cleanup_ids:?}");
         assert!(cleanup_ids.contains(&"ts/oxlint".into()), "{cleanup_ids:?}");
         assert!(cleanup_ids.contains(&"ts/complexity".into()), "{cleanup_ids:?}");
@@ -797,6 +816,47 @@ mod tests {
             None
         );
         assert_eq!(slotted_check(&["./.gatekeeper/run", "check"]), None);
+    }
+
+    #[test]
+    fn done_skips_toolchain_over_budget_and_wrapper_heavy_gates() {
+        let mut list = sample_list();
+        let extra = json!([
+            {"decision": "run", "gate": {"id": "local/selftest", "leg": "local", "budget": 300, "setup": ["rust", "node"], "paths": [".gatekeeper/**"], "timed": null, "steps": [{"run": "./.gatekeeper/run selftest --pack local"}]}},
+            {"decision": "run", "gate": {"id": "local/setup-lint", "leg": "local", "budget": 10, "setup": ["rust"], "paths": [], "timed": null, "steps": [{"run": "scripts/lint.sh"}]}},
+            {"decision": "run", "gate": {"id": "local/slow-lint", "leg": "local", "budget": 200, "setup": [], "paths": [], "timed": null, "steps": [{"run": "scripts/slow-lint.sh"}]}},
+            {"decision": "run", "gate": {"id": "local/wrapper-check", "leg": "local", "budget": 10, "setup": [], "paths": [], "timed": null, "steps": [{"run": "./.gatekeeper/run check"}]}},
+            {"decision": "run", "gate": {"id": "local/wrapper-one", "leg": "local", "budget": 10, "setup": [], "paths": [], "timed": null, "steps": [{"run": "./.gatekeeper/run check --gate core/arch"}]}}
+        ]);
+        list["jobs"][0]["gates"]
+            .as_array_mut()
+            .unwrap()
+            .extend(extra.as_array().unwrap().iter().cloned());
+        let heavy = Heavy::default();
+        let changed = [
+            ".gatekeeper/selftest.toml",
+            "crates/core/src/done.rs",
+            ".github/workflows/ci.yml",
+        ];
+        let ids: Vec<String> = cheap_static_for_diff(&list, &changed, Some(&heavy), None, false, GUARD)
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        assert!(!ids.contains(&"local/selftest".into()), "{ids:?}");
+        for id in ["core/arch", "core/actionlint", "rust/fmt", "local/wrapper-one"] {
+            assert!(ids.contains(&id.into()), "{id} should still be chosen: {ids:?}");
+        }
+        for id in [
+            "local/selftest",
+            "local/setup-lint",
+            "local/slow-lint",
+            "local/wrapper-check",
+        ] {
+            assert!(
+                !is_cheap_static_gate(&list, id, Some(&heavy), GUARD),
+                "{id} must not be cheap static"
+            );
+        }
     }
 
     #[test]
