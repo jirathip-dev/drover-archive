@@ -938,11 +938,13 @@ fn a_composer_send_with_a_photo_over_32_kb_reaches_the_say_op_over_the_socket_an
         .unwrap()
         .data
         .clone();
-    assert_eq!(
-        msg["files"],
-        json!([{"name": "shot.png", "size": 60_000}]),
-        "the whole photo: {msg:?}"
-    );
+    let files = msg["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "the whole photo: {msg:?}");
+    assert_eq!(files[0]["name"], "shot.png", "the whole photo: {msg:?}");
+    assert_eq!(files[0]["size"], 60_000, "the whole photo: {msg:?}");
+    let saved = std::path::PathBuf::from(files[0]["path"].as_str().unwrap());
+    assert!(saved.ends_with("t2/uploads/shot.png"), "saved at {saved:?}");
+    assert_eq!(std::fs::metadata(&saved).unwrap().len(), 60_000);
 
     let mut s = std::net::TcpStream::connect(addr.as_str()).unwrap();
     let head = format!(

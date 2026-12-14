@@ -223,10 +223,19 @@ fn an_attached_image_reaches_the_conductor_and_its_reply_file_shows_inline() {
         .unwrap();
     assert_eq!(send["attachments"], json!(["1-IMG_1.PNG"]), "{send}");
     assert_eq!(b.lock().uploads["1-IMG_1.PNG"], png, "in shed, through its upload");
-    assert!(
-        !c.state.with_file_name("orchestrator").join("t1/uploads").exists(),
-        "drover keeps no copy"
+    let saved = c.state.with_file_name("orchestrator").join("t1/uploads/IMG_1.PNG");
+    assert_eq!(std::fs::read(&saved).unwrap(), png, "saved locally under uploads/");
+    let raw = s.respond(
+        &format!("GET /thread/t1/IMG_1.PNG HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"),
+        T + 5,
     );
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&raw[..split]);
+    assert!(
+        head.starts_with("HTTP/1.1 200 OK") && head.contains("Content-Type: image/png"),
+        "{head}"
+    );
+    assert_eq!(&raw[split + 4..], png.as_slice(), "served with exact bytes");
 
     let folder = c.state.with_file_name("orchestrator").join("t1");
     let mock = folder.join("mockup-390.png");
@@ -1280,5 +1289,155 @@ fn a_file_over_sheds_cap_is_refused_with_its_reason_and_a_pty_orchestrator_gets_
         .iter()
         .rfind(|e| e.kind == "thread-msg" && e.str("text") == Some("look"))
         .unwrap();
-    assert_eq!(msg.val("files"), &json!([{"name": "shot.png", "size": 7}]));
+    let saved = c.state.with_file_name("orchestrator").join("t1/uploads/shot.png");
+    assert_eq!(std::fs::read(&saved).unwrap(), b"\x89PNG 8b");
+    assert_eq!(
+        msg.val("files"),
+        &json!([{"name": "shot.png", "path": saved.canonicalize().unwrap(), "size": 7}])
+    );
+}
+
+#[test]
+fn owner_uploaded_images_persist_percent_encode_deduplicate_and_prune() {
+    let b = FakeShed::new();
+    let mut c = acp_setup("chat-upload-serve", &b);
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Uploads"]).1,
+        "t1\n"
+    );
+    let f = acp();
+    let cli = b.cli(&f);
+    assert_eq!(run(&c, &cli, &["thread", "say", "t1", "hi"]).0, 0);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+
+    let fetch = |path: &str, now: u64| -> (String, Vec<u8>) {
+        let raw = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), now);
+        let at = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        (String::from_utf8_lossy(&raw[..at]).into_owned(), raw[at + 4..].to_vec())
+    };
+    let screen_imgs = |now: u64| -> Vec<(String, String)> {
+        let res = req(&s, "GET", "/screens/threads/t1", "", &cookie, now);
+        assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+        let v: Value = serde_json::from_str(body(&res)).unwrap();
+        let mut out = vec![];
+        for blk in v["blocks"].as_array().unwrap() {
+            for inner in blk["blocks"].as_array().into_iter().flatten() {
+                if inner["type"] == "images" {
+                    for item in inner["items"].as_array().unwrap() {
+                        out.push((
+                            item["src"].as_str().unwrap().to_string(),
+                            item["alt"].as_str().unwrap().to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    };
+
+    let name = "Screenshot 2569-12-13 at 3.24.36\u{202f}PM+1.png";
+    let png1 = b"\x89PNG\r\n\x1a\nfirst-image-bytes".to_vec();
+    let png2 = b"\x89PNG\r\n\x1a\nsecond-image-bytes".to_vec();
+    let png3 = b"\x89PNG\r\n\x1a\nqueued-steered-bytes".to_vec();
+    let png4 = b"\x89PNG\r\n\x1a\nunqueued-bytes".to_vec();
+
+    let m1 = json!({"thread": "t1", "text": "first", "name": name, "data": B64.encode(&png1)});
+    assert_eq!(act(&s, "say", &m1, &cookie, T + 1), (200, "sent".into()));
+
+    let imgs1 = screen_imgs(T + 2);
+    assert_eq!(imgs1.len(), 1, "{imgs1:?}");
+    let expected1 = "/thread/t1/Screenshot%202569-12-13%20at%203.24.36%E2%80%AFPM%2B1.png";
+    assert_eq!(imgs1[0], (expected1.to_string(), name.to_string()));
+    let (h1, b1) = fetch(&imgs1[0].0, T + 2);
+    assert!(
+        h1.starts_with("HTTP/1.1 200 OK") && h1.contains("Content-Type: image/png"),
+        "{h1}"
+    );
+    assert_eq!(b1, png1);
+    let literal_plus = "/thread/t1/Screenshot%202569-12-13%20at%203.24.36%E2%80%AFPM+1.png";
+    let (hp, bp) = fetch(literal_plus, T + 2);
+    assert!(hp.starts_with("HTTP/1.1 200 OK"), "{hp}");
+    assert_eq!(bp, png1, "literal + must not decode as space");
+
+    let m2 = json!({"thread": "t1", "text": "second", "name": name, "data": B64.encode(&png2)});
+    assert_eq!(act(&s, "say", &m2, &cookie, T + 3), (200, "sent".into()));
+
+    let imgs2 = screen_imgs(T + 4);
+    assert_eq!(imgs2.len(), 2, "{imgs2:?}");
+    assert_ne!(imgs2[0].0, imgs2[1].0, "same-named uploads get distinct URLs");
+    assert_eq!(imgs2[0].1, name);
+    assert_eq!(imgs2[1].1, name);
+    let (h1_again, b1_again) = fetch(&imgs2[0].0, T + 4);
+    let (h2, b2) = fetch(&imgs2[1].0, T + 4);
+    assert!(h1_again.starts_with("HTTP/1.1 200 OK") && b1_again == png1);
+    assert!(
+        h2.starts_with("HTTP/1.1 200 OK") && h2.contains("Content-Type: image/png") && b2 == png2,
+        "{h2}"
+    );
+
+    let mq = json!({"thread": "t1", "text": "queued img", "name": name, "data": B64.encode(&png3)});
+    assert_eq!(act(&s, "queue", &mq, &cookie, T + 5), (200, "queued".into()));
+    let qid = queued_ids(&c).last().unwrap().0;
+    assert_eq!(
+        act(&s, "steer", &json!({"thread": "t1", "q": qid}), &cookie, T + 6),
+        (200, "sent".into())
+    );
+    let imgs3 = screen_imgs(T + 7);
+    assert_eq!(imgs3.len(), 3, "{imgs3:?}");
+    assert_ne!(imgs3[2].0, imgs3[0].0);
+    assert_ne!(imgs3[2].0, imgs3[1].0);
+    let (h3, b3) = fetch(&imgs3[2].0, T + 7);
+    assert!(
+        h3.starts_with("HTTP/1.1 200 OK") && h3.contains("Content-Type: image/png") && b3 == png3,
+        "{h3}"
+    );
+
+    let mu = json!({"thread": "t1", "text": "drop me", "name": "drop.png", "data": B64.encode(&png4)});
+    assert_eq!(act(&s, "queue", &mu, &cookie, T + 8), (200, "queued".into()));
+    let drop_path = c.state.with_file_name("orchestrator").join("t1/uploads/drop.png");
+    assert!(drop_path.is_file());
+    let uq = queued_ids(&c).last().unwrap().0;
+    assert_eq!(
+        act(&s, "unqueue", &json!({"thread": "t1", "q": uq}), &cookie, T + 9),
+        (200, "removed".into())
+    );
+    assert!(!drop_path.exists(), "unqueue removes orphaned upload");
+
+    let trav = drover::orchestrator::post(
+        &c,
+        &drover::config::Config::load(&c.config).unwrap(),
+        ("t1", "trav", &[("../../escape.png".into(), png1.clone())]),
+        ("owner", false),
+    );
+    assert!(trav.is_ok(), "{trav:?}");
+    assert!(!c.state.with_file_name("escape.png").exists());
+    assert!(c
+        .state
+        .with_file_name("orchestrator")
+        .join("t1/uploads/escape.png")
+        .is_file());
+
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Active"]).1,
+        "t2\n"
+    );
+    let m_active = json!({"thread": "t2", "text": "keep", "name": "keep.png", "data": B64.encode(&png1)});
+    assert_eq!(act(&s, "say", &m_active, &cookie, T + 10), (200, "sent".into()));
+
+    assert_eq!(
+        act(&s, "archive", &json!({"thread": "t1"}), &cookie, T + 15),
+        (200, "t1 archived".into())
+    );
+    let t1_uploads = c.state.with_file_name("orchestrator").join("t1/uploads");
+    let t2_uploads = c.state.with_file_name("orchestrator").join("t2/uploads");
+    assert!(t1_uploads.is_dir(), "fresh archive keeps uploads");
+
+    c.now = T + 100 * 86_400;
+    let (code, out) = run(&c, &Fake::default(), &["housekeep", "--only", "compact"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("thread uploads deleted"), "{out}");
+    assert!(!t1_uploads.exists(), "old archived thread uploads pruned");
+    assert!(t2_uploads.join("keep.png").is_file(), "active thread uploads kept");
 }

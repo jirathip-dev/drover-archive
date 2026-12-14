@@ -525,8 +525,39 @@ fn first(text: &str) -> String {
     cut.replace(char::is_control, " ") + or(l.chars().count() > 60, "…", "")
 }
 
+fn stored_name(f: &Value) -> Option<&str> {
+    std::path::Path::new(f["path"].as_str()?).file_name()?.to_str()
+}
+
+fn pct_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+pub(super) fn pct_decode(v: &str) -> String {
+    let (b, mut out, mut i) = (v.as_bytes(), vec![], 0);
+    while let Some(&c) = b.get(i) {
+        let hex = (c == b'%')
+            .then(|| b.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(hex.unwrap_or(c));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn file(ctx: &Ctx, events: &[Event], id: &str, name: &str, demo: bool) -> Option<std::path::PathBuf> {
-    let f = of(events, id).rev().flat_map(files_of).find(|f| f["name"] == name);
+    let f = of(events, id)
+        .rev()
+        .flat_map(files_of)
+        .find(|f| stored_name(f) == Some(name))
+        .or_else(|| of(events, id).rev().flat_map(files_of).find(|f| f["name"] == name));
     let p = std::path::Path::new(f.and_then(|f| f["path"].as_str())?);
     let fixture = p.components().all(|c| matches!(c, std::path::Component::Normal(_)));
     if demo && fixture {
@@ -584,21 +615,25 @@ pub fn post(ctx: &Ctx, r: &dyn Runner, f: &BTreeMap<String, String>, later: &mut
             let mut text = text.to_string();
             if g("op") == "queue" {
                 conductor::text_ok(&text)?;
-                let files = conductor::upload(r, &events, &id, &files)?;
+                let files = conductor::upload(ctx, &cfg, r, &events, &id, &files)?;
                 let mut d = fields([
                     ("thread", id.as_str().into()),
                     ("text", text.into()),
                     ("files", wire(&files)),
                 ]);
+                let mut drop_old = vec![];
                 if let Ok(o) = old {
                     d.insert("q".into(), wire(&q));
                     if files.is_empty() {
                         d.insert("files".into(), wire(&qfiles(o)));
+                    } else {
+                        drop_old = qfiles(o);
                     }
                 }
                 let d = Value::Object(d);
                 let t = conductor::find(&events, &id)?;
                 crate::events::append(&ctx.state, &Event::new(ctx.now, &t.fleet, None, "thread-queue", d))?;
+                conductor::drop_uploads(ctx, &cfg, &id, &drop_old);
                 return Ok("queued".into());
             }
             if g("op") == "steer" {
@@ -620,11 +655,9 @@ pub fn post(ctx: &Ctx, r: &dyn Runner, f: &BTreeMap<String, String>, later: &mut
         }
         "unqueue" => {
             let q = g("q").parse::<u64>().unwrap_or_default();
-            unqueue(
-                ctx,
-                queued(&events, id).remove(&q).context("no such queued message")?,
-                "removed",
-            )?;
+            let o = queued(&events, id).remove(&q).context("no such queued message")?;
+            unqueue(ctx, o, "removed")?;
+            conductor::drop_uploads(ctx, &cfg, id, &qfiles(o));
             Ok("removed".into())
         }
         "model" => {
@@ -966,16 +999,22 @@ pub(super) fn owner_cards(ctx: &Ctx, events: &[Event], paired: bool, flying: imp
     all.into_iter().filter_map(card).collect()
 }
 
-fn msg_card(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k::Block {
+fn msg_card(now: u64, id: &str, m: &Msg, ev: Option<&Event>, paired: bool, h: Option<&Handoff>) -> k::Block {
     let (mut v, key) = (msg_body(now, id, m, paired, h), format!("m-{}", m.seq));
-    let src = |f: &FileRef| format!("/thread/{id}/{}", f.name);
-    let (imgs, docs): (Vec<&FileRef>, Vec<&FileRef>) = m
+    let src = |name: &str| format!("/thread/{id}/{}", pct_encode(name));
+    let ev_files: Vec<Option<&str>> = ev.into_iter().flat_map(files_of).map(stored_name).collect();
+    let all: Vec<(&FileRef, &str)> = m
         .files
         .iter()
-        .partition(|f| ["png", "jpg", "jpeg", "gif", "webp", "html"].contains(&ext(&f.name).as_str()));
+        .enumerate()
+        .map(|(i, f)| (f, ev_files.get(i).copied().flatten().unwrap_or(f.name.as_str())))
+        .collect();
+    let (imgs, docs): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|(f, _)| ["png", "jpg", "jpeg", "gif", "webp", "html"].contains(&ext(&f.name).as_str()));
     let items: Vec<k::Image> = (imgs.iter())
-        .map(|f| k::Image {
-            src: src(f),
+        .map(|(f, u)| k::Image {
+            src: src(u),
             alt: Some(f.name.clone()),
             caption: None,
             badge: None,
@@ -984,10 +1023,10 @@ fn msg_card(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
     let rows: Vec<k::Block> = docs
         .iter()
         .enumerate()
-        .map(|(i, f)| {
+        .map(|(i, (f, u))| {
             kit::titled(format!("{key}-f{i}"), f.name.as_str())
                 .value(format!("{} KB", f.size.div_ceil(1024)))
-                .tap(kit::url(src(f)))
+                .tap(kit::url(src(u)))
                 .block()
         })
         .collect();
@@ -1370,7 +1409,7 @@ pub fn thread_screen(
         v.page
             .msgs
             .iter()
-            .map(|m| msg_card(ctx.now, id, m, paired, handoff(m).as_ref())),
+            .map(|m| msg_card(ctx.now, id, m, at(m), paired, handoff(m).as_ref())),
     );
     if !arch {
         let acts = [

@@ -139,9 +139,11 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   refused: copy it in first), and the board serves only those. Files the owner attaches on the board (#405: several, up to 10 a message,
   each at most 10 MB; picked at once or added with `[+]`, waiting above the box as thumbnails with `[×]`) or with
   `drover thread say <thread> "<text>" --file <path>` (repeatable) go to the orchestrator's session through shed's
-  `upload` RPC (#2153), never into drover's own folder: shed sends each with the message as the agent takes it (an ACP
-  image, audio or text block, else a file link; a PTY session gets the paths after the text). The thread lists each
-  file's name and size. A file over shed's cap is refused `ATTACHMENT` with shed's reason: `thread say` logs and types nothing, a board message gets a `✗ not delivered` row.
+  `upload` RPC (#2153): shed sends each with the message as the agent takes it (an ACP
+  image, audio or text block, else a file link; a PTY session gets the paths after the text). #2964: drover also saves
+  each in the thread's `uploads/` folder (a same name gets a `2-` prefix, never overwritten), so the board shows it at
+  its percent-encoded `/thread/<id>/<name>`; an unqueued message's files are deleted, and retention deletes an archived
+  thread's `uploads/` past `events_keep_days`. The thread lists each file's name, size and path. A file over shed's cap is refused `ATTACHMENT` with shed's reason: `thread say` logs and types nothing, a board message gets a `✗ not delivered` row.
 - **Handoff (#413):** `drover thread handoff <from> <repo|thread> <title> <text>` goes at once to a thread
   (`t6`) or, for a repo (or `all`), to its desk thread (#1610: no ask; the first handoff starts it, titled `Desk`, logged
   `thread-facts` `{desk: true}`); `<title>` is the handoff row's subject. [move] (`POST handoff-move`) re-delivers it. It logs

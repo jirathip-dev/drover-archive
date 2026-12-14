@@ -304,18 +304,7 @@ fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
 }
 
 fn form(s: &str) -> BTreeMap<String, String> {
-    let dec = |v: &str| {
-        let (b, mut out, mut i) = (v.as_bytes(), vec![], 0);
-        while let Some(&c) = b.get(i) {
-            match (c, v.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
-                (b'%', Some(x)) => (out.push(x), i += 2).1,
-                (b'+', _) => out.push(b' '),
-                (c, _) => out.push(c),
-            }
-            i += 1;
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    };
+    let dec = |v: &str| chat::pct_decode(&v.replace('+', " "));
     s.split('&')
         .filter_map(|kv| kv.split_once('='))
         .map(|(k, v)| (dec(k), dec(v)))
@@ -801,8 +790,11 @@ impl<'a> Server<'a> {
                 text("forbidden: foreign Host or Origin\n"),
             ),
             ("GET", p) if p.starts_with("/thread/") => {
-                let (t, name) = p[8..].split_once('/').unwrap_or_default();
-                let name = form(&format!("n={name}")).remove("n").unwrap_or_default();
+                let (t, name) = p
+                    .strip_prefix("/thread/")
+                    .and_then(|s| s.split_once('/'))
+                    .unwrap_or_default();
+                let name = chat::pct_decode(name);
                 let at = working(&ctx.state)
                     .ok()
                     .and_then(|ev| chat::file(ctx, &ev, t, &name, false));

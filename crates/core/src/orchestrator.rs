@@ -323,10 +323,11 @@ pub fn files_ok(files: &[File]) -> Result<()> {
     if files.len() > 10 {
         return refused("BAD_VALUE", "at most 10 files a message");
     }
-    if files
-        .iter()
-        .any(|(n, b)| n.trim_start_matches('.').is_empty() || b.len() > 10 << 20)
-    {
+    let bad = |(n, b): &File| {
+        let base = n.rsplit(['/', '\\']).next().unwrap_or_default();
+        base.trim_start_matches('.').is_empty() || b.len() > 10 << 20
+    };
+    if files.iter().any(bad) {
         return refused("BAD_VALUE", "a file has a name and is at most 10 MB");
     }
     Ok(())
@@ -349,16 +350,113 @@ impl From<&str> for Line {
     }
 }
 
-/// The files a message carries as the thread lists them: each name and size.
-pub fn listed(files: &[File]) -> Vec<Value> {
-    files
-        .iter()
-        .map(|(name, b)| json!({"name": name, "size": b.len()}))
-        .collect()
+fn safe_upload_name(name: &str) -> String {
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .replace(char::is_control, "");
+    let trimmed = base.trim_start_matches('.');
+    if trimmed.is_empty() {
+        return "file".into();
+    }
+    if trimmed.len() <= 200 {
+        return trimmed.into();
+    }
+    let (stem, ext) = trimmed
+        .rsplit_once('.')
+        .filter(|(s, e)| !s.is_empty() && e.len() <= 32)
+        .unwrap_or((trimmed, ""));
+    let cap = 200usize.saturating_sub(if ext.is_empty() { 0 } else { ext.len() + 1 });
+    let cut: String = stem
+        .char_indices()
+        .take_while(|(i, c)| i + c.len_utf8() <= cap)
+        .map(|(_, c)| c)
+        .collect();
+    let stem = if cut.is_empty() { "file" } else { cut.as_str() };
+    if ext.is_empty() {
+        stem.into()
+    } else {
+        format!("{stem}.{ext}")
+    }
 }
 
-/// `files` uploaded now to thread `id`'s running orchestrator, for a queued message: as the thread lists them, with each one's shed handle.
-pub fn upload(r: &dyn Runner, events: &[Event], id: &str, files: &[File]) -> Result<Vec<Value>> {
+fn save_uploads(ctx: &Ctx, cfg: &Config, id: &str, files: &[File]) -> Result<Vec<Value>> {
+    if files.is_empty() {
+        return Ok(vec![]);
+    }
+    let uploads = dir(ctx, cfg, id).join("uploads");
+    std::fs::create_dir_all(&uploads)?;
+    let mut out = Vec::with_capacity(files.len());
+    for (name, bytes) in files {
+        let safe = safe_upload_name(name);
+        let mut n = 1u64;
+        let (mut f, path) = loop {
+            let cand = if n == 1 { safe.clone() } else { format!("{n}-{safe}") };
+            let p = uploads.join(&cand);
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                Ok(f) => break (f, p),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(e).with_context(|| p.display().to_string()),
+            }
+        };
+        f.write_all(bytes).with_context(|| path.display().to_string())?;
+        let path = path.canonicalize().with_context(|| path.display().to_string())?;
+        out.push(json!({"name": safe, "path": path, "size": bytes.len()}));
+    }
+    Ok(out)
+}
+
+/// Remove saved owner uploads inside thread `id`'s `uploads/` folder (e.g. when a queued message is removed).
+pub fn drop_uploads(ctx: &Ctx, cfg: &Config, id: &str, files: &[Value]) {
+    let Ok(root) = dir(ctx, cfg, id).join("uploads").canonicalize() else {
+        return;
+    };
+    for p in files.iter().filter_map(|f| f["path"].as_str()) {
+        if let Ok(p) = std::path::Path::new(p).canonicalize() {
+            if p.starts_with(&root) {
+                std::fs::remove_file(p).ok();
+            }
+        }
+    }
+}
+
+/// Delete `uploads/` folders of threads archived longer than `keep_days`; returns the number of files deleted.
+pub fn prune_uploads(ctx: &Ctx, cfg: &Config, now: u64, keep_days: u64) -> Result<usize> {
+    let Ok(entries) = std::fs::read_dir(dir(ctx, cfg, "")) else {
+        return Ok(0);
+    };
+    let events = working(&ctx.state)?;
+    let cut = now.saturating_sub(keep_days.saturating_mul(86_400));
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| is_id(id)) else {
+            continue;
+        };
+        let uploads = entry.path().join("uploads");
+        if !uploads.is_dir() || !archived(&events, id) {
+            continue;
+        }
+        let last = of(&events, id).map(|e| e.ts).max().unwrap_or(0);
+        if last >= cut {
+            continue;
+        }
+        removed += std::fs::read_dir(&uploads).into_iter().flatten().flatten().count();
+        std::fs::remove_dir_all(&uploads).ok();
+    }
+    Ok(removed)
+}
+
+/// `files` uploaded now to thread `id`'s running orchestrator, for a queued message: saved under `uploads/` and listed with each one's path and shed handle.
+pub fn upload(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    events: &[Event],
+    id: &str,
+    files: &[File],
+) -> Result<Vec<Value>> {
     files_ok(files)?;
     let last = of(events, id).rfind(|e| e.kind.starts_with("orchestrator-"));
     let agent = last.and_then(|s| s.str("agent")).unwrap_or_default();
@@ -367,7 +465,7 @@ pub fn upload(r: &dyn Runner, events: &[Event], id: &str, files: &[File]) -> Res
         ..Line::default()
     };
     let handles = uploaded(r, agent, &line)?;
-    let mut out = listed(files);
+    let mut out = save_uploads(ctx, cfg, id, files)?;
     for (f, h) in out.iter_mut().zip(handles) {
         f.put("handle", json!(h));
     }
@@ -618,7 +716,8 @@ pub fn say(
         handles: vec![],
     };
     let agent = deliver(ctx, cfg, r, &t, &line)?;
-    log(ctx, cfg, &t, from, (text, &listed(files)))?;
+    let saved = save_uploads(ctx, cfg, id, files)?;
+    log(ctx, cfg, &t, from, (text, &saved))?;
     Ok(agent)
 }
 
@@ -634,19 +733,20 @@ pub(crate) fn say_card(
     let t = find(&working(&ctx.state)?, id)?.clone();
     let mut d =
         json!({"thread": t.str("thread"), "from": "owner", "by": "owner", "via": via, "card": card, "text": text});
-    if !files.is_empty() {
-        d.put("files", json!(listed(files)));
-    }
     let line = Line {
         text: owner_line(id, "owner", text),
         files: files.to_vec(),
         handles: vec![],
     };
     if files.is_empty() || LATER.with_borrow(Option::is_some) {
+        if !files.is_empty() {
+            d.put("files", json!(save_uploads(ctx, cfg, id, files)?));
+        }
         emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
         return deliver_or_defer(ctx, cfg, r, id, (t, line));
     }
     let agent = deliver(ctx, cfg, r, &t, &line)?;
+    d.put("files", json!(save_uploads(ctx, cfg, id, files)?));
     emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
     Ok(agent)
 }
@@ -695,7 +795,7 @@ pub fn post_with(
     text_ok(text)?;
     files_ok(files)?;
     let t = find(&working(&ctx.state)?, id)?.clone();
-    let shown = [listed(files), queued.to_vec()].concat();
+    let shown = [save_uploads(ctx, cfg, id, files)?, queued.to_vec()].concat();
     log(ctx, cfg, &t, from, (text, &shown))?;
     let line = Line {
         text: if raw { text.into() } else { owner_line(id, from, text) },

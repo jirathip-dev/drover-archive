@@ -111,11 +111,23 @@ pub fn retention(ctx: &Ctx, cfg: &Config) -> Result<String> {
     let t = &cfg.limits.db;
     let (heartbeats, archived) = crate::db::compact(&ctx.state, ctx.now, t)?;
     let (runs, adhoc) = crate::pipelines::runs::prune(ctx, t)?;
-    let d = json!({"heartbeats": heartbeats, "archived": archived, "runs": runs, "adhoc": adhoc});
+    let uploads = crate::orchestrator::prune_uploads(ctx, cfg, ctx.now, t.events_keep_days)?;
+    let d = json!({
+        "heartbeats": heartbeats,
+        "archived": archived,
+        "runs": runs,
+        "adhoc": adhoc,
+        "uploads": uploads,
+    });
     crate::db::append(&ctx.state, &crate::Event::new(ctx.now, "", None, "retention", d))?;
     crate::db::checkpoint(&ctx.state)?;
+    let extra = if uploads > 0 {
+        format!(", {uploads} thread uploads deleted")
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "{heartbeats} heartbeats deleted, {archived} events archived, {runs} pipeline runs and {adhoc} ad-hoc runs deleted"
+        "{heartbeats} heartbeats deleted, {archived} events archived, {runs} pipeline runs and {adhoc} ad-hoc runs deleted{extra}"
     ))
 }
 
