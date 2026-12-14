@@ -14,6 +14,7 @@ use std::path::Path;
 
 const KIND: &str = "sweep-checked";
 const DISPATCHED: &str = "nightly-dispatched";
+const FALLBACK: &str = "nightly-fallback";
 const RED: &str = "sweep-red";
 const JOB: &str = "cleanup";
 const TAIL: usize = 20;
@@ -28,6 +29,12 @@ fn dispatches<'a>(events: &'a [Event], fleet: &'a str, mirror: &'a str) -> impl 
     events
         .iter()
         .filter(move |e| e.kind == DISPATCHED && e.fleet == fleet && e.str("mirror") == Some(mirror))
+}
+
+fn fell_back_at(events: &[Event], fleet: &str, sha: &str) -> bool {
+    events
+        .iter()
+        .any(|e| e.kind == FALLBACK && e.fleet == fleet && e.str("sha") == Some(sha))
 }
 
 fn green(e: &Event) -> bool {
@@ -79,29 +86,41 @@ fn dispatch_mirror(
     f: &crate::config::Fleet,
     mirror_name: &str,
     now: bool,
-) -> Result<i32> {
+) -> Result<Option<i32>> {
     let fleet = f.name.as_str();
     if cfg.limits.sweep_hours == 0 {
         writeln!(out, "daily sweep is off (sweep_hours = 0): nothing to dispatch")?;
-        return Ok(0);
+        return Ok(Some(0));
     }
     let Some(head) = integration_head(r, f)? else {
         writeln!(out, "{fleet}: no home repo yet; nothing to dispatch")?;
-        return Ok(0);
+        return Ok(Some(0));
     };
     let events = working(&ctx.state)?;
+    if fell_back_at(&events, fleet, &head) {
+        return Ok(None);
+    }
     let last = dispatches(&events, fleet, mirror_name).next_back();
     if last.and_then(|e| e.str("sha")) == Some(head.as_str()) {
         writeln!(out, "{head:.7} is dispatched to mirror {mirror_name} already")?;
-        return Ok(0);
+        return Ok(Some(0));
     }
     let next = last.map_or(0, |e| e.ts.saturating_add(cfg.limits.sweep_hours.saturating_mul(3600)));
     if !now && ctx.now < next {
         let wait = crate::events::age(next.saturating_sub(ctx.now));
         writeln!(out, "the next nightly dispatch is due in {wait} (sweep_hours)")?;
-        return Ok(0);
+        return Ok(Some(0));
     }
-    crate::ci::dispatch_nightly(ctx, r, f, mirror_name)?;
+    if let Err(e) = crate::ci::dispatch_nightly(ctx, r, f, mirror_name) {
+        let cause = format!(
+            "{}; ran the nightly locally instead",
+            crate::ci::undispatched(f, mirror_name, &e)
+        );
+        writeln!(out, "{cause}")?;
+        let d = json!({"mirror": mirror_name, "sha": head, "cause": cause});
+        emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, FALLBACK, d).passive())?;
+        return Ok(None);
+    }
     let d = json!({"mirror": mirror_name, "sha": head, "runner": f.nightly_runner});
     emit(
         &ctx.state,
@@ -109,11 +128,12 @@ fn dispatch_mirror(
         Event::new(ctx.now, fleet, None, DISPATCHED, d).passive(),
     )?;
     writeln!(out, "dispatched nightly to mirror {mirror_name} at {head:.7}")?;
-    Ok(0)
+    Ok(Some(0))
 }
 
 fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet: &str, now: bool) -> Result<i32> {
-    let f = cfg.fleet(fleet)?;
+    let mut local = cfg.fleet(fleet)?.clone();
+    let f = &local;
     match f.nightly_target() {
         crate::config::NightlyTarget::Off => {
             writeln!(out, "{fleet} has nightly = \"off\": nothing to sweep")?;
@@ -127,10 +147,14 @@ fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet:
             return Ok(0);
         }
         crate::config::NightlyTarget::Mirror(ref mirror_name) => {
-            return dispatch_mirror(ctx, cfg, (r, out), f, mirror_name, now);
+            if let Some(code) = dispatch_mirror(ctx, cfg, (r, out), f, mirror_name, now)? {
+                return Ok(code);
+            }
+            local.nightly = Some("local".into());
         }
         crate::config::NightlyTarget::Local | crate::config::NightlyTarget::Runners(_) => {}
     }
+    let f = &local;
     if cfg.limits.sweep_hours == 0 {
         writeln!(out, "local daily sweep is off (sweep_hours = 0): nothing to sweep")?;
         return Ok(0);
@@ -368,6 +392,20 @@ pub fn standing(events: &[Event], fleet: &str) -> std::result::Result<(), String
         format!("red ({})", gates.join(", "))
     };
     Err(format!("latest sweep at {sha:.7} is {red}"))
+}
+
+/// A mirror nightly that fell back to the local sweep at `sha`: that sweep's verdict there, `None` when no fallback ran at `sha`.
+pub fn fallback_standing(events: &[Event], fleet: &str, sha: &str) -> Option<std::result::Result<(), String>> {
+    if !fell_back_at(events, fleet, sha) {
+        return None;
+    }
+    let at = checks(events, fleet).next_back().filter(|e| e.str("sha") == Some(sha));
+    Some(match at {
+        Some(_) => standing(events, fleet),
+        None => Err(format!(
+            "the nightly fell back to the local sweep at {sha:.7}, which has not ended yet; run `drover integration {fleet} sweep`"
+        )),
+    })
 }
 
 /// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.

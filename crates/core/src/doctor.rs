@@ -257,6 +257,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             row(rows, has, '✗', &format!("label {name} — {l} in {repo} → {fix}"));
         }
         local_rows(r, (name, fleet), rows);
+        rows.extend(crate::ci::doctor(ctx, r, fleet));
         hygiene(r, (name, fleet), &cfg.hygiene(name), view.as_ref(), rows);
         if let Some(m) = fleet
             .land

@@ -58,7 +58,8 @@ fn guard(ctx: &Ctx, r: &dyn Runner, fleet: &str, f: &Fleet, dir: &Path, sha: &st
         crate::config::NightlyTarget::Off => return Ok(()),
         crate::config::NightlyTarget::Mirror(_) | crate::config::NightlyTarget::OffHost => {
             let log = working(&ctx.state)?;
-            return match crate::ci::nightly_standing(&log, fleet, f) {
+            let standing = crate::sweep::fallback_standing(&log, fleet, sha);
+            return match standing.unwrap_or_else(|| crate::ci::nightly_standing(&log, fleet, f)) {
                 Ok(()) => Ok(()),
                 Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
             };

@@ -89,6 +89,53 @@ pub trait Adapter: Sync {
     fn rerun(&self, c: &Call, job: &Job) -> Result<()>;
     fn dispatch(&self, c: &Call, branch: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()>;
     fn dispatch_release(&self, c: &Call, tag: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()>;
+    fn undispatchable(&self, _c: &Call, _workflow: Option<&str>, _release: bool) -> Option<String> {
+        None
+    }
+}
+
+const DEFAULT_BRANCH: &str = "main";
+
+fn not_found(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("HTTP 404")
+}
+
+pub(crate) fn undispatched(f: &Fleet, mirror_name: &str, e: &anyhow::Error) -> String {
+    if !not_found(e) {
+        return format!("the nightly dispatch to mirror {mirror_name} never started a run: {e:#}");
+    }
+    let m = f.mirror.iter().find(|m| m.name == mirror_name);
+    let wf = m
+        .and_then(|m| m.nightly_workflow.as_deref())
+        .unwrap_or(github::NIGHTLY_YML);
+    format!(
+        "{wf} is not on {mirror_name}'s default branch ({DEFAULT_BRANCH}) yet: GitHub can't dispatch it until a promotion carries it"
+    )
+}
+
+/// `drover doctor`'s warnings: a `mirror:` nightly or release whose workflow file the mirror can't dispatch, missing from its default branch.
+pub fn doctor(ctx: &Ctx, r: &dyn Runner, f: &Fleet) -> Vec<String> {
+    let nightly = match f.nightly_target() {
+        crate::config::NightlyTarget::Mirror(n) => Some(("nightly", n, false)),
+        _ => None,
+    };
+    let release = (f.release_mode().mirror_name()).map(|n| ("release", n.to_string(), true));
+    (nightly.into_iter().chain(release))
+        .filter_map(|(key, name, is_release)| {
+            let m = f.mirror.iter().find(|m| m.name == name)?;
+            let ci = of(ctx, r, m)?;
+            let wf = if is_release {
+                &m.release_workflow
+            } else {
+                &m.nightly_workflow
+            };
+            let missing = ci.adapter.undispatchable(&ci.call, wf.as_deref(), is_release)?;
+            Some(format!(
+                "! mirror {} — {key} = \"mirror:{name}\": {missing} is not on {name}'s default branch ({DEFAULT_BRANCH}) → promote once so it carries the file; GitHub can't dispatch it until then",
+                f.name
+            ))
+        })
+        .collect()
 }
 
 /// A mirror whose CI drover reads.

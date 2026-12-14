@@ -897,6 +897,10 @@ fn mirror_github_sweep_dispatches_workflow_with_runner_and_dedupes_per_sha() {
     assert_eq!(dispatched[0].str("mirror"), Some("github"));
     assert_eq!(dispatched[0].str("sha"), Some(head1.as_str()));
     assert_eq!(dispatched[0].str("runner"), Some("ubuntu-latest"));
+    assert!(
+        kinds(&w, "nightly-fallback").is_empty(),
+        "a started dispatch never falls back"
+    );
 
     for hours in [0, 25] {
         let (out, posts) = gh_sweep(&at(&w, hours));
@@ -1045,4 +1049,124 @@ fn nightly_off_skips_sweep_and_nightly_check() {
     let (code, out) = run(&w.c, &r, &["integration", "sendmeter", "nightly"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("nightly = \"off\""), "{out}");
+}
+
+const GH_MIRROR: &str = "[[fleet.sendmeter.mirror]]\nname = \"github\"\nurl = \"https://github.com/owner/app\"\n";
+
+fn green_tiers(w: &World, msg: &str) -> String {
+    land(
+        w,
+        &[(".gatekeeper/run", Some(GK)), (".drover/tiers.toml", Some(TIERS))],
+        msg,
+    )
+}
+
+fn falls_back_and_sweeps_green(w: &World, r: &Host, head: &str, cause: &str) -> String {
+    let (code, out) = sweep(&w.c, r);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(cause), "{out}");
+    let id = runs::list(&w.c, "sendmeter", Some("daily")).unwrap()[0].id;
+    assert!(
+        out.contains(&format!("sweep run {id} asked at {head:.7}: 3 daily parts")),
+        "{out}"
+    );
+    let fell = kinds(w, "nightly-fallback");
+    assert_eq!(fell.len(), 1);
+    assert_eq!(fell[0].str("sha"), Some(head));
+    assert_eq!(fell[0].str("mirror"), Some("github"));
+    assert!(fell[0].str("cause").unwrap_or_default().contains(cause), "{fell:?}");
+    assert!(kinds(w, "nightly-dispatched").is_empty());
+    swept(w, r, id, 0);
+    assert!(
+        steps(w, id).contains(&("nightly".to_string(), "success".to_string())),
+        "the local sweep carries the nightly part: {:?}",
+        steps(w, id)
+    );
+    let (code, out) = sweep(&at(w, 1), r);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("every daily part is green"), "{out}");
+    let (code, out) = sweep(&at(w, 2), r);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("is swept already"), "{out}");
+    assert_eq!(kinds(w, "nightly-fallback").len(), 1, "once per head");
+    out
+}
+
+#[test]
+fn a_dispatch_404_runs_the_nightly_locally_and_the_promotion_guard_is_green_on_it_at_the_head() {
+    let _g = crate::promote::env_lock();
+    crate::promote::clear_lane();
+    let w = world_nightly("sweep-mirror-404", "\nnightly = \"mirror:github\"", GH_MIRROR);
+    let head = green_tiers(&w, "tiers (#64)");
+    let fake = Fake::default().once_err("gh api --method POST", 1, "gh: Not Found (HTTP 404)");
+    let r = Host::new(&fake);
+    let cause = "nightly.yml is not on github's default branch (main) yet: GitHub can't dispatch it until a promotion carries it; ran the nightly locally instead";
+    falls_back_and_sweeps_green(&w, &r, &head, cause);
+    assert_eq!(fake.count("gh api --method POST"), 1, "{:?}", fake.calls.borrow());
+
+    let cfg = drover::config::Config::load(&w.c.config).unwrap();
+    let forge = cfg.fleet("sendmeter").unwrap().forge_dir().unwrap();
+    let gh = w.adm.parent().unwrap().join("github.git");
+    g(
+        w.adm.parent().unwrap(),
+        &["init", "--bare", "-q", &gh.to_string_lossy()],
+    );
+    g(
+        &forge,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", gh.display()),
+            "https://github.com/owner/app",
+        ],
+    );
+    let (_, out) = run(&w.c, &r, &["promote", "sendmeter"]);
+    assert!(
+        out.contains("promoted sendmeter: main") && !out.contains("PROMOTE_BLOCKED"),
+        "{out}"
+    );
+    assert_eq!(g(&forge, &["rev-parse", "refs/heads/main"]), head);
+}
+
+#[test]
+fn a_sweep_whose_only_failure_is_a_dispatch_error_files_no_cleanup_starts_no_lane_and_counts_no_red() {
+    let w = world_nightly(
+        "sweep-mirror-401",
+        "\nnightly = \"mirror:github\"",
+        &format!("{GH_MIRROR}nightly_workflow = \"custom-nightly.yml\"\n"),
+    );
+    let head = green_tiers(&w, "tiers (#65)");
+    let fake = Fake::default().once_err("gh api --method POST", 1, "gh: Bad credentials (HTTP 401)");
+    let r = Host::new(&fake);
+    let out = falls_back_and_sweeps_green(&w, &r, &head, "Bad credentials (HTTP 401)");
+    assert!(!out.contains("custom-nightly.yml is not on"), "{out}");
+    for kind in ["job-filed", "spawn", "sweep-red"] {
+        assert!(kinds(&w, kind).is_empty(), "{kind}: {:?}", kinds(&w, kind));
+    }
+    assert!(kinds(&w, "sweep-checked").iter().all(|e| e.val("green") == true));
+
+    let w404 = world_nightly(
+        "sweep-mirror-404-named",
+        "\nnightly = \"mirror:github\"",
+        &format!("{GH_MIRROR}nightly_workflow = \"custom-nightly.yml\"\n"),
+    );
+    let head = green_tiers(&w404, "tiers (#66)");
+    let fake = Fake::default().once_err("gh api --method POST", 1, "gh: Not Found (HTTP 404)");
+    let named = "custom-nightly.yml is not on github's default branch (main) yet";
+    falls_back_and_sweeps_green(&w404, &Host::new(&fake), &head, named);
+}
+
+#[test]
+fn doctor_warns_on_a_mirror_nightly_whose_workflow_is_missing_on_the_default_branch() {
+    let w = world_nightly("sweep-mirror-doctor", "\nnightly = \"mirror:github\"", GH_MIRROR);
+    let probe = "gh api repos/owner/app/contents/.github/workflows/nightly.yml?ref=main";
+    let line = "! mirror sendmeter — nightly = \"mirror:github\": nightly.yml is not on github's default branch (main)";
+    let fake = Fake::default().once_err(probe, 1, "gh: Not Found (HTTP 404)");
+    let (_, out) = run(&w.c, &Host::new(&fake), &["doctor"]);
+    assert!(fake.called(probe), "{:?}", fake.calls.borrow());
+    assert!(out.contains(line), "{out}");
+
+    let fake = Fake::default().reply(probe, "{\"name\":\"nightly.yml\"}");
+    let (_, out) = run(&w.c, &Host::new(&fake), &["doctor"]);
+    assert!(fake.called(probe), "{:?}", fake.calls.borrow());
+    assert!(!out.contains("! mirror sendmeter"), "{out}");
 }

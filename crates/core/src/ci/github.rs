@@ -3,6 +3,10 @@ use super::{Adapter, Job, JobEnd, Run, RunEnd, Trigger};
 use anyhow::Result;
 use serde_json::Value;
 
+pub(crate) const NIGHTLY_YML: &str = "nightly.yml";
+
+const RELEASE_YML: &str = "release.yml";
+
 /// GitHub Actions: a branch's workflow runs, a run's jobs and steps, a job's log, and a re-run of a run's failed jobs.
 pub struct Github;
 
@@ -96,7 +100,7 @@ impl Adapter for Github {
     }
 
     fn dispatch(&self, c: &Call, branch: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
-        let wf = workflow.unwrap_or("nightly.yml");
+        let wf = workflow.unwrap_or(NIGHTLY_YML);
         let path = format!("repos/{}/actions/workflows/{wf}/dispatches", c.project.path);
         let body = match runner {
             Some(r) => serde_json::json!({"ref": branch, "inputs": {"runner": r}}),
@@ -105,8 +109,21 @@ impl Adapter for Github {
         c.send("POST", &path, Some(&body))
     }
 
+    fn undispatchable(&self, c: &Call, workflow: Option<&str>, release: bool) -> Option<String> {
+        let wf = workflow.unwrap_or(if release { RELEASE_YML } else { NIGHTLY_YML });
+        let path = format!(
+            "repos/{}/contents/.github/workflows/{wf}?ref={}",
+            c.project.path,
+            super::DEFAULT_BRANCH
+        );
+        match c.get(&path) {
+            Err(e) if super::not_found(&e) => Some(wf.to_string()),
+            _ => None,
+        }
+    }
+
     fn dispatch_release(&self, c: &Call, tag: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
-        let wf = workflow.unwrap_or("release.yml");
+        let wf = workflow.unwrap_or(RELEASE_YML);
         let path = format!("repos/{}/actions/workflows/{wf}/dispatches", c.project.path);
         let inputs = match runner {
             Some(r) => serde_json::json!({"tag": tag, "runner": r}),
