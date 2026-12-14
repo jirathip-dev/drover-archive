@@ -161,6 +161,9 @@ fn said_tail(
     {
         w.what = format!("{}{}", w.what, &today[at..]);
     }
+    if let Some(h) = crate::hang::tag(today) {
+        w.what = w.what.replacen("working", h, 1);
+    }
     if let Some(t) = crate::fast::tail(today) {
         w.what += t;
     }

@@ -134,6 +134,7 @@ flowchart TD
     d3 -.- k_spawn_pending_max_secs(["spawn_pending_max_secs = 300"])
     d3 -.- k_respawn_max(["respawn_max = 3"])
     d3 -.- k_respawn_window_minutes(["respawn_window_minutes = 60"])
+    other -.- k_hang_minutes(["hang_minutes = 15"])
     other -.- k_cpu_window_minutes(["cpu_window_minutes = 5"])
     other -.- k_overload_minutes(["overload_minutes = 10"])
     other -.- k_pipeline_cache_max_age_days(["pipeline_cache_max_age_days = 14"])

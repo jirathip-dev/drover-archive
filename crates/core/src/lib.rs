@@ -50,6 +50,7 @@ pub mod gate_clock;
 pub mod gatekeeper;
 pub mod gh;
 pub mod guard;
+pub mod hang;
 pub mod hard_no;
 pub mod health;
 pub mod heavy;

@@ -904,7 +904,7 @@ pub fn scan_where(
                 issue: s.issue,
                 lane: lane.clone(),
                 who,
-                what: format!("waiting on {lane} (working)"),
+                what: format!("waiting on {lane} ({})", crate::hang::word(ctx, events, &lane)),
                 since: s.last_ts,
                 next_cmd: None,
                 promise: None,

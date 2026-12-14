@@ -1,14 +1,14 @@
 #[path = "acp_listing/mod.rs"]
 mod acp_listing;
 use crate::common;
+#[path = "hang/mod.rs"]
+mod hang;
 #[path = "judged/mod.rs"]
 mod judged;
 #[path = "lane_states/mod.rs"]
 mod lane_states;
 #[path = "models_shed/mod.rs"]
 mod models_shed;
-#[path = "orchestrator_hang/mod.rs"]
-mod orchestrator_hang;
 #[path = "repo_tools/mod.rs"]
 mod repo_tools;
 #[path = "run_calls/mod.rs"]
@@ -22,7 +22,7 @@ use drover::runner::Runner;
 use drover::shed::proto::Response;
 use drover::shed::{self, Wire};
 use drover::term;
-use orchestrator_hang::{hang_fake, hung_orchestrator};
+use hang::{hang_fake, hung_orchestrator};
 use run_calls::{board_get, dry_run_prints_each_call, first_say_starts_one_run};
 use serde_json::{json, Value};
 use shed_accounts::acct;

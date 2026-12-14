@@ -14,6 +14,7 @@ mod ci_red;
 mod deadline;
 pub(crate) mod design;
 mod fix;
+mod hung;
 pub(crate) mod job;
 pub use deadline::{Late, PAST_DEADLINE};
 mod kicks;
@@ -1011,6 +1012,7 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
             stall::Silent::Escalate(why) => escalate(ctx, cfg, out, (fleet, n), (&lane, None), "LANE_SILENT", &why)?,
         }
     }
+    hung::recover(ctx, cfg, r, out, agents, fleet)?;
     crate::limit::due(ctx, r, out, &ev, agents, fleet)?;
     let reviews = ev
         .states

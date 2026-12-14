@@ -103,3 +103,11 @@ fn config_show_lists_stall_restart_hours_default_2() {
         "{out}"
     );
 }
+
+#[test]
+fn config_show_lists_hang_minutes_default_15() {
+    let c = ctx(&tmpdir("limits-hang"), "");
+    let (code, out) = run(&c, &Fake::default(), &["config", "show"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.lines().any(|l| l.starts_with("hang_minutes = 15  # ")), "{out}");
+}

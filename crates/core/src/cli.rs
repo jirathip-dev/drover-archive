@@ -1659,10 +1659,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             continue;
                         }
                         let (who, what) = match &s.lane {
-                            Some(l) => {
-                                let how = crate::waiting::recovered(&events, l, ctx.now);
-                                ("none", format!("waiting on {l} (working){how}{note}"))
-                            }
+                            Some(l) => ("none", format!("{}{note}", crate::hang::row(ctx, &events, l))),
                             None => match crate::drive::retrying(ctx, &events, &s.fleet, s.issue)
                                 .map(|w| (String::new(), w))
                                 .or_else(|| queue::skipped(&events, &st, Some(&cfg), &s.fleet, (s.issue, ctx), &slots))

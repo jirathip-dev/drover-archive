@@ -16,6 +16,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "an ACP lane's open turn with no session event this long is cancelled and nudged",
     ),
     (
+        "hang_minutes",
+        "a lane `working` this long with an unchanged screen, ~0% CPU and no child process is hung: its turn is cancelled and prompted to continue; hung this long again, its work is saved to `wip/` and it respawns",
+    ),
+    (
         "ci_start_minutes",
         "a PR head with no checks this long after its push alerts `ci-missing`; a check run held this long alerts `check-held`, or is queued again when a load-scaled kill held it",
     ),

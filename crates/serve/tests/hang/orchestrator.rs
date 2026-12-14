@@ -1,6 +1,6 @@
-use super::*;
+use super::super::*;
 
-pub(super) fn hung_orchestrator(name: &str) -> (drover::Ctx, FakeShed) {
+pub(in super::super) fn hung_orchestrator(name: &str) -> (drover::Ctx, FakeShed) {
     let b = FakeShed::new();
     let c = acp_ctx(name, &acp_config(&b.sock, "claude"));
     run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill"]);
@@ -14,7 +14,7 @@ pub(super) fn hung_orchestrator(name: &str) -> (drover::Ctx, FakeShed) {
     (c, b)
 }
 
-pub(super) fn hang_fake() -> Fake {
+pub(in super::super) fn hang_fake() -> Fake {
     acp_fake(&["echo"]).reply("shed kill", "")
 }
 

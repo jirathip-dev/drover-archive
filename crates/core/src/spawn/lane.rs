@@ -86,8 +86,9 @@ pub(super) fn judge(
         }
     };
     let why = why.or_else(|| extended(events, key));
+    let hung = live.iter().find_map(|a| crate::hang::hung(ctx, events, &a.name));
     let progressing = match lane {
-        Lane::Since(Some(a)) if a < window && why.is_none() && !orphan && !ended => Some(a),
+        Lane::Since(Some(a)) if a < window && why.is_none() && !orphan && !ended && hung.is_none() => Some(a),
         _ => None,
     };
     if let Some(at) = progressing.and(until) {
@@ -97,6 +98,7 @@ pub(super) fn judge(
     let word = match &lane {
         _ if ended => "lane errored".into(),
         _ if orphan => "stale pane".into(),
+        _ if let Some(m) = hung => format!("hung {m}m"),
         Lane::NoPane => "no pane".into(),
         Lane::Unstarted => "its prompt never landed".into(),
         Lane::Finished => "lane finished its turn".into(),
