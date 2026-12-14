@@ -7,6 +7,8 @@ mod judged;
 mod lane_states;
 #[path = "models_shed/mod.rs"]
 mod models_shed;
+#[path = "orchestrator_hang/mod.rs"]
+mod orchestrator_hang;
 #[path = "repo_tools/mod.rs"]
 mod repo_tools;
 #[path = "run_calls/mod.rs"]
@@ -20,6 +22,7 @@ use drover::runner::Runner;
 use drover::shed::proto::Response;
 use drover::shed::{self, Wire};
 use drover::term;
+use orchestrator_hang::{hang_fake, hung_orchestrator};
 use run_calls::{board_get, dry_run_prints_each_call, first_say_starts_one_run};
 use serde_json::{json, Value};
 use shed_accounts::acct;
@@ -1936,24 +1939,6 @@ fn clean_removes_exited_shed_terminals_of_merged_lanes_only() {
     assert_eq!(left, ["sendmeter-impl-13"], "an open issue's exited terminal stays");
 }
 
-fn hung_orchestrator(name: &str) -> (drover::Ctx, FakeShed) {
-    let b = FakeShed::new();
-    let c = acp_ctx(name, &acp_config(&b.sock, "claude"));
-    run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill"]);
-    assert_eq!(
-        run(&c, &b.cli(&acp_fake(&["echo"])), &["thread", "say", "t1", "hi"]).0,
-        0
-    );
-    b.set("orchestrator-t1", |t| {
-        (t["reported"], t["resources"]) = (json!({"state": "working"}), json!({"rss_mb": 90, "cpu_pct": 0}));
-    });
-    (c, b)
-}
-
-fn hang_fake() -> Fake {
-    acp_fake(&["echo"]).reply("shed kill", "")
-}
-
 #[test]
 fn check_alerts_stall_once_for_a_hung_acp_orchestrator() {
     let (c, b) = hung_orchestrator("acp-orchestrator-stall");
@@ -1975,10 +1960,8 @@ fn check_alerts_stall_once_for_a_hung_acp_orchestrator() {
     );
     run(&at(&c, c.now + 40 * 60), &b.cli(&f), &["check"]);
     assert_eq!(thread_events(&c, "stall").len(), 1, "once per session");
-    assert!(
-        thread_events(&c, "orchestrator-sleep").is_empty(),
-        "a working session is never put to sleep"
-    );
+    let sl = thread_events(&c, "orchestrator-sleep");
+    assert_eq!(sl.iter().map(|e| e.str("why")).collect::<Vec<_>>(), [Some("hung")]);
 }
 
 #[test]

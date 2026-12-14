@@ -10,7 +10,9 @@ use serde_json::{json, Value};
 use std::io::Write;
 
 mod brief;
+mod hang;
 pub use brief::skill;
+pub use hang::recover;
 
 /// How many times `of` ran (`WALKS`, the events it looked at).
 pub static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1844,14 +1846,15 @@ fn on_hold(
     refused("LOGIN_NEEDED", kept)
 }
 
+fn answer(e: &Event) -> bool {
+    matches!(
+        e.kind.as_str(),
+        "needs-decision" | "ask-owner" | "run-card" | "config-propose" | "secret-request" | "thread-handoff"
+    ) || (e.kind == "thread-msg" && e.str("from") == Some("orchestrator"))
+}
+
 fn answered(events: &[Event], id: &str, seq: u64) -> bool {
-    of(events, id).any(|e| {
-        e.seq > seq
-            && (matches!(
-                e.kind.as_str(),
-                "needs-decision" | "ask-owner" | "run-card" | "config-propose" | "secret-request" | "thread-handoff"
-            ) || (e.kind == "thread-msg" && e.str("from") == Some("orchestrator")))
-    })
+    of(events, id).any(|e| e.seq > seq && answer(e))
 }
 
 fn nudged(events: &[Event], id: &str, seq: u64) -> bool {
@@ -1889,7 +1892,7 @@ fn nudge(
     Ok(())
 }
 
-/// `check`: per thread, its rate-limited orchestrator's `out of usage` row, one `continue` at that row's reset time, a one-shot silent-turn nudge, and a `no reply yet` row for an owner message unanswered `orchestrator_reply_minutes`.
+/// `check`: per thread, its rate-limited orchestrator's `out of usage` row, one `continue` at that row's reset time, a one-shot silent-turn nudge, a `no reply yet` row, then `recover`'s hung-turn ladder for an owner message unanswered `orchestrator_reply_minutes`.
 pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents: &[Session]) -> Result<()> {
     let fresh = working(&ctx.state).ok();
     let events = match fresh.as_deref() {
@@ -1924,7 +1927,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         }
         no_reply(ctx, cfg, t, m, a)?;
     }
-    Ok(())
+    recover(ctx, cfg, r, &working(&ctx.state)?, agents)
 }
 
 fn continue_held(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, events: &[Event], h: &Event) -> Result<()> {

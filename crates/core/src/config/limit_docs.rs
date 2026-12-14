@@ -403,6 +403,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "an owner message with no orchestrator reply this long gets a `no reply yet` row",
     ),
     (
+        "orchestrator_hung_minutes",
+        "an orchestrator `working` this long with no output, CPU or reply to an owner message has its turn cancelled and the message retyped; silent this long again, its session restarts",
+    ),
+    (
         "orchestrator_change_minutes",
         "an orchestrator's answer may not change one this long after it",
     ),

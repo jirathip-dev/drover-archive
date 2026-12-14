@@ -117,6 +117,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `job_retry_millis` | `1000` | a timer job launchd or systemd would not load is tried again after this, then twice it, 3 tries in all |
 | `orchestrator_idle_minutes` | `30` | an orchestrator whose thread is quiet this long closes on the next `check` |
 | `orchestrator_reply_minutes` | `10` | an owner message with no orchestrator reply this long gets a `no reply yet` row |
+| `orchestrator_hung_minutes` | `10` | an orchestrator `working` this long with no output, CPU or reply to an owner message has its turn cancelled and the message retyped; silent this long again, its session restarts |
 | `orchestrator_change_minutes` | `30` | an orchestrator's answer may not change one this long after it |
 | `ask_waiting_minutes` | `30` | an owner ask open this long alerts `ask-waiting` |
 | `kick_max_secs` | `300` | a kick running this long is ended by the next tick and logged `kick-killed` (a merge's: `gate_check_minutes`) |
