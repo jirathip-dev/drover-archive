@@ -513,7 +513,9 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
         "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some(Verdict::Written),
         _ => None,
     };
-    let words: Vec<(Verdict, &Event)> = (mine.into_iter().rev())
+    let rereview = s.state.starts_with("review");
+    let round = (mine.iter().rposition(|e| rereview && e.kind == "fix-done")).map_or(0, |i| i + 1);
+    let words: Vec<(Verdict, &Event)> = (mine.into_iter().skip(round).rev())
         .filter(|e| at(e))
         .filter_map(|e| Some((word(e)?, e)))
         .collect();

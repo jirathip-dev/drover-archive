@@ -435,3 +435,35 @@ fn row_fixed_a_running_lane_that_reported_working_is_prompted_once_never_respawn
         "no report keeps the nudge-then-respawn ladder"
     );
 }
+
+#[test]
+fn fact_fixed_a_same_head_rereview_ignores_the_prior_rounds_fail_until_it_records_its_own() {
+    let r1 = json!({"role": "rev", "agent": "sendmeter-rev-12-r1", "check": true, "sha": X});
+    let fix = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
+    let r2 = json!({"role": "rev", "agent": "sendmeter-rev-12-r2", "check": true, "sha": X});
+    let mut events = vec![
+        impl_spawn(),
+        ("pushed", json!({"sha": X})),
+        ("spawn", r1),
+        ("verdict", json!({"verdict": "FAIL", "sha": X, "stage": "rev"})),
+        ("spawn", fix),
+        ("fix-done", json!({"why": "PR body only"})),
+        ("spawn", r2),
+    ];
+    let (ev, s) = log("fixed-same-head-rereview", &events);
+    assert!(s.state.starts_with("review"), "{}", s.state);
+    let (v, why) = facts::verdict(&ev, &s, Some(X));
+    assert_eq!(v, Verdict::None, "{why}");
+    let working = Cond {
+        lane: Lane::Running,
+        verdict: v,
+        ..BASE
+    };
+    assert_eq!(
+        step(&s.state, working, &Episode::default(), NOW).row,
+        "issue/review/reviewing"
+    );
+    events.push(("verdict", json!({"verdict": "PASS", "sha": X, "stage": "rev"})));
+    let (ev, s) = log("fixed-same-head-rereview-pass", &events);
+    assert_eq!(facts::verdict(&ev, &s, Some(X)).0, Verdict::Pass);
+}
