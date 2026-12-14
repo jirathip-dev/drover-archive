@@ -17,6 +17,7 @@ name = "drover_core"
 aes-gcm.workspace = true
 anyhow.workspace = true
 base64.workspace = true
+drover-laws.workspace = true
 drover-sys.workspace = true
 farrier-service.workspace = true
 flate2.workspace = true

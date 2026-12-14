@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "3333333333333333333333333333333333333333";
+const REVERT: &str = "4444444444444444444444444444444444444444";
 const OLD: &str = "2222222222222222222222222222222222222222";
 const REPO: &str = "jirathip-dev/sendmeter";
 const DIR: &str = "/tmp/does-not-matter/sendmeter";
@@ -241,7 +242,7 @@ fn a_single_culprit_is_reverted_and_its_issue_reopened_with_the_log() {
     assert_eq!(event(&c, "revert-opened").unwrap().str("pr"), Some("77"));
     let c = drover::Ctx { now: c.now + 60, ..c };
     let rv =
-        json!({"state": "OPEN", "headRefOid": "r3v", "statusCheckRollup": [check("unit", "COMPLETED", "SUCCESS")]});
+        json!({"state": "OPEN", "headRefOid": REVERT, "statusCheckRollup": [check("unit", "COMPLETED", "SUCCESS")]});
     let r = integration("m1", &[("m1", red())])
         .reply("gh pr view 77", &rv.to_string())
         .reply("gh pr merge 77", "")
@@ -249,7 +250,7 @@ fn a_single_culprit_is_reverted_and_its_issue_reopened_with_the_log() {
         .reply("gh issue reopen", "");
     watch(&c, &r);
     assert!(r.called(&format!(
-        "gh pr merge 77 -R {REPO} --squash --delete-branch --match-head-commit r3v"
+        "gh pr merge 77 -R {REPO} --squash --delete-branch --match-head-commit {REVERT}"
     )));
     assert!(r.called(&format!("gh issue reopen 12 -R {REPO}")));
     assert!(!r.called("gh pr create"), "one revert per culprit");

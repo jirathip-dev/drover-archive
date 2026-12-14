@@ -10,6 +10,8 @@ use std::io::Write;
 use std::path::Path;
 
 pub mod cmd;
+mod facts;
+pub use facts::gate;
 pub(crate) mod shape;
 #[cfg(test)]
 mod tests;
@@ -37,7 +39,7 @@ pub fn refused<T>(code: &'static str, msg: impl Into<String>) -> Result<T> {
 }
 
 pub(crate) fn is_main(b: &str) -> bool {
-    b == "main" || b == "master"
+    drover_laws::merge::is_main(b.as_bytes())
 }
 
 pub fn issue_state(ctx: &Ctx, fleet: &str, issue: u64) -> Result<Option<IssueState>> {
@@ -1082,45 +1084,6 @@ pub fn verified(f: &Fleet, st: Option<&IssueState>, head: &str) -> Result<(), Re
     Ok(())
 }
 
-/// Pure merge gate: every check stage's PASS at the head. Returns the head sha that may be merged.
-pub fn gate(f: &Fleet, pr: &Value, st: Option<&IssueState>) -> Result<String, Refusal> {
-    let integration = f.integration.as_str();
-    let base = pr["baseRefName"].as_str().unwrap_or_default();
-    if is_main(integration) || is_main(base) {
-        return Err(refuse(
-            "MAIN_TARGET",
-            format!("target `{integration}`/base `{base}`: main is promoted by a human only"),
-        ));
-    }
-    if base != integration {
-        return Err(refuse(
-            "BASE_MISMATCH",
-            format!("PR base `{base}` ≠ integration `{integration}`"),
-        ));
-    }
-    let head = pr["headRefOid"].as_str().unwrap_or_default().to_string();
-    let verdicts = st.map(|s| s.verdicts.as_slice()).unwrap_or_default();
-    if verdicts.is_empty() {
-        return Err(refuse(
-            "NO_VERDICT",
-            "no review verdict recorded; run a reviewer and `drover verdict`",
-        ));
-    }
-    let at = |x: &&(String, String, String)| x.0.eq_ignore_ascii_case(&head);
-    let Some((_, v, _)) = verdicts.iter().rev().find(at) else {
-        return Err(refuse(
-            "STALE_VERDICT",
-            format!("no verdict for head {head}; re-review the current head"),
-        ));
-    };
-    if v != "PASS" {
-        return Err(refuse("VERDICT_FAIL", format!("verdict for {head} is {v}")));
-    }
-    verified(f, st, &head)?;
-    ci_green(&pr["statusCheckRollup"], f.checks(pr)).map_err(|m| refuse("CI_NOT_GREEN", format!("{m} at {head}")))?;
-    Ok(head)
-}
-
 /// The merge commit reads like a changelog: `<title> (#PR)`, then the PR body's `## For humans` lines, and a facts line. Returns (subject, body, whether the summary was there).
 pub fn merge_message(pr: &Value, issue: u64, rounds: u32, sha: &str) -> (String, String, bool) {
     let title = pr["title"].as_str().unwrap_or_default().trim();
@@ -1255,7 +1218,7 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         return Ok(());
     }
     let lane = st.as_ref().is_none_or(|s| s.lane.is_none());
-    let (pr, res) = eligible(ctx, r, f, &events, (fleet, issue), st)?;
+    let (pr, res) = eligible(ctx, r, f, &events, (fleet, issue), st.as_ref())?;
     let fail = |rf: Refusal| -> Result<()> {
         let pending = || gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr))) == "pending";
         let quiet = ["STAGING_MOVED", "BEHIND", "CHECKS_DOWN"].contains(&rf.code)
@@ -1470,9 +1433,9 @@ pub(crate) fn eligible(
     f: &Fleet,
     events: &[Event],
     (fleet, issue): (&str, u64),
-    st: Option<IssueState>,
+    st: Option<&IssueState>,
 ) -> Result<(Value, Result<crate::batch::Ready, Refusal>)> {
-    let branch = branch_of(st.as_ref(), issue);
+    let branch = branch_of(st, issue);
     let mut pr = if is_main(&f.integration) {
         json!({"baseRefName": f.integration})
     } else {
@@ -1483,35 +1446,33 @@ pub(crate) fn eligible(
     };
     crate::land::mark(ctx, Some(r), f, (fleet, issue), events, &mut pr);
     let fast = pr.at("landing") == "fast-first" || pr.at("landing") == crate::fast::LANDING;
-    let h = pr.at("headRefOid").as_str().unwrap_or_default();
-    let st = st.map(|mut s| {
-        if !h.is_empty() && !s.reviewed(h) {
-            s.verdicts.extend(crate::overlap::carried(ctx, r, f, &s, h));
-        }
-        s
-    });
+    let h = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
+    if st.is_some_and(|s| !h.is_empty() && !s.reviewed(&h)) {
+        pr.put("updates", json!(crate::overlap::updates(ctx, r, f, &h)));
+    }
     let num = pr.at("number").as_u64().unwrap_or_default().to_string();
     let res = if pr.get("error").is_some() {
         Err(refuse("NO_PR", format!("no open PR for branch {branch} in {}", f.repo)))
     } else {
-        gate(f, &pr, st.as_ref())
+        gate(f, &pr, st)
     };
     let res = match res {
-        Ok(h) => holds(ctx, r, f, events, (fleet, issue), (&num, h), fast)?,
+        Ok(may) => holds(ctx, r, f, events, (fleet, issue), (&num, h), fast)?.map(|head| (head, may)),
         Err(e) => Err(e),
     };
     let passed = |h: &str| {
         let pass = |e: &&Event| e.is("verdict", fleet, issue) && e.str("sha") == Some(h);
         events.iter().rfind(pass).map_or(0, |e| e.ts)
     };
-    let ready = res.map(|head| crate::batch::Ready {
+    let ready = res.map(|(head, may)| crate::batch::Ready {
         issue,
         pr: pr.clone(),
         num,
         passed_at: passed(&head),
         head,
+        may,
         fast,
-        rounds: st.as_ref().map_or(0, |s| s.rounds),
+        rounds: st.map_or(0, |s| s.rounds),
     });
     Ok((pr, ready))
 }
@@ -1539,11 +1500,7 @@ pub(crate) fn land_one(
             Event::new(ctx.now, fleet, Some(issue), "no-human-summary", d),
         )?;
     }
-    let flags = [
-        f.merge.flags(),
-        &["--match-head-commit", head, "--subject", &subject, "--body", &body],
-    ]
-    .concat();
+    let flags = [f.merge.flags(), &["--subject", &subject, "--body", &body]].concat();
     let inputs = json!({"pr": num, "head": head, "fast": m.fast, "landing": m.pr.at("landing")});
     let probe = |_: &Event| Ok(landed(ctx, r, f, num)?.then(|| json!({"pr": num, "head": head})));
     crate::hygiene::fields(
@@ -1556,7 +1513,7 @@ pub(crate) fn land_one(
     )?;
     let at = (fleet, issue, "merge", head.as_str());
     let intent = crate::action::begin(r, &ctx.state, ctx.now, at, inputs, MERGE_SECS, &probe)?.act()?;
-    f.forge(ctx, r).merge(num, &flags)?;
+    f.forge(ctx, r).merge(num, &m.may, &flags)?;
     intent.done(json!({"pr": num, "head": head}))?;
     merged(
         ctx,

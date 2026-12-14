@@ -21,6 +21,7 @@ serde_json.workspace = true
 [dev-dependencies]
 drover.workspace = true
 drover-chat.workspace = true
+drover-laws.workspace = true
 drover-service.workspace = true
 ratatui.workspace = true
 aes-gcm.workspace = true

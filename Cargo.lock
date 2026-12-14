@@ -544,6 +544,7 @@ dependencies = [
  "anyhow",
  "base64",
  "clap",
+ "drover-laws",
  "drover-sys",
  "farrier-service",
  "flate2",
@@ -561,6 +562,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "drover-laws"
+version = "0.1.0"
+
+[[package]]
 name = "drover-serve"
 version = "0.1.0"
 dependencies = [
@@ -572,6 +577,7 @@ dependencies = [
  "drover-api",
  "drover-chat",
  "drover-core",
+ "drover-laws",
  "drover-server",
  "drover-service",
  "drover-sys",

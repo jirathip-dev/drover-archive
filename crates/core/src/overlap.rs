@@ -156,6 +156,15 @@ pub fn carried(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, h: &str) ->
     }
 }
 
+/// The earlier heads `h` is a pure update of (merges of integration that add nothing), nearest first; what each is worth is `laws::merge::grant`'s call.
+pub fn updates(ctx: &Ctx, r: &dyn Runner, f: &Fleet, h: &str) -> Vec<String> {
+    let (dir, into) = (f.local_path(), format!("origin/{}", f.integration));
+    let fetched = crate::clone::fetch_branches(ctx, r, &dir).is_ok();
+    std::iter::successors(update_of(r, &dir, &into, h), |a| update_of(r, &dir, &into, a))
+        .take_while(|_| fetched)
+        .collect()
+}
+
 /// `h` is a pure update of `x`, so a verdict at `x` (whatever it says) carries to `h`.
 pub fn carries(ctx: &Ctx, r: &dyn Runner, f: &Fleet, x: &str, h: &str) -> bool {
     let (dir, into) = (f.local_path(), format!("origin/{}", f.integration));

@@ -4,6 +4,7 @@ use crate::overlap::git;
 use crate::runner::Runner;
 use crate::{gh, Ctx};
 use anyhow::Result;
+use drover_laws::merge::{grant, Evidence, Facts, MayMerge};
 use serde_json::{json, Value};
 use std::io::Write;
 
@@ -53,7 +54,7 @@ pub fn note(events: &[Event], fleet: &str, n: u64) -> Option<String> {
     (e.str("mode") == Some("fast-first") && !green).then(|| "landed (fast) · full suite running".into())
 }
 
-/// Swap-if-unchanged: integration's tip is in `head`, so the fast checks ran against what it lands on. Only the head is pinned (`--match-head-commit`): integration moving between this check and the merge is a small window left open.
+/// Swap-if-unchanged: integration's tip is in `head`, so the fast checks ran against what it lands on. Only the head is pinned (the grant's): integration moving between this check and the merge is a small window left open.
 pub fn based(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> bool {
     let (dir, tip) = (f.local_path(), format!("origin/{}", f.integration));
     crate::clone::fetch_branches(ctx, r, &dir).is_ok()
@@ -87,6 +88,18 @@ fn red(checks: &Value) -> (String, String, bool) {
     (gh::check_name(first).into(), run.unwrap_or_default().into(), infra)
 }
 
+fn revert(f: &Fleet, head: &str, fast_green: bool) -> Option<MayMerge> {
+    let into = f.integration.as_bytes();
+    let evidence = Evidence::Revert { ours: true, fast_green };
+    grant(&Facts {
+        base: into,
+        integration: into,
+        head: head.parse().ok()?,
+        evidence,
+    })
+    .ok()
+}
+
 /// Any other fleet's `--fast` merges: `fast::watch`. One watch over a fast-first fleet's integration branch (each drive step): an open revert lands once its fast checks are green; then the tip's full suite: green logs `land-green` (and resumes), red pauses and goes after its culprit once.
 pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let f = cfg.fleet(fleet)?;
@@ -110,7 +123,8 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
             crate::forge::checks::queue(ctx, fleet, head)?;
         }
         let st = gh::ci(&gh::required(pr.at("statusCheckRollup"), &l.fast));
-        if pr.at("state") != "OPEN" || st != "green" {
+        let may = revert(f, head, st == "green");
+        let Some(may) = may.filter(|_| pr.at("state") == "OPEN") else {
             let told = |e: &Event| mine("revert-failed")(&e) && e.str("pr") == Some(num);
             if pr.at("state") == "OPEN" && st == "failed" && !ev.iter().any(told) {
                 writeln!(out, "{fleet} revert PR #{num}: fast checks red")?;
@@ -119,9 +133,8 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
                 log(o.issue, "revert-failed", d)?;
             }
             continue;
-        }
-        let pin = ["--match-head-commit", head];
-        f.forge(ctx, r).merge(num, &[f.merge.flags(), &pin].concat())?;
+        };
+        f.forge(ctx, r).merge(num, &may, f.merge.flags())?;
         let how =
             format!("Its landing was reverted by PR #{num}: bring the change back (revert that revert) with the fix.");
         reopen(ctx, cfg, r, out, (f, fleet), o, ("reverted", &how))?;

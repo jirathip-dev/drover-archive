@@ -10,6 +10,7 @@ pub mod words;
 
 use crate::runner::{Out, Runner};
 use anyhow::Result;
+use drover_laws::merge::MayMerge;
 use serde_json::Value;
 
 /// How a run is re-run: all its jobs, its failed jobs (`Flaky`: a flaky check's retry), or one job.
@@ -37,7 +38,7 @@ pub trait Forge {
     fn pr_label(&self, pr: &str, add: bool, label: &str) -> Result<()>;
     fn pr_ready(&self, pr: &str) -> Result<()>;
     fn pr_close(&self, pr: &str) -> Result<()>;
-    fn merge(&self, pr: &str, flags: &[&str]) -> Result<()>;
+    fn merge(&self, pr: &str, may: &MayMerge, flags: &[&str]) -> Result<()>;
     fn branch_head(&self, branch: &str) -> Result<String>;
     fn checks(&self, sha: &str) -> Result<Value>;
     fn failed_runs(&self, head: &str) -> Result<String>;

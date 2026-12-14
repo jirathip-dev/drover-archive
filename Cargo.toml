@@ -1,7 +1,7 @@
 # #264: core (state, gates, commands) <- server (the phone page) <- service (#345) <- cli (the `drover` binary);
 # docs/architecture.md.
 [workspace]
-members = ["crates/sys", "crates/core", "crates/api", "crates/server", "crates/serve", "crates/service", "crates/chat", "crates/cli", "tools/blocks"]
+members = ["crates/sys", "crates/laws", "crates/core", "crates/api", "crates/server", "crates/serve", "crates/service", "crates/chat", "crates/cli", "tools/blocks"]
 resolver = "2"
 
 [workspace.package]
@@ -75,6 +75,7 @@ shed-tools = "0.2.5"
 blocks = "3.2.0"
 drover = { path = "crates/cli" }
 drover-sys = { path = "crates/sys" }
+drover-laws = { path = "crates/laws" }
 drover-core = { path = "crates/core" }
 drover-api = { path = "crates/api" }
 drover-server = { path = "crates/server" }

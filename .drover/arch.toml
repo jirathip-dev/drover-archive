@@ -337,6 +337,12 @@ paths = ["crates/*/src/**"]
 reason = "#1053: a lane's status is session::Status, mapped from shed once in crates/core/src/session/"
 
 [[ban]]
+pattern = "--match-head-commit"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/forge/**"]
+reason = "#2357: a merge pins the head laws::merge::grant granted; only a Forge reads it out of the MayMerge"
+
+[[ban]]
 pattern = "Command::new"
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/runner.rs"]

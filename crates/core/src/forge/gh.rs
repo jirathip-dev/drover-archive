@@ -1,4 +1,4 @@
-use super::{Forge, Rerun};
+use super::{Forge, MayMerge, Rerun};
 use crate::runner::{argv, json, ok, Out, Runner};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -172,8 +172,12 @@ impl Forge for GhForge<'_> {
         self.ok(&["pr", "close", pr, "-R", &self.repo]).map(drop)
     }
 
-    fn merge(&self, pr: &str, flags: &[&str]) -> Result<()> {
-        self.ok(&[&["pr", "merge", pr, "-R", &self.repo][..], flags].concat())
+    fn merge(&self, pr: &str, may: &MayMerge, flags: &[&str]) -> Result<()> {
+        let head = may.head().to_string();
+        let at = flags.iter().position(|x| *x == "--subject").unwrap_or(flags.len());
+        let (how, message) = flags.split_at_checked(at).unwrap_or((flags, &[]));
+        let pin = ["--match-head-commit", head.as_str()];
+        self.ok(&[&["pr", "merge", pr, "-R", &self.repo][..], how, &pin, message].concat())
             .map(drop)
     }
 

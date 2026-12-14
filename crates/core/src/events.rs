@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::runner::{Bounded, Real, Runner};
 use anyhow::Result;
+use drover_laws::issue::{admits, Class, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -1294,6 +1295,23 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     m
 }
 
+fn phase(state: &str) -> Phase {
+    match state {
+        "merged" => Phase::Merged,
+        "closed" => Phase::Closed,
+        _ => Phase::Open,
+    }
+}
+
+fn class(e: &Event) -> Class {
+    match e.kind.as_str() {
+        _ if e.is_passive() => Class::Passive,
+        "spawn" | "reopened" => Class::Spawn,
+        k if BACK.contains(&k) => Class::Unland,
+        _ => Class::Other,
+    }
+}
+
 pub(crate) fn fold_step(m: &mut States, e: &Event) {
     let Some(n) = e.issue else { return };
     let s = m.entry((e.fleet.clone(), n)).or_insert_with(|| IssueState {
@@ -1308,9 +1326,7 @@ pub(crate) fn fold_step(m: &mut States, e: &Event) {
         (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
         _ => {}
     }
-    let back = BACK.contains(&e.kind.as_str());
-    let open = matches!(e.kind.as_str(), "spawn" | "reopened");
-    if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && !open {
+    if !admits(phase(&s.state), class(e)) {
         return;
     }
     if design(e) {

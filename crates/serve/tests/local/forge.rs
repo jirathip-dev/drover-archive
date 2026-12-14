@@ -5,6 +5,7 @@ use drover::events::{append, Event};
 use drover::forge::local::LocalForge;
 use drover::forge::Forge;
 use drover::runner::{Out, Runner};
+use drover_laws::merge::{grant, Evidence, Facts, MayMerge};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -545,7 +546,7 @@ fn main_is_still_refused() {
 
     let f = forge_of(&w, &r);
     f.open(Some(2300), ("main", "issue-2300"), ("Meter it", "x")).unwrap();
-    let e = f.merge("issue-2300", &["--merge"]).unwrap_err();
+    let e = f.merge("issue-2300", &may(&head), &["--merge"]).unwrap_err();
     assert!(format!("{e:#}").contains("MAIN_TARGET"), "{e:#}");
     assert_eq!(g(&w.forge, &["rev-parse", "main"]), main, "main never moves");
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
@@ -565,8 +566,7 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     let f = forge_of(&w, &r);
     assert_eq!(f.get(2301).unwrap().unwrap().state, "OPEN");
 
-    f.merge("issue-2300", &["--squash", "--match-head-commit", &head])
-        .unwrap();
+    f.merge("issue-2300", &may(&head), &["--squash"]).unwrap();
     assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "no second commit");
     let pr = f.get(2301).unwrap().unwrap();
     assert_eq!(
@@ -576,10 +576,10 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
 
     drover::tracker::Tracker::reopen(&tracker, 2300).unwrap();
-    f.merge("2301", &["--squash"]).unwrap();
+    f.merge("2301", &may(&head), &["--squash"]).unwrap();
     assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
     assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "still no second commit");
-    f.merge("2301", &["--squash"]).unwrap();
+    f.merge("2301", &may(&head), &["--squash"]).unwrap();
 
     let other = push(&w, "other", ("other.txt", "x\n"));
     let o = f.open(None, ("staging", "other"), ("Other", "x")).unwrap();
@@ -588,7 +588,7 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     g(&w.work, &["merge", "-q", "--no-ff", "-m", "Other", "other"]);
     g(&w.work, &["push", "-q", "origin", "staging"]);
     let tip = g(&w.forge, &["rev-parse", "staging"]);
-    f.merge("other", &["--merge", "--match-head-commit", &other]).unwrap();
+    f.merge("other", &may(&other), &["--merge"]).unwrap();
     assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "no second merge commit");
     let o = f.get(o.number).unwrap().unwrap();
     assert_eq!(
@@ -608,7 +608,7 @@ fn main_is_refused_even_when_its_head_is_already_in_main() {
     let f = forge_of(&w, &r);
     let p = f.open(None, ("main", "already"), ("Already", "x")).unwrap();
     for how in ["--merge", "--squash"] {
-        let e = f.merge("already", &[how]).unwrap_err();
+        let e = f.merge("already", &may(&main), &[how]).unwrap_err();
         assert!(format!("{e:#}").contains("MAIN_TARGET"), "{e:#}");
     }
     assert_eq!(f.get(p.number).unwrap().unwrap().state, "OPEN");
@@ -627,7 +627,7 @@ fn a_conflicting_pr_is_not_mergeable() {
     let o = f.open(None, ("staging", "other"), ("Other", "x")).unwrap();
     assert_eq!(o.number, 2302);
     assert_eq!(f.pr_view("other", "mergeable").unwrap()["mergeable"], "MERGEABLE");
-    f.merge("other", &["--merge", "--match-head-commit", &other]).unwrap();
+    f.merge("other", &may(&other), &["--merge"]).unwrap();
     assert_eq!(f.get(2302).unwrap().unwrap().state, "MERGED");
     let pr = pr_json(&w, &r, "2300");
     assert_eq!(
@@ -635,7 +635,7 @@ fn a_conflicting_pr_is_not_mergeable() {
         (Some("CONFLICTING"), Some("DIRTY"))
     );
     assert_eq!(pr["headRefOid"], head.as_str());
-    let e = f.merge("issue-2300", &["--squash"]).unwrap_err();
+    let e = f.merge("issue-2300", &may(&head), &["--squash"]).unwrap_err();
     assert!(format!("{e:#}").contains("does not merge cleanly"), "{e:#}");
     assert_eq!(f.get(2301).unwrap().unwrap().state, "OPEN");
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
@@ -648,16 +648,16 @@ fn a_conflict_beside_both_sides_touching_one_folder_is_not_mergeable() {
     let r = Git(&fake);
     issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
     std::fs::create_dir_all(w.work.join("z")).unwrap();
-    push(&w, "issue-2300", ("z/y", "y\n"));
+    let head = push(&w, "issue-2300", ("z/y", "y\n"));
     assert_eq!(open(&w, &r, "2300").0, 0);
     push(&w, "other", ("meter.txt", "one\n2\nthree\n"));
     std::fs::create_dir_all(w.work.join("z")).unwrap();
     let other = push(&w, "other", ("z/x", "x\n"));
     let f = forge_of(&w, &r);
     f.open(None, ("staging", "other"), ("Other", "x")).unwrap();
-    f.merge("other", &["--merge", "--match-head-commit", &other]).unwrap();
+    f.merge("other", &may(&other), &["--merge"]).unwrap();
     assert_eq!(pr_json(&w, &r, "2300")["mergeable"], "CONFLICTING");
-    let e = f.merge("issue-2300", &["--squash"]).unwrap_err();
+    let e = f.merge("issue-2300", &may(&head), &["--squash"]).unwrap_err();
     assert!(format!("{e:#}").contains("does not merge cleanly"), "{e:#}");
 }
 
@@ -961,3 +961,17 @@ fn a_failed_branch_delete_is_logged_and_never_fails_the_merge() {
 
 #[path = "sheets.rs"]
 mod sheets;
+
+fn may(head: &str) -> MayMerge {
+    let evidence = Evidence::Revert {
+        ours: true,
+        fast_green: true,
+    };
+    let facts = Facts {
+        base: b"staging",
+        integration: b"staging",
+        head: head.parse().unwrap(),
+        evidence,
+    };
+    grant(&facts).unwrap()
+}

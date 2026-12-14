@@ -1,5 +1,5 @@
 use super::git::{self, Ident, MergeOutcome};
-use super::{Forge, Rerun};
+use super::{Forge, MayMerge, Rerun};
 use crate::config::Fleet;
 use crate::runner::{Out, Runner};
 use crate::tracker::Tracker;
@@ -109,7 +109,6 @@ fn flags<'f>(a: &[&'f str]) -> Result<Flags<'f>> {
             "--squash" => f.squash = true,
             "--merge" => f.squash = false,
             "--delete-branch" => f.delete = true,
-            "--match-head-commit" => f.head = Some(val()?),
             "--subject" => f.subject = Some(val()?),
             "--body" => f.body = Some(val()?),
             "--admin" | "--auto" => {}
@@ -627,8 +626,15 @@ impl Forge for LocalForge<'_> {
         .map(drop)
     }
 
-    fn merge(&self, pr: &str, flags: &[&str]) -> Result<()> {
-        self.land(pr, &self::flags(flags)?)
+    fn merge(&self, pr: &str, may: &MayMerge, flags: &[&str]) -> Result<()> {
+        let head = may.head().to_string();
+        self.land(
+            pr,
+            &Flags {
+                head: Some(&head),
+                ..self::flags(flags)?
+            },
+        )
     }
 
     fn branch_head(&self, branch: &str) -> Result<String> {

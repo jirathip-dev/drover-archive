@@ -20,6 +20,7 @@ pub struct Ready {
     pub pr: Value,
     pub num: String,
     pub head: String,
+    pub may: drover_laws::merge::MayMerge,
     pub fast: bool,
     pub rounds: u32,
     pub passed_at: u64,
@@ -141,7 +142,7 @@ pub(crate) fn plan(
             continue;
         }
         let st = sts.remove(&(fleet.into(), n));
-        if let Ok((_, Ok(m))) = crate::gate::eligible(ctx, r, f, events, (fleet, n), st) {
+        if let Ok((_, Ok(m))) = crate::gate::eligible(ctx, r, f, events, (fleet, n), st.as_ref()) {
             riders.push(m);
         }
     }
