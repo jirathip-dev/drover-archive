@@ -43,6 +43,10 @@ struct Repo {
 }
 
 fn repo(name: &str) -> Repo {
+    repo_with(name, "a.rs")
+}
+
+fn repo_with(name: &str, changed: &str) -> Repo {
     let dir = tmpdir(name);
     let (origin, seed) = (dir.join("origin.git"), dir.join("seed"));
     g(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
@@ -53,8 +57,9 @@ fn repo(name: &str) -> Repo {
     g(&seed, &["remote", "add", "origin", origin.to_str().unwrap()]);
     g(&seed, &["push", "-q", "origin", "staging"]);
     g(&seed, &["checkout", "-qb", "issue-12"]);
-    std::fs::write(seed.join("a.rs"), "one\nTWO\nthree\n").unwrap();
-    g(&seed, &["commit", "-qam", "meter: count sends"]);
+    std::fs::write(seed.join(changed), "one\nTWO\nthree\n").unwrap();
+    g(&seed, &["add", "-A"]);
+    g(&seed, &["commit", "-qm", "meter: count sends"]);
     g(&seed, &["push", "-q", "origin", "issue-12"]);
     let head = g(&seed, &["rev-parse", "HEAD"]);
     let (local, wt) = (dir.join("local"), dir.join("wt"));
@@ -1006,7 +1011,7 @@ fn sample_gatekeeper_list() -> String {
 }
 
 #[test]
-fn turn_done_runs_diff_scoped_cheap_static_gates_with_pr_body_and_skips_heavy_gates() {
+fn turn_done_runs_diff_scoped_cheap_static_gates_with_pr_body_and_skips_heavy_and_test_gates() {
     let at = repo("done-cheap-static-pass");
     let log = at.dir.join("gk.log");
     let seen_body = at.dir.join("seen-body.txt");
@@ -1033,8 +1038,11 @@ fn turn_done_runs_diff_scoped_cheap_static_gates_with_pr_body_and_skips_heavy_ga
         "{ran}"
     );
     assert!(!ran.contains("ts/oxlint"), "diff only touched a.rs: {ran}");
-    assert!(!ran.contains("rust/clippy"), "heavy gate must not run: {ran}");
-    assert!(!ran.contains("rust/complexity"), "heavy gate must not run: {ran}");
+    assert!(
+        ran.contains("check --gate rust/complexity --base origin/staging"),
+        "{ran}"
+    );
+    assert!(ran.contains("check --gate rust/clippy --base origin/staging"), "{ran}");
     assert!(!ran.contains("local/test-1"), "test gate must not run: {ran}");
     assert_eq!(std::fs::read_to_string(&seen_body).unwrap(), pr_body);
 }
@@ -1184,4 +1192,97 @@ fn turn_done_refuses_retryably_when_gatekeeper_list_fails_or_gate_times_out() {
     );
     assert!(kinds(&c, "turn-end").is_empty());
     assert!(kinds(&c, "done-refused").is_empty());
+}
+
+#[test]
+fn turn_done_runs_failing_rust_lint_gates_in_one_heavy_cargo_slot_and_refuses_with_their_findings() {
+    let at = repo("done-rust-lint-fail");
+    let (c, _sh) = lane(&at);
+    let warm = at.dir.join("warm-target");
+    set_env("CARGO_TARGET_DIR", warm.to_str().unwrap());
+    let slots = c.state.with_file_name("heavy");
+    let (log, seen, list) = (at.dir.join("gk.log"), at.dir.join("slot.log"), at.dir.join("list.json"));
+    std::fs::write(&list, sample_gatekeeper_list()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\nif [ \"$1\" = \"list\" ]; then cat '{list}'; exit 0; fi\n\
+         case \"$3\" in rust/clippy|rust/complexity) printf '%s %s ' \"$3\" \"$CARGO_TARGET_DIR\" >> '{seen}'; cat '{slots}'/*.json >> '{seen}'; echo >> '{seen}';; esac\n\
+         if [ \"$3\" = \"rust/complexity\" ]; then\n\
+           printf 'FAIL rust/complexity\\n  a.rs:2: cognitive complexity 31 over 25\\n  fix: split the function\\n'\n\
+           exit 1\n\
+         fi\n\
+         if [ \"$3\" = \"rust/clippy\" ]; then\n\
+           printf 'FAIL rust/clippy\\n  a.rs:1: clippy::unwrap_used\\n'\n\
+           exit 1\n\
+         fi\n\
+         exit 0\n",
+        log = log.display(),
+        list = list.display(),
+        seen = seen.display(),
+        slots = slots.display(),
+    );
+    install_gatekeeper(&at.wt, &script);
+    let r = fake(&at.head);
+    let (out, ev) = refused(&c, &GitSh::new(&r), "DONE_CHECK");
+    assert_eq!(ev.str("code"), Some("DONE_CHECK"));
+    assert!(out.contains("rust/complexity (exit 1)"), "{out}");
+    assert!(out.contains("a.rs:2: cognitive complexity 31 over 25"), "{out}");
+    assert!(out.contains("fix: split the function"), "{out}");
+    assert!(out.contains("rust/clippy (exit 1)"), "{out}");
+    assert!(out.contains("a.rs:1: clippy::unwrap_used"), "{out}");
+    assert!(kinds(&c, "turn-end").is_empty());
+    let ran = std::fs::read_to_string(&log).unwrap();
+    let order: Vec<&str> = ran.lines().filter(|l| l.contains("rust/c")).collect();
+    assert_eq!(order.len(), 2, "{ran}");
+    assert!(
+        order[0].contains("rust/complexity") && order[1].contains("rust/clippy"),
+        "{ran}"
+    );
+    let held = std::fs::read_to_string(&seen).unwrap();
+    let rows: Vec<&str> = held.lines().collect();
+    assert_eq!(rows.len(), 2, "{held}");
+    let ticket = |row: &str, gate: &str| {
+        let rest = row.strip_prefix(&format!("{gate} {} ", warm.display())).expect(row);
+        serde_json::from_str::<Value>(rest).expect(rest)
+    };
+    let (first, second) = (ticket(rows[0], "rust/complexity"), ticket(rows[1], "rust/clippy"));
+    assert_eq!(first, second, "both gates ran in the same single slot: {held}");
+    assert_eq!(first["kind"], "cargo", "{held}");
+    assert_eq!(first["running"], true, "{held}");
+    assert_eq!(first["lane"], "sendmeter:12:impl", "{held}");
+    let cmd = first["cmd"].as_str().unwrap();
+    assert!(cmd.contains("rust/complexity") && cmd.contains("rust/clippy"), "{cmd}");
+    let left = std::fs::read_dir(&slots).unwrap().flatten();
+    assert!(
+        !left
+            .into_iter()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".json")),
+        "the slot is freed after the batch"
+    );
+}
+
+#[test]
+fn turn_done_on_a_non_rust_diff_runs_no_rust_lint_gate_and_takes_no_heavy_slot() {
+    let at = repo_with("done-rust-lint-docs", "README.md");
+    let (c, _sh) = lane(&at);
+    let (log, list) = (at.dir.join("gk.log"), at.dir.join("list.json"));
+    std::fs::write(&list, sample_gatekeeper_list()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         case \"$3\" in rust/clippy|rust/complexity) exit 1;; esac\nexit 0\n",
+        log.display(),
+        list.display()
+    );
+    install_gatekeeper(&at.wt, &script);
+    let r = fake(&at.head);
+    let (code, out) = run(&c, &GitSh::new(&r), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(ran.contains("check --gate core/arch"), "{ran}");
+    assert!(!ran.contains("rust/"), "no rust gate on a README-only diff: {ran}");
+    let calls = r.calls.borrow();
+    assert!(
+        !calls.iter().any(|c| c.contains("cargo") || c.contains("rust/")),
+        "{calls:?}"
+    );
+    assert!(!c.state.with_file_name("heavy").exists(), "no heavy slot taken");
 }

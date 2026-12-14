@@ -1,4 +1,4 @@
-use crate::config::{Fleet, Limits};
+use crate::config::{Config, Fleet, Limits};
 use crate::heavy::Heavy;
 use crate::pipelines::tier::Tiers;
 use crate::runner::{argv, Out, Runner};
@@ -48,6 +48,7 @@ const HEAVY_GATES: [&str; 6] = [
     "ts/tsc",
     COVERAGE,
 ];
+const SLOTTED_GATES: [&str; 2] = ["rust/complexity", "rust/clippy"];
 const HEAVY_SUBSTRS: [&str; 10] = [
     "cargo build",
     "cargo check",
@@ -238,6 +239,10 @@ pub(crate) fn single_check_gate<'a>(cmd: &str, words: &[&'a str]) -> Option<(&'a
     gate.map(|id| (wrapper, id))
 }
 
+pub(crate) fn slotted_check<'a>(words: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    single_check_gate(WRAPPER, words).filter(|(_, id)| SLOTTED_GATES.contains(id))
+}
+
 pub(crate) fn allows_single_gate(r: &dyn Runner, dir: &Path, gate_id: &str, heavy: Option<&Heavy>) -> bool {
     if !wrapped(dir) {
         return false;
@@ -351,17 +356,16 @@ pub(crate) fn is_cheap_static_gate(list: &Value, id: &str, heavy: Option<&Heavy>
         .is_some_and(|e| is_cheap_static(e, heavy))
 }
 
-pub(crate) fn cheap_static_for_diff(
+fn for_diff(
     list: &Value,
     changed: &[&str],
-    heavy: Option<&Heavy>,
-    tiers: Option<&Tiers>,
-    keep_daily: bool,
+    (tiers, keep_daily): (Option<&Tiers>, bool),
+    pick: impl Fn(&Value) -> bool,
 ) -> Vec<Gate> {
     let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
     let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
-    let mut gates: Vec<Gate> = entries
-        .filter(|e| is_cheap_static(e, heavy))
+    entries
+        .filter(|e| pick(e))
         .filter_map(|e| {
             let g = e.get("gate")?;
             let gate = parsed(g)?;
@@ -371,12 +375,36 @@ pub(crate) fn cheap_static_for_diff(
             }
             (gate.id == ARCH || matches_changed(g, &gate, changed)).then_some(gate)
         })
-        .collect();
+        .collect()
+}
+
+pub(crate) fn cheap_static_for_diff(
+    list: &Value,
+    changed: &[&str],
+    heavy: Option<&Heavy>,
+    tiers: Option<&Tiers>,
+    keep_daily: bool,
+) -> Vec<Gate> {
+    let mut gates = for_diff(list, changed, (tiers, keep_daily), |e| is_cheap_static(e, heavy));
     gates.sort_by_key(|g| g.budget);
     gates
 }
 
-pub(crate) fn cheap_static_gates(
+pub(crate) fn slotted_for_diff(list: &Value, changed: &[&str], tiers: Option<&Tiers>, keep_daily: bool) -> Vec<Gate> {
+    let mut gates = for_diff(list, changed, (tiers, keep_daily), |e| {
+        e.get("decision").and_then(Value::as_str) == Some("run")
+            && (e.pointer("/gate/id").and_then(Value::as_str)).is_some_and(|i| SLOTTED_GATES.contains(&i))
+    });
+    gates.sort_by_key(|g| SLOTTED_GATES.iter().position(|s| *s == g.id));
+    gates
+}
+
+pub(crate) struct DoneGates {
+    pub cheap: Vec<Gate>,
+    pub slotted: Vec<Gate>,
+}
+
+pub(crate) fn done_gates(
     r: &dyn Runner,
     wt: &Path,
     changed: &[&str],
@@ -384,10 +412,33 @@ pub(crate) fn cheap_static_gates(
     tiers: Option<&Tiers>,
     keep_daily: bool,
     limits: &Limits,
-) -> Result<Vec<Gate>, String> {
+) -> Result<DoneGates, String> {
     let list = list_for(r, wt, Duration::from_secs(limits.gate_kill.min_secs))?;
     let heavy = Heavy::of(f, None);
-    Ok(cheap_static_for_diff(&list, changed, Some(&heavy), tiers, keep_daily))
+    Ok(DoneGates {
+        cheap: cheap_static_for_diff(&list, changed, Some(&heavy), tiers, keep_daily),
+        slotted: slotted_for_diff(&list, changed, tiers, keep_daily),
+    })
+}
+
+pub(crate) fn run_slotted(
+    r: &dyn Runner,
+    slots: &Path,
+    (cfg, f): (&Config, &Fleet),
+    gates: &[Gate],
+    run: impl FnMut(&Gate),
+) -> Result<()> {
+    if gates.is_empty() {
+        return Ok(());
+    }
+    let heavy = Heavy::at(cfg, f, None);
+    let who = crate::config::env("DROVER_LANE").unwrap_or_default();
+    let line: Vec<String> = gates.iter().map(|g| id_line(&g.id)).collect();
+    let batch = || {
+        gates.iter().for_each(run);
+        Ok(0)
+    };
+    crate::heavy::in_slot(r, slots, &heavy, (who, "cargo", line.join(" && ")), batch).map(drop)
 }
 
 pub(crate) fn cheap_gate_timeout(gate: &Gate, limits: &Limits) -> Duration {
@@ -396,7 +447,7 @@ pub(crate) fn cheap_gate_timeout(gate: &Gate, limits: &Limits) -> Duration {
     Duration::from_secs(gate.budget.clamp(min, max))
 }
 
-pub(crate) fn run_cheap_gate(
+pub(crate) fn run_gate(
     r: &dyn Runner,
     wt: &Path,
     gate: &Gate,
@@ -701,6 +752,51 @@ mod tests {
             !cleanup_ids.contains(&"local/allow-count".into()),
             "crates not touched: {cleanup_ids:?}"
         );
+    }
+
+    #[test]
+    fn slotted_selection_takes_the_rust_lint_gates_in_order_only_for_rust_diffs_and_respects_daily() {
+        let list = sample_list();
+        let ids = |changed: &[&str], tiers: Option<&Tiers>, keep: bool| -> Vec<String> {
+            slotted_for_diff(&list, changed, tiers, keep)
+                .into_iter()
+                .map(|g| g.id)
+                .collect()
+        };
+        assert_eq!(
+            ids(&["crates/core/src/done.rs"], None, false),
+            ["rust/complexity", "rust/clippy"]
+        );
+        assert_eq!(ids(&["Cargo.lock"], None, false), ["rust/complexity", "rust/clippy"]);
+        assert_eq!(
+            ids(&["docs/lanes.md", "web/src/app.ts"], None, false),
+            Vec::<String>::new()
+        );
+        let daily = Tiers::for_test(&["rust/clippy"]);
+        assert_eq!(
+            ids(&["crates/core/src/done.rs"], Some(&daily), false),
+            ["rust/complexity"]
+        );
+        assert_eq!(
+            ids(&["crates/core/src/done.rs"], Some(&daily), true),
+            ["rust/complexity", "rust/clippy"]
+        );
+        assert_eq!(
+            slotted_check(&[
+                "./.gatekeeper/run",
+                "check",
+                "--gate",
+                "rust/clippy",
+                "--base",
+                "origin/staging"
+            ]),
+            Some(("./.gatekeeper/run", "rust/clippy"))
+        );
+        assert_eq!(
+            slotted_check(&["./.gatekeeper/run", "check", "--gate", "rust/dead-code"]),
+            None
+        );
+        assert_eq!(slotted_check(&["./.gatekeeper/run", "check"]), None);
     }
 
     #[test]

@@ -458,7 +458,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
     if stress(&bare) {
         return Some(HOST_STRESS.into());
     }
-    if let Some(d) = full_gate(&bare, cwd, &gates, p.heavy.as_ref(), r) {
+    if let Some(d) = full_gate(&bare, cwd, &gates, p.heavy.as_ref(), r).or_else(|| slotted_refusal(cmd, cwd, p, r)) {
         return Some(d);
     }
     let cmd = &dups(&unquote(cmd, false));
@@ -711,6 +711,32 @@ fn head(ws: &[Word]) -> Option<(&Word, &[Word])> {
     };
     let i = ws.iter().position(|w| !prefix(w))?;
     ws.get(i..)?.split_first()
+}
+
+fn slotted_refusal(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
+    slotted(cmd).into_iter().find_map(|(kind, inner)| {
+        let words: Vec<&str> = inner.split_whitespace().collect();
+        let gate = crate::gatekeeper::slotted_check(&words).filter(|_| kind == "cargo");
+        let ok = gate.is_some_and(|(wrapper, _)| {
+            let dir = crate::gatekeeper::wrapper_repo(wrapper).map_or_else(|| cwd.to_string(), |d| resolve(d, cwd));
+            crate::gatekeeper::wrapped(Path::new(&dir))
+        });
+        bash(&inner, cwd, p, r).filter(|_| !ok)
+    })
+}
+
+fn slotted(cmd: &str) -> Vec<(String, String)> {
+    let heavy = |(_, ws): (bool, Vec<Word>)| {
+        let (h, rest) = head(&ws)?;
+        let rest: Vec<&str> = rest.iter().map(|w| w.text.as_str()).collect();
+        let [sub, kind, ..] = rest[..] else { return None };
+        if word(&h.text) != "drover" || sub != "heavy" {
+            return None;
+        }
+        let at = rest.iter().position(|w| *w == "--")?;
+        Some((kind.to_string(), rest.get(at + 1..)?.join(" ")))
+    };
+    commands(cmd).into_iter().filter_map(heavy).collect()
 }
 
 fn wrapped(cmd: &str) -> Option<Vec<String>> {

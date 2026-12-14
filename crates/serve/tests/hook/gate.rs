@@ -223,3 +223,41 @@ fn single_cheap_static_gatekeeper_runs_are_allowed_and_heavy_or_multi_stay_refus
     let out = run(&bare_ws, "", "./.gatekeeper/run check --gate core/arch");
     assert!(refused(&out), "missing .gatekeeper/run must fail closed: {out}");
 }
+
+#[test]
+fn rust_lint_gates_pass_only_in_one_heavy_cargo_slot_and_full_or_other_slotted_runs_stay_refused() {
+    let ws = workspace(CONFIG);
+    write_mock_gatekeeper(&ws, &ws.join("gk-calls.log"));
+    let slot = "drover heavy cargo --max 3 --wait 30 --";
+    for cmd in [
+        format!("{slot} ./.gatekeeper/run check --gate rust/clippy"),
+        format!("{slot} ./.gatekeeper/run check --gate rust/complexity"),
+        format!("{slot} ./.gatekeeper/run check --gate rust/clippy --base origin/staging"),
+        format!("{slot} ./.gatekeeper/run check --base=origin/staging --gate=rust/complexity"),
+        "'/opt/drover/bin/drover' 'heavy' 'cargo' '--max' '3' '--wait' '30' '--' './.gatekeeper/run check --gate rust/clippy'"
+            .into(),
+    ] {
+        assert_eq!(run(&ws, "", &cmd), "", "{cmd} should be allowed");
+    }
+    for cmd in [
+        "./.gatekeeper/run check --gate rust/clippy".to_string(),
+        "./.gatekeeper/run check --gate rust/complexity --base origin/staging".into(),
+        format!("{slot} ./.gatekeeper/run check"),
+        format!("{slot} './.gatekeeper/run check'"),
+        format!("{slot} ./.gatekeeper/run check --gate rust/dead-code"),
+        format!("{slot} ./.gatekeeper/run check --gate rust/clippy --gate rust/complexity"),
+        format!("{slot} ./.gatekeeper/run check --gate rust/clippy --all"),
+        format!("{slot} cargo test --workspace"),
+        "drover heavy custom --max 3 --wait 30 -- ./.gatekeeper/run check --gate rust/clippy".into(),
+    ] {
+        let out = run(&ws, "", &cmd);
+        assert!(refused(&out), "{cmd} must be refused: {out}");
+    }
+    let bare_ws = workspace(CONFIG);
+    let out = run(
+        &bare_ws,
+        "",
+        &format!("{slot} ./.gatekeeper/run check --gate rust/clippy"),
+    );
+    assert!(refused(&out), "missing .gatekeeper/run must fail closed: {out}");
+}

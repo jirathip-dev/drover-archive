@@ -413,6 +413,25 @@ pub fn run(
     run_with(dir, me, (max, wait_minutes), busy, late, exec, r.limits())
 }
 
+pub(crate) fn in_slot(
+    r: &dyn crate::runner::Runner,
+    dir: &Path,
+    h: &Heavy,
+    (who, kind, cmd): (String, &str, String),
+    exec: impl FnOnce() -> Result<i32>,
+) -> Result<i32> {
+    let me = Ticket::new(who, kind.into(), cmd, h.kind_max.get(kind).copied());
+    run_with(
+        dir,
+        me,
+        (h.max, h.wait_minutes),
+        &|| None,
+        |_, _| None,
+        |_| exec(),
+        r.limits(),
+    )
+}
+
 fn waited(mark: char, name: &str) {
     held(&format!("{mark} {} {name}\n", crate::now()));
 }

@@ -186,31 +186,40 @@ fn static_gates(
     let merge_base = git::merge_base(r, wt, head, base).map_or_else(|_| base.to_string(), Oid::into_string);
     let tiers = crate::pipelines::tier::load(r, wt, &merge_base).ok().flatten();
     let keep_daily = crate::sweep::is_cleanup_issue(ctx, fleet, n);
-    let gates = match crate::gatekeeper::cheap_static_gates(r, wt, &paths, f, tiers.as_ref(), keep_daily, &cfg.limits) {
+    let gates = match crate::gatekeeper::done_gates(r, wt, &paths, f, tiers.as_ref(), keep_daily, &cfg.limits) {
         Ok(gates) => gates,
         Err(why) => return crate::gate::refused(CODE, format!("{why}: retry `drover turn done`")),
     };
     let (mut failures, mut infra) = (Vec::new(), Vec::new());
-    for gate in &gates {
+    let mut run = |gate: &crate::gatekeeper::Gate| {
         let limit = crate::gatekeeper::cheap_gate_timeout(gate, &cfg.limits);
-        match crate::gatekeeper::run_cheap_gate(r, wt, gate, (base, head, body), &f.private_names, limit) {
+        match crate::gatekeeper::run_gate(r, wt, gate, (base, head, body), &f.private_names, limit) {
             Ok(o) if o.code == 0 => {}
             Ok(o) if o.code == 124 => infra.push(format!("- {} timed out after {}s", gate.id, limit.as_secs())),
             Ok(o) if matches!(o.code, 126 | 127) => infra.push(format!("- {} cannot start (exit {})", gate.id, o.code)),
             Ok(o) => failures.push(format_gate_failure(&gate.id, &o)),
             Err(e) => infra.push(format!("- {} cannot start: {e:#}", gate.id)),
         }
+    };
+    gates.cheap.iter().for_each(&mut run);
+    let slots = ctx.state.with_file_name("heavy");
+    if let Err(e) = crate::gatekeeper::run_slotted(r, &slots, (cfg, f), &gates.slotted, &mut run) {
+        let named: Vec<&str> = gates.slotted.iter().map(|g| g.id.as_str()).collect();
+        infra.push(format!(
+            "- {} cannot start: no heavy cargo slot: {e:#}",
+            named.join(", ")
+        ));
     }
     if !failures.is_empty() {
         failures.extend(infra);
         return Ok(Some(format!(
-            "cheap static gate(s) failed:\n{}\nFix what they name, commit, push, then `drover turn done` again",
+            "static gate(s) failed:\n{}\nFix what they name, commit, push, then `drover turn done` again",
             failures.join("\n")
         )));
     }
     if !infra.is_empty() {
         let why = format!(
-            "could not run cheap static gate(s):\n{}\nretry `drover turn done`",
+            "could not run static gate(s):\n{}\nretry `drover turn done`",
             infra.join("\n")
         );
         return crate::gate::refused(CODE, why);

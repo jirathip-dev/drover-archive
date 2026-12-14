@@ -43,7 +43,7 @@ pub const RULES: &[Rule] = &[
                  gate and a red CI comes back as a fix round",
         blocks: "a gatekeeper full or heavy/compile/test gate run (its `check`, bare `<gate>`, heavy/compile/test \
                  gates or multi-gate flags; its `pin`, `list`, `help`, `baseline <gate>` and `check --gate \
-                 <cheap-static>` pass), `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
+                 <cheap-static>` pass, `check --gate rust/complexity|rust/clippy` too under `drover heavy cargo`), `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
                  `--workspace`/`--all` or unscoped at a workspace root, `npm test` at a pnpm workspace root",
     },
     Rule {
