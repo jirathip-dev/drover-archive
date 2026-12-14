@@ -1,3 +1,4 @@
+use crate::gate::refused;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -76,11 +77,13 @@ impl Version {
         })
     }
 
-    /// Parse a release tag matching `<prefix>X.Y.Z`, ignoring non-release and prerelease tags.
+    /// Parse a release tag `<prefix>X.Y.Z` or `<prefix>X.Y` (read as `X.Y.0`), ignoring non-release and prerelease tags.
     pub fn parse_tag(tag: &str, prefix: &str) -> Option<Version> {
         let name = tag.strip_prefix("refs/tags/").unwrap_or(tag);
         let bare = name.strip_prefix(prefix)?;
-        Version::parse_bare(bare).ok()
+        Version::parse_bare(bare)
+            .or_else(|_| Version::parse_bare(&format!("{bare}.0")))
+            .ok()
     }
 
     /// Format this version as `<prefix>X.Y.Z`.
@@ -141,10 +144,34 @@ where
         .max_by_key(|(_, v)| *v)
 }
 
-/// Compute `(prev, next)` from `latest` and `bump` (`0.0.0` base when no prior tag exists).
-pub fn next(prev: Option<Version>, bump: Bump) -> (Version, Version) {
+/// Compute `(prev, next)` from `latest` and `bump` (`0.0.0` base when no prior tag exists), refusing a `next` below the manifests' version or already tagged.
+pub fn next<'a, I>(
+    prev: Option<Version>,
+    bump: Bump,
+    manifests: Option<Version>,
+    tags: I,
+    prefix: &str,
+) -> Result<(Version, Version)>
+where
+    I: IntoIterator<Item = &'a str>,
+{
     let base = prev.unwrap_or(Version::ZERO);
-    (base, base.bump(bump))
+    let next = base.bump(bump);
+    if let Some(m) = manifests.filter(|m| *m > next) {
+        return refused(
+            "VERSION_CONFLICT",
+            format!(
+                "the manifests are at {m}, ahead of the {bump} release {next} of {base}; cut the bump that reaches {m} or fix the manifests"
+            ),
+        );
+    }
+    if let Some(t) = tags.into_iter().find(|t| Version::parse_tag(t, prefix) == Some(next)) {
+        return refused(
+            "TAG_EXISTS",
+            format!("the {bump} release {next} of {base} is already tagged `{t}`; investigate or cut a higher version"),
+        );
+    }
+    Ok((base, next))
 }
 
 #[cfg(test)]
@@ -174,7 +201,19 @@ mod tests {
         assert_eq!(Version::parse_tag("v0.2.4-rc.1", "v"), None);
         assert_eq!(Version::parse_tag("v0.2.4+meta", "v"), None);
         assert_eq!(Version::parse_tag("v01.2.3", "v"), None);
-        assert_eq!(Version::parse_tag("v1.2", "v"), None);
+        assert_eq!(
+            Version::parse_tag("v1.2", "v"),
+            Some(Version {
+                major: 1,
+                minor: 2,
+                patch: 0
+            })
+        );
+        assert_eq!(Version::parse_tag("v1.2-rc.1", "v"), None);
+        assert_eq!(Version::parse_tag("v1.2+meta", "v"), None);
+        assert_eq!(Version::parse_tag("v01.2", "v"), None);
+        assert_eq!(Version::parse_tag("v1.02", "v"), None);
+        assert_eq!(Version::parse_tag("v1", "v"), None);
     }
 
     #[test]
@@ -195,17 +234,76 @@ mod tests {
     }
 
     #[test]
+    fn two_part_tag_counts_as_patch_zero() {
+        let tags = ["v2.2", "v3.0", "v3.1", "v3.1.1", "v3.2"];
+        let got = latest(tags, "v");
+        assert_eq!(
+            got,
+            Some((
+                "v3.2".to_string(),
+                Version {
+                    major: 3,
+                    minor: 2,
+                    patch: 0
+                }
+            ))
+        );
+    }
+
+    fn v(s: &str) -> Version {
+        Version::parse_bare(s).unwrap()
+    }
+
+    fn cut(prev: Option<&str>, bump: Bump, manifests: Option<&str>, tags: &[&str]) -> Result<(Version, Version)> {
+        next(prev.map(v), bump, manifests.map(v), tags.iter().copied(), "v")
+    }
+
+    #[test]
     fn computes_next_versions_including_empty_repo() {
-        let v = Version {
-            major: 0,
-            minor: 2,
-            patch: 4,
-        };
-        assert_eq!(next(Some(v), Bump::Patch).1.to_string(), "0.2.5");
-        assert_eq!(next(Some(v), Bump::Minor).1.to_string(), "0.3.0");
-        assert_eq!(next(Some(v), Bump::Major).1.to_string(), "1.0.0");
-        assert_eq!(next(None, Bump::Patch).1.to_string(), "0.0.1");
-        assert_eq!(next(None, Bump::Minor).1.to_string(), "0.1.0");
-        assert_eq!(next(None, Bump::Major).1.to_string(), "1.0.0");
+        assert_eq!(
+            cut(Some("0.2.4"), Bump::Patch, None, &[]).unwrap().1.to_string(),
+            "0.2.5"
+        );
+        assert_eq!(
+            cut(Some("0.2.4"), Bump::Minor, None, &[]).unwrap().1.to_string(),
+            "0.3.0"
+        );
+        assert_eq!(
+            cut(Some("0.2.4"), Bump::Major, None, &[]).unwrap().1.to_string(),
+            "1.0.0"
+        );
+        assert_eq!(cut(None, Bump::Patch, None, &[]).unwrap().1.to_string(), "0.0.1");
+        assert_eq!(cut(None, Bump::Minor, None, &[]).unwrap().1.to_string(), "0.1.0");
+        assert_eq!(cut(None, Bump::Major, None, &[]).unwrap().1.to_string(), "1.0.0");
+    }
+
+    #[test]
+    fn manifests_equal_to_the_bump_release_it_and_ahead_of_it_refuse() {
+        assert_eq!(
+            cut(Some("3.2.0"), Bump::Minor, Some("3.3.0"), &["v3.2"]).unwrap(),
+            (v("3.2.0"), v("3.3.0"))
+        );
+        assert_eq!(
+            cut(Some("3.2.0"), Bump::Minor, Some("3.2.0"), &["v3.2"]).unwrap().1,
+            v("3.3.0")
+        );
+        for bump in [Bump::Patch, Bump::Minor] {
+            let err = cut(Some("3.1.1"), bump, Some("3.3.0"), &["v3.1.1"])
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("REFUSED VERSION_CONFLICT"), "{err}");
+            assert!(err.contains("3.3.0"), "{err}");
+            assert!(err.contains(&v("3.1.1").bump(bump).to_string()), "{err}");
+        }
+    }
+
+    #[test]
+    fn next_equal_to_a_two_part_tag_refuses_naming_both() {
+        let err = cut(Some("3.1.1"), Bump::Minor, None, &["v3.1.1", "v3.2"])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("REFUSED TAG_EXISTS"), "{err}");
+        assert!(err.contains("3.2.0"), "{err}");
+        assert!(err.contains("`v3.2`"), "{err}");
     }
 }

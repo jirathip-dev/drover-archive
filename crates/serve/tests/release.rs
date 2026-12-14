@@ -1292,3 +1292,55 @@ fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() 
     assert_eq!(events_of(&c, "cut-done").len(), 1);
     assert_eq!(events_of(&c, "cut-done")[0].str("sha"), Some(head2.as_str()));
 }
+
+fn blocks_shaped_repo(name: &str, tags: &[&str]) -> Repo {
+    let repo = setup_repo(
+        name,
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"3.3.0\"\n",
+            ),
+            (
+                "package.json",
+                "{\n  \"name\": \"blocks\",\n  \"version\": \"3.3.0\"\n}\n",
+            ),
+        ],
+        None,
+    );
+    for t in tags {
+        g(&repo.work, &["tag", "-a", t, "-m", t, "main"]);
+        g(&repo.work, &["push", "-q", "origin", &format!("refs/tags/{t}")]);
+    }
+    repo
+}
+
+#[test]
+fn minor_on_blocks_shaped_repo_releases_the_manifests_version_past_two_part_tags() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = blocks_shaped_repo("rel-blocks", &["v2.2", "v3.0", "v3.1", "v3.1.1", "v3.2"]);
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "minor", "--dry-run"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(
+        out.contains("3.2.0 -> 3.3.0 (tag v3.3.0, branch release/v3.3.0)"),
+        "out={out}"
+    );
+}
+
+#[test]
+fn cut_at_or_below_the_manifests_version_refuses_naming_both() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = blocks_shaped_repo("rel-behind", &["v3.1.1"]);
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    for bump in ["patch", "minor"] {
+        let (code, out) = run(&c, &Real, &["release", "sendmeter", bump, "--dry-run"]);
+        assert_eq!(code, 3, "{bump}: out={out}");
+        assert!(out.contains("REFUSED VERSION_CONFLICT"), "{bump}: out={out}");
+        assert!(out.contains("3.3.0"), "{bump}: out={out}");
+    }
+    let (_, out) = run(&c, &Real, &["release", "sendmeter", "minor", "--dry-run"]);
+    assert!(out.contains("3.2.0"), "out={out}");
+}

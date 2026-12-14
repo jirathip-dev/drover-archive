@@ -1,0 +1,1 @@
+- VERSION_CONFLICT: release (#3004): the cut's next version (the bump of the latest tag, a 2-part `vX.Y` read as `X.Y.0`) is below the manifests' version, or the Cargo and package.json targets disagree; it names both versions. Manifests already at exactly the bump are released as they are; else cut the bump that reaches them or fix the manifests

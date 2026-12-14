@@ -392,7 +392,9 @@ newest ended scheduled run on the integration branch:
 ## Cutting a release (`drover release`, #2897)
 
 `drover release <fleet> patch|minor|major [--dry-run] [--wait] [--timeout <secs>]` computes the next SemVer version from
-the highest `vX.Y.Z` tag (ignoring `build-*` and pre-release tags; `0.0.0` when untagged), writes a single bump commit on
+the highest `vX.Y.Z` tag (a `vX.Y` tag counts as `X.Y.0`; ignoring `build-*` and pre-release tags; `0.0.0` when
+untagged). Manifests already at exactly that version are released as they are; a version below the Cargo or
+package.json manifests', or Cargo and package.json disagreeing, refuses `VERSION_CONFLICT` (#3004). It writes a single bump commit on
 `release/vX.Y.Z`, opens a bump PR against the fleet's integration branch (`staging`), runs it through the normal CI and
 review gates (no `impl` lane is ever spawned), promotes `staging` -> `main` through the guarded promotion path
 (`drover promote`'s checks, `pre-receive` hook, and `promoted` event), creates and pushes annotated tag `vX.Y.Z` on

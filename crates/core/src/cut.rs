@@ -336,16 +336,16 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &s
         Some((t, v)) => (Some(t), Some(v)),
         None => (None, None),
     };
-    let (prev, next) = version::next(prev_ver, opts.bump);
+    let manifests = bump::current(scratch.path(), &spec)?;
+    let (prev, next) = version::next(
+        prev_ver,
+        opts.bump,
+        manifests,
+        tags.iter().map(|(n, _)| n.as_str()),
+        &spec.tag_prefix,
+    )?;
     let next_tag = next.tag(&spec.tag_prefix);
     let branch = format!("release/{next_tag}");
-
-    if git::resolve(r, &dir, &format!("refs/tags/{next_tag}")).is_ok() {
-        return gate::refused(
-            "TAG_EXISTS",
-            format!("{fleet}: tag `{next_tag}` already exists; investigate or cut a higher version"),
-        );
-    }
 
     let edits = bump::plan(scratch.path(), &spec, next)?;
     let changelog_edit = plan_changelog(
@@ -923,8 +923,10 @@ fn resolve_pure_bump_conflict(
     let edits = bump::plan(scratch.path(), &spec, rel.next)?;
     bump::write_edits(scratch.path(), &edits)?;
     if let Some(cl) = &spec.changelog {
-        let cand = rel.prev.tag(&spec.tag_prefix);
-        let prev_tag = git::resolve(r, dir, &format!("refs/tags/{cand}")).ok().map(|_| cand);
+        let prev_tag = git::tags(r, dir)?
+            .into_iter()
+            .map(|(n, _)| n)
+            .find(|n| version::Version::parse_tag(n, &spec.tag_prefix) == Some(rel.prev));
         let range = match &prev_tag {
             Some(pt) => format!("{pt}..{}", staging_sha.as_str()),
             None => staging_sha.as_str().to_string(),

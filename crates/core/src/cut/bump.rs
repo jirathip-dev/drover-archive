@@ -55,6 +55,54 @@ pub fn has_version(root: &Path, spec: &ReleaseSpec, want: Version) -> Result<boo
     Ok(plan(root, spec, want)?.is_empty())
 }
 
+/// The version the Cargo and package.json targets' own manifests carry, refusing targets that disagree.
+pub fn current(root: &Path, spec: &ReleaseSpec) -> Result<Option<Version>> {
+    let mut found: Vec<(String, Version)> = Vec::new();
+    for target in &spec.target {
+        let (rel, raw) = match target {
+            Target::Cargo { path } | Target::PackageJson { path } => (
+                path,
+                std::fs::read_to_string(root.join(path)).map_err(|e| anyhow!("cannot read {path}: {e}"))?,
+            ),
+            _ => continue,
+        };
+        let ver = match target {
+            Target::Cargo { .. } => {
+                let m: CargoManifest = match toml::from_str(&raw) {
+                    Ok(m) => m,
+                    Err(e) => return refused("SPEC_INVALID", format!("{rel} failed to parse: {e}")),
+                };
+                let ws = m
+                    .workspace
+                    .and_then(|w| w.package)
+                    .and_then(|p| p.version)
+                    .map(toml::Spanned::into_inner);
+                ws.or(match m.package.and_then(|p| p.version).map(toml::Spanned::into_inner) {
+                    Some(CargoPkgVersion::Str(v)) => Some(v),
+                    _ => None,
+                })
+            }
+            _ => match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(v) => v.get("version").and_then(serde_json::Value::as_str).map(str::to_string),
+                Err(e) => return refused("SPEC_INVALID", format!("{rel} failed to parse: {e}")),
+            },
+        };
+        if let Some(v) = ver.and_then(|v| Version::parse_bare(&v).ok()) {
+            found.push((rel.clone(), v));
+        }
+    }
+    match found.as_slice() {
+        [(a, va), rest @ ..] => match rest.iter().find(|(_, v)| v != va) {
+            Some((b, vb)) => refused(
+                "VERSION_CONFLICT",
+                format!("{a} is at {va} but {b} is at {vb}; make the release targets agree first"),
+            ),
+            None => Ok(Some(*va)),
+        },
+        [] => Ok(None),
+    }
+}
+
 fn edit_file<F>(root: &Path, rel: &str, files: &mut BTreeMap<String, (String, String)>, f: F) -> Result<()>
 where
     F: FnOnce(&str) -> Result<String>,
