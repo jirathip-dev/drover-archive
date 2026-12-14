@@ -343,11 +343,17 @@ fn stalls(ctx: &Ctx, cfg: &Config, events: &[Event], fleet: &str) -> Vec<Breach>
                 .iter()
                 .filter(code)
                 .find(|e| e.str("code").is_some_and(|c| LOAD.contains(&c)));
-            let start = first.filter(|_| load).map_or(last.ts, |e| e.ts);
+            let spawn = mine.iter().rfind(|e| e.kind == "spawn");
+            let reset = spawn.and_then(|sp| {
+                (crate::events::of_kind(events, &["usage-limit"]).into_iter())
+                    .filter(|e| e.ts >= sp.ts && e.str("agent") == sp.str("agent"))
+                    .filter_map(|e| e.val("until").as_u64())
+                    .max()
+            });
+            let start = first.filter(|_| load).map_or(last.ts, |e| e.ts).max(reset.unwrap_or(0));
             if ctx.now < start + hours * 3600 {
                 continue;
             }
-            let spawn = mine.iter().rfind(|e| e.kind == "spawn");
             let fail = mine
                 .iter()
                 .rfind(|e| matches!(e.kind.as_str(), "spawn" | "verdict"))

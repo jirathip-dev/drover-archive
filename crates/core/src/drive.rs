@@ -993,7 +993,9 @@ fn save(
 fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: &[Session], fleet: &str) -> Result<()> {
     let ev = working(&ctx.state)?;
     let found = stall::silent(ctx, cfg, &ev, agents, fleet);
-    for (n, lane, a) in found.into_iter().filter(|x| KICK.get().is_none_or(|k| k == x.0)) {
+    for (n, lane, a) in found.into_iter().filter(|x| {
+        KICK.get().is_none_or(|k| k == x.0) && !crate::accounts::lane_is_limited(ctx, cfg, Some(r), &ev, agents, &x.1)
+    }) {
         match a {
             stall::Silent::Nudge(why) => stall::nudge(ctx, r, out, (fleet, n), &lane, &why)?,
             stall::Silent::Respawn(role, why) => {

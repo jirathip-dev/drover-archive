@@ -84,9 +84,26 @@ impl Episode {
                 .cloned(),
             ..Episode::default()
         };
-        if !crate::events::has_any_kind(events, &["row-tried", "row-entered", "row-escalated", "row-retry"]) {
+        if !crate::events::has_any_kind(
+            events,
+            &[
+                "row-tried",
+                "row-entered",
+                "row-escalated",
+                "row-retry",
+                "limit-continued",
+            ],
+        ) {
             return ep;
         }
+        let limited_row = if s.state == "design" {
+            "issue/design/limited"
+        } else if s.state.starts_with("review") {
+            "issue/review/limited"
+        } else {
+            "issue/build/limited"
+        };
+        let agent = ep.spawn.as_ref().and_then(|sp| sp.str("agent")).map(String::from);
         for e in mine.iter().skip(at) {
             match e.kind.as_str() {
                 "row-tried" => {
@@ -102,6 +119,12 @@ impl Episode {
                         _ => {}
                     }
                     ep.last.insert(row, e.ts);
+                }
+                "limit-continued"
+                    if e.val("sent") == &json!(true) && agent.as_deref().is_some_and(|a| e.str("agent") == Some(a)) =>
+                {
+                    ep.ran.insert(limited_row.to_string(), 1);
+                    ep.last.insert(limited_row.to_string(), e.ts);
                 }
                 "row-entered" => ep.entered = Some((e.str("row").unwrap_or_default().to_string(), e.ts)),
                 "row-escalated" => {

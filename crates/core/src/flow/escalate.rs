@@ -97,13 +97,57 @@ pub fn escalate(
     let fresh = working(&ctx.state)?;
     let a = crate::events::ask_event(&fresh, "needs-decision", &s.fleet, &ask).context("card not logged")?;
     let at = routed_to(&fresh, a).map(String::from).or(to);
-    let level = reach(pass, cfg, r, step, (a, new, &fresh), at.as_deref(), &ask)?;
+    let level = match reach(pass, cfg, r, step, (a, new, &fresh), at.as_deref(), &ask)? {
+        Reach::Held(ask) => return Ok(Level::Orchestrator { ask }),
+        Reach::At(level) => level,
+    };
     if matches!(level, Level::Owner { .. }) {
         owner_card(pass, cfg, (s, ep, &fresh), (a, at.as_deref()), (code, &q, &step.row))?;
     }
     let d = json!({"row": step.row, "level": level.name(), "ask": ask, "thread": at});
     log(pass, s, "row-escalated", d)?;
     Ok(level)
+}
+
+enum Reach {
+    At(Level),
+    Held(String),
+}
+
+fn ask_msg_seq(events: &[Event], t: &str, a: &Event) -> Option<u64> {
+    let id = a.str("id")?;
+    events
+        .iter()
+        .rev()
+        .find(|e| {
+            e.kind == "thread-msg" && e.fleet == a.fleet && e.str("thread") == Some(t) && e.str("lane_ask") == Some(id)
+        })
+        .map(|e| e.seq)
+}
+
+fn ask_held(events: &[Event], t: &str, a: &Event) -> bool {
+    let Some(seq) = ask_msg_seq(events, t, a) else {
+        return false;
+    };
+    crate::orchestrator::pending(events, t).is_some_and(|h| h.val("held").as_u64() == Some(seq))
+}
+
+fn ask_continued(events: &[Event], t: &str, a: &Event) -> bool {
+    let Some(seq) = ask_msg_seq(events, t, a) else {
+        return false;
+    };
+    let held = events
+        .iter()
+        .rfind(|e| e.kind == "thread-msg" && e.str("thread") == Some(t) && e.val("held").as_u64() == Some(seq));
+    let Some(h) = held else {
+        return false;
+    };
+    events.iter().any(|e| {
+        e.kind == "thread-continued"
+            && e.str("thread") == Some(t)
+            && e.val("held").as_u64() == Some(h.seq)
+            && e.val("sent") == &json!(true)
+    })
 }
 
 fn reach(
@@ -114,23 +158,31 @@ fn reach(
     (a, new, fresh): (&Event, bool, &[Event]),
     at: Option<&str>,
     ask: &str,
-) -> Result<Level> {
+) -> Result<Reach> {
     let ctx = pass.ctx();
     let ask = ask.to_string();
+    let already_sent = |t: &str| {
+        if a.str("row").is_some() {
+            ask_continued(fresh, t, a)
+        } else {
+            !new && routed_to(fresh, a).is_some() && !ask_held(fresh, t, a)
+        }
+    };
     let reached = match (&step.level, at) {
-        (Level::Orchestrator { .. }, Some(_)) if !new && routed_to(fresh, a).is_some() => Ok(()),
+        (Level::Orchestrator { .. }, Some(t)) if already_sent(t) => Ok(()),
         (Level::Orchestrator { .. }, Some(t)) => crate::thread::route::lane_ask(ctx, cfg, r, t, a).map(drop),
         (Level::Orchestrator { .. }, None) => Err(anyhow::anyhow!("no orchestrator thread")),
         _ => Ok(()),
     };
     Ok(match reached {
-        Ok(()) if matches!(step.level, Level::Orchestrator { .. }) => Level::Orchestrator { ask },
-        Ok(()) => Level::Owner { card: ask },
+        Ok(()) if matches!(step.level, Level::Orchestrator { .. }) => Reach::At(Level::Orchestrator { ask }),
+        Ok(()) => Reach::At(Level::Owner { card: ask }),
+        Err(e) if at.is_some() && crate::accounts::limit_hold(&e) => Reach::Held(ask),
         Err(e) => {
             if let Some(t) = at {
                 to_owner(ctx, cfg, t, a, Some(1), &format!("orchestrator not reached: {e:#}"))?;
             }
-            Level::Owner { card: ask }
+            Reach::At(Level::Owner { card: ask })
         }
     })
 }
@@ -485,5 +537,125 @@ mod tests {
         assert!(go("owner"));
         assert_eq!(fx.last("row-retry").str("by"), Some("owner"));
         assert!(fx.ep().answered.is_empty(), "the owner's retry begins a new episode");
+    }
+
+    struct HoldStub {
+        limited: std::sync::atomic::AtomicBool,
+        sends: std::sync::atomic::AtomicUsize,
+    }
+
+    impl HoldStub {
+        fn new() -> Self {
+            Self {
+                limited: std::sync::atomic::AtomicBool::new(true),
+                sends: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+        fn sends(&self) -> usize {
+            self.sends.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Runner for HoldStub {
+        fn run(&self, _prog: &str, _args: &[String]) -> Result<crate::runner::Out> {
+            Ok(crate::runner::Out::default())
+        }
+        fn run_in(&self, _prog: &str, _args: &[String], input: &str) -> Result<crate::runner::Out> {
+            let limited = self.limited.load(std::sync::atomic::Ordering::SeqCst);
+            let mut out = String::new();
+            for line in input.lines() {
+                let req: serde_json::Value = serde_json::from_str(line).unwrap();
+                let line_out = match req["method"].as_str().unwrap_or_default() {
+                    "hello" => json!({"jsonrpc": "2.0", "id": req["id"], "result": crate::shed::ours()}),
+                    "agents" => json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "result": [{"id": "fake-acp", "provider": {"agent": "fake"}, "installed": {"version": "1", "cmd": ["fake-acp"]}}]
+                    }),
+                    "account.ls" => {
+                        let accts = if limited {
+                            json!([{"provider": "fake", "name": "work", "state": "limited", "flow": {"state": "at_limit", "since": 0, "row": "A4"}, "limited_until": 13300}])
+                        } else {
+                            json!([{"provider": "fake", "name": "work", "state": "ready", "flow": {"state": "signed_in", "since": 0, "row": "A1"}}])
+                        };
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": accts})
+                    }
+                    "get" => json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "error": crate::shed::proto::RpcError::new(crate::shed::proto::ErrorCode::NoSuchTerminal, "orchestrator-t1")
+                    }),
+                    "read" => {
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": {"text": "", "events": [], "cursor": {"seq": 0, "screen": 0}}})
+                    }
+                    "send" => {
+                        self.sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": true}})
+                    }
+                    _ => json!({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": true}}),
+                };
+                out += &format!("{line_out}\n");
+            }
+            Ok(crate::runner::Out {
+                code: 0,
+                stdout: out,
+                stderr: String::new(),
+            })
+        }
+        fn shed(&self) -> Option<crate::shed::Shed> {
+            Some(crate::shed::Shed {
+                wire: crate::shed::Wire::Connect,
+                acp: Some("fake-acp".into()),
+                policy: String::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_usage_limit_hold_on_the_desk_orchestrator_waits_and_delivers_when_cleared() {
+        let mut fx = Fx::new("limit-hold", true);
+        fx.cfg = Config::parse(&format!(
+            "[runtime]\nkind = \"shed-acp\"\nacp = \"fake-acp\"\n\
+             [fleet.f]\nrepo = \"o/f\"\nlocal = \"{}\"\nintegration = \"staging\"\naccount = \"work\"\n\
+             [fleet.f.role.orchestrator]\nharness = \"fake\"\nagent = \"fake-acp\"\n",
+            fx.dir.display()
+        ))
+        .unwrap();
+        let stub = HoldStub::new();
+        let step = Step {
+            row: ROW.into(),
+            owner: Owner::Drive,
+            now: crate::flow::Now::Wait,
+            tries: 4,
+            deadline: crate::flow::Deadline::Holder,
+            exit: crate::flow::Exit::Escalate(crate::flow::Rung::Owner),
+            expired: false,
+            level: orch(),
+            say: String::new(),
+            backoff: false,
+        };
+        let pass = Pass::test(&fx.ctx, "f");
+        let at = escalate(&pass, &fx.cfg, &stub, (&fx.s, &fx.ep()), &step, Some("EXIT")).unwrap();
+        let ask = fx.last("needs-decision");
+        let id = ask.str("id").unwrap().to_string();
+        assert_eq!(at, Level::Orchestrator { ask: id.clone() });
+        assert_eq!(fx.count("ask-owner"), 0, "must not escalate to owner on usage limit");
+        assert_eq!(fx.count("needs-human"), 0, "must not emit needs-human on usage limit");
+        assert_eq!(stub.sends(), 0, "orchestrator did not receive message while limited");
+
+        stub.limited.store(false, std::sync::atomic::Ordering::SeqCst);
+        let at2 = escalate(&pass, &fx.cfg, &stub, (&fx.s, &fx.ep()), &step, Some("EXIT")).unwrap();
+        assert_eq!(at2, Level::Orchestrator { ask: id.clone() });
+        assert_eq!(stub.sends(), 1, "desk orchestrator receives ask once limit clears");
+        assert_eq!(fx.count("ask-owner"), 0);
+        assert_eq!(fx.count("needs-human"), 0);
+        assert_eq!(fx.count("needs-decision"), 1);
+        let routed: Vec<_> = fx
+            .events()
+            .into_iter()
+            .filter(|e| e.kind == "thread-msg" && e.str("lane_ask") == Some(id.as_str()))
+            .collect();
+        assert_eq!(routed.len(), 1, "no duplicate lane_ask thread-msg: {routed:?}");
+        assert_eq!(fx.last("row-escalated").str("level"), Some("orchestrator"));
     }
 }

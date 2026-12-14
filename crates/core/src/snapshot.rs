@@ -102,6 +102,7 @@ pub struct Snap<'a> {
     miss: Miss,
     pub reads: Mutex<BTreeMap<String, Option<String>>>,
     pub ts: Option<u64>,
+    accounts: Option<crate::accounts::Scope>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -120,7 +121,12 @@ impl<'a> Snap<'a> {
             miss,
             reads: Mutex::new(reads.unwrap_or_default()),
             ts,
+            accounts: None,
         }
+    }
+    pub(crate) fn with_accounts(mut self, accounts: crate::accounts::Scope) -> Self {
+        self.accounts = Some(accounts);
+        self
     }
     fn missed(&self, k: String, call: impl FnOnce() -> anyhow::Result<Out>) -> anyhow::Result<Out> {
         if let Some(v) = lock(&self.reads).get(&k) {

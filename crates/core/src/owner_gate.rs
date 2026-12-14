@@ -27,7 +27,9 @@ pub(crate) fn thread_of(by: &str) -> Option<&str> {
 /// Lane ask `a` typed into thread `t`'s orchestrator; one it cannot reach puts the ask to the owner there.
 pub fn reach(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &str, a: &Event) -> Result<()> {
     if let Err(e) = route::lane_ask(ctx, cfg, r, t, a) {
-        route::to_owner(ctx, cfg, t, a, None, &format!("orchestrator not reached: {e:#}"))?;
+        if !crate::accounts::limit_hold(&e) {
+            route::to_owner(ctx, cfg, t, a, None, &format!("orchestrator not reached: {e:#}"))?;
+        }
     }
     Ok(())
 }

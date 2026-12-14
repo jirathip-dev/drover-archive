@@ -49,6 +49,7 @@ struct Fx<'a> {
     agents: &'a [Session],
     pass: &'a super::Pass<'a>,
     say: &'a str,
+    action: &'static str,
 }
 
 impl Fx<'_> {
@@ -105,7 +106,7 @@ impl Effects for Fx<'_> {
             s.issue,
             code.unwrap_or("sent")
         )?;
-        Self::did(s, "nudge", code);
+        Self::did(s, self.action, code);
         Ok(code)
     }
 
@@ -206,6 +207,7 @@ pub(super) fn act_all(
             agents,
             pass: &pass,
             say: &it.step.say,
+            action: it.step.now.due().map_or("nudge", crate::flow::table::Action::name),
         };
         act(&pass, &events, &it, &mut fx)?;
     }

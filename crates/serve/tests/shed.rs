@@ -2118,7 +2118,7 @@ fn an_acp_lane_in_error_on_its_weekly_limit_raises_one_usage_limit_and_waits_for
         driven.iter().all(|e| e.str("code") != Some("LANE_LIVE")) && !out.contains("LANE_LIVE"),
         "{out}"
     );
-    assert!(driven.iter().any(|e| e.str("code") == Some("LOGIN_NEEDED")), "{out}");
+    assert!(driven.iter().all(|e| e.str("code") != Some("LOGIN_NEEDED")), "{out}");
     assert_eq!(logged(&c, "spawn").len(), 1, "no new lane before the reset: {out}");
     let out = drive_at(&c, &cli, until - c.now + 60);
     assert!(out.contains("told sendmeter-impl-12: sent"), "{out}");

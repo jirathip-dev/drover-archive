@@ -173,7 +173,7 @@ fn effect(f: &str, events: &[Event], it: &Item, a: Action, fx: &mut dyn Effects)
             None => Some("NO_LANE"),
         },
         Action::ContinueAtReset => match lane(s, s.state.starts_with("review")) {
-            Some(l) => fx.tell(s, l, &nudge(&it.step))?,
+            Some(l) => fx.tell(s, l, crate::limit::CONTINUE)?,
             None => Some("NO_LANE"),
         },
         Action::TellCheck => match lane(s, true) {

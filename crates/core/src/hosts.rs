@@ -476,11 +476,22 @@ pub(crate) fn limit_alert(
     (sp, ran): (&Event, Option<&str>),
     note: &str,
 ) -> Option<Value> {
+    limit_alert_at(ctx, r, events, (sp, ran), note, None)
+}
+
+pub(crate) fn limit_alert_at(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    events: &[Event],
+    (sp, ran): (&Event, Option<&str>),
+    note: &str,
+    until_at: Option<u64>,
+) -> Option<Value> {
     let raised = |e: &Event| e.kind == "usage-limit" && e.ts >= sp.ts && e.str("agent") == sp.str("agent");
     if events.iter().any(raised) {
         return None;
     }
-    let until = crate::limit::reset_at(r, note, ctx.now)?;
+    let until = until_at.or_else(|| crate::limit::reset_at(r, note, ctx.now))?;
     let mut d = hold_alert(events, sp, "");
     let host = d.at("host").as_str().unwrap_or("main").to_string();
     let when = crate::usage::date(r, until, "+%a %H:%M");
@@ -510,7 +521,18 @@ pub(crate) fn hold_limit(
     at: (&Event, Option<&str>),
     note: &str,
 ) -> Result<()> {
-    match limit_alert(ctx, r, &working(&ctx.state)?, at, note) {
+    hold_limit_at(ctx, cfg, r, at, note, None)
+}
+
+pub(crate) fn hold_limit_at(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    at: (&Event, Option<&str>),
+    note: &str,
+    until_at: Option<u64>,
+) -> Result<()> {
+    match limit_alert_at(ctx, r, &working(&ctx.state)?, at, note, until_at) {
         Some(d) => emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "usage-limit", d)),
         None => Ok(()),
     }

@@ -227,7 +227,17 @@ impl<'a> Seen<'a> {
         }
         let req = f.map_or(&[][..], |f| f.checks(&json));
         let strict = self.strict.get(&s.fleet).copied().unwrap_or(false);
-        let (lane, l) = lane(&self.view, sp, now);
+        let (mut lane, mut l) = lane(&self.view, sp, now);
+        let words = self.view.last_word();
+        let session = sp.and_then(|e| e.str("agent")).and_then(|a| match words.seen(a) {
+            Listed::Here(x) => Some(x),
+            _ => None,
+        });
+        if matches!(lane, Lane::Running | Lane::Done)
+            && sp.is_some_and(|sp| crate::accounts::lane_limited(self.ctx, self.cfg, None, ev, sp, session))
+        {
+            (lane, l) = (Lane::Limited, format!("{l}; account rate-limited"));
+        }
         let (host, h) = match sp {
             Some(_) => host(self.view.at(), &self.cfg.limits, now),
             None => (Host::Up, "no lane".into()),
@@ -248,8 +258,7 @@ impl<'a> Seen<'a> {
             (turn, t) = (Turn::Blocked, format!("{t}, outran its prompt"));
         }
         let agent = sp.and_then(|e| e.str("agent")).unwrap_or_default();
-        let finished =
-            matches!(self.view.last_word().seen(agent), Listed::Here(x) if x.life == Life::Running(Status::Done));
+        let finished = matches!(words.seen(agent), Listed::Here(x) if x.life == Life::Running(Status::Done));
         if turn == Turn::Working && finished {
             (turn, t) = (Turn::None, format!("{t}, but its session finished"));
         }
@@ -273,12 +282,42 @@ impl<'a> Seen<'a> {
     pub fn clock(&self, ep: &super::Episode) -> super::Clock {
         let (ev, sp) = (&self.events[..], ep.spawn.as_ref());
         let agent = sp.and_then(|e| e.str("agent"));
+        let words = self.view.last_word();
+        let session = agent.and_then(|a| match words.seen(a) {
+            Listed::Here(x) => Some(x),
+            _ => None,
+        });
         let read = || self.view.failing().is_none().then(|| self.view.at()).flatten();
         let frame = sp
             .filter(|e| e.here())
             .and_then(|_| read().map(|h| h.heard.unwrap_or(h.since)));
         let picked =
             |a: &str| (crate::events::of_kind(ev, &["limit-picked"]).into_iter()).rfind(|e| e.str("agent") == Some(a));
+        let hit = agent.and_then(|a| {
+            crate::events::of_kind(ev, &["lane-state"])
+                .into_iter()
+                .rfind(|e| e.str("agent") == Some(a) && e.str("state") == Some("rate-limited"))
+        });
+        let fresh_picked = agent
+            .and_then(picked)
+            .filter(|p| sp.is_none_or(|sp| p.ts >= sp.ts) && hit.is_none_or(|h| p.seq >= h.seq))
+            .and_then(|e| e.val("at").as_u64());
+        let from_account = sp.and_then(|sp| crate::accounts::lane_reset(self.ctx, self.cfg, ev, sp, session));
+        let from_note = || {
+            let note = session
+                .filter(|x| x.status() == Some(Status::Limited))
+                .and_then(|x| x.note.as_deref())
+                .or_else(|| hit.and_then(|h| h.str("note")))?;
+            let anchor = hit
+                .map(|h| h.ts)
+                .or_else(|| ep.entered.as_ref().filter(|e| e.0.ends_with("/limited")).map(|e| e.1))
+                .unwrap_or(self.ctx.now);
+            crate::limit::parse_reset(note, anchor, 0)
+        };
+        let reset = fresh_picked
+            .or(from_account)
+            .or_else(from_note)
+            .or_else(|| agent.and_then(picked).and_then(|e| e.val("at").as_u64()));
         super::Clock {
             now: self.ctx.now,
             heard: agent
@@ -291,7 +330,7 @@ impl<'a> Seen<'a> {
                 }))
                 .max(sp.and_then(|sp| reported(ev, sp))),
             frame,
-            reset: agent.and_then(picked).and_then(|e| e.val("at").as_u64()),
+            reset,
         }
     }
 }

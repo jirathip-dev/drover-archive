@@ -375,8 +375,14 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         Level::Owner { .. } => Owner::Owner,
     };
     let ran = ep.ran.get(&row.id) == Some(&tries);
-    let due = act.filter(|a| *a != Action::Wait && level == Level::Auto && !ran);
-    let (deadline, exit) = ends((row, ep, l), &level, (act, tries, at));
+    let waiting_reset = act == Some(Action::ContinueAtReset) && k.reset.is_none_or(|r| k.now < r);
+    let expired = expired && !(act == Some(Action::ContinueAtReset) && !ran && k.reset.is_some());
+    let due = act.filter(|a| *a != Action::Wait && level == Level::Auto && !ran && !waiting_reset);
+    let (mut deadline, mut exit) = ends((row, ep, l), &level, (act, tries, at));
+    if waiting_reset && level == Level::Auto {
+        deadline = k.reset.map_or(deadline, Deadline::At);
+        exit = Exit::Retry(Action::ContinueAtReset);
+    }
     let mut step = Step {
         row: row.id.clone(),
         owner,

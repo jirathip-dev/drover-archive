@@ -528,3 +528,33 @@ fn a_need_input_turn_the_owner_answered_is_no_need_input_row() {
     ev(40, "decision", json!({"id": "q1", "by": "owner", "choice": "8080"}));
     assert_ne!(row(&c), "issue/build/need-input");
 }
+
+#[test]
+fn a_limited_lane_holds_continue_at_reset_until_reset() {
+    let reset = NOW + 16 * 60;
+    let limited = Cond {
+        lane: Lane::Limited,
+        ..BASE
+    };
+    for (state, row) in [
+        ("impl", "issue/build/limited"),
+        ("design", "issue/design/limited"),
+        ("review", "issue/review/limited"),
+    ] {
+        let before = Clock {
+            now: NOW,
+            heard: Some(NOW - 60),
+            frame: Some(NOW),
+            reset: Some(reset),
+        };
+        let s = step(state, limited, &Episode::default(), before);
+        assert_eq!(s.row, row);
+        assert_eq!(s.now, Now::Wait, "{state}: must wait before reset: {s:?}");
+        assert_eq!(s.deadline.at(), Some(reset), "{state}: deadline is reset: {s:?}");
+
+        let at_reset = Clock { now: reset, ..before };
+        let s = step(state, limited, &Episode::default(), at_reset);
+        assert_eq!(s.row, row);
+        assert_eq!(s.now, Now::Due(Action::ContinueAtReset), "{state}: due at reset: {s:?}");
+    }
+}

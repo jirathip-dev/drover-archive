@@ -304,7 +304,9 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
             return Health::Unknown
         }
         Seen::Absent => return Health::Dead(stamp::exit(events, lane)),
-        Seen::Here(x) if held(events, x) => return Health::Fine,
+        Seen::Here(x) if held(events, x) || crate::accounts::lane_limited(ctx, cfg, None, events, sp, Some(x)) => {
+            return Health::Fine
+        }
         Seen::Here(x) => match x.status() {
             Some(st) => st,
             None => return Health::Dead(ended(events, sessions, sp)),

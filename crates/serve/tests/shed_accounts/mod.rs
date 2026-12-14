@@ -640,3 +640,121 @@ fn account_admission_reads_flow_and_drift_never_the_old_state_field() {
     );
     assert!(err.contains("drifted"), "{err}");
 }
+
+#[test]
+fn a_limited_lane_waits_for_account_reset_before_sending_continue() {
+    let b = FakeShed::new();
+    let cfg = acp_config(&b.sock, "claude").replace("# never main\n", "# never main\naccount = \"work\"\n");
+    let c = acp_ctx("acct-limit-continue", &cfg);
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    assert_eq!(run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]).0, 0);
+
+    let reset = c.now + 3300;
+    let mut lim = acct("work", "at_limit");
+    lim["limited_until"] = json!(reset);
+    b.lock().accounts = vec![lim];
+    b.set("sendmeter-impl-12", |t| {
+        t["reported"] = json!({"state": "rate-limited", "note": "usage limit resets in 55m"});
+    });
+
+    let drive_fake = || {
+        acp_fake(&["echo", "claude-agent-acp"])
+            .pressure("1\n")
+            .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+            .reply("gh pr view issue-12", "")
+            .reply("git -C", "")
+    };
+
+    let before_early = b.all("send").len();
+    let f = drive_fake();
+    assert_eq!(run(&at(&c, c.now + 60), &b.cli(&f), &["drive"]).0, 0);
+    let early: Vec<_> = b
+        .all("send")
+        .into_iter()
+        .skip(before_early)
+        .filter(|p| p["name"] == "sendmeter-impl-12")
+        .collect();
+    assert!(early.is_empty(), "must not send before reset: {early:?}");
+
+    b.lock().accounts = vec![acct("work", "ready")];
+    let before_reset = b.all("send").len();
+    let f = drive_fake();
+    assert_eq!(run(&at(&c, reset), &b.cli(&f), &["drive"]).0, 0);
+    let at_reset: Vec<_> = b
+        .all("send")
+        .into_iter()
+        .skip(before_reset)
+        .filter(|p| p["name"] == "sendmeter-impl-12")
+        .collect();
+    assert_eq!(at_reset.len(), 1, "one continue at reset: {at_reset:?}");
+    assert_eq!(at_reset[0]["text"], "continue");
+
+    let after_reset = b.all("send").len();
+    let f = drive_fake();
+    assert_eq!(run(&at(&c, reset + 60), &b.cli(&f), &["drive"]).0, 0);
+    let again: Vec<_> = b
+        .all("send")
+        .into_iter()
+        .skip(after_reset)
+        .filter(|p| p["name"] == "sendmeter-impl-12")
+        .collect();
+    assert!(again.is_empty(), "continue sent at most once: {again:?}");
+}
+
+#[test]
+fn a_silent_or_errored_lane_on_a_rate_limited_account_is_not_nudged_or_escalated_to_lane_silent() {
+    let b = FakeShed::new();
+    let cfg = acp_config(&b.sock, "claude").replace("# never main\n", "# never main\naccount = \"work\"\n");
+    let c = acp_ctx("acct-limit-silent", &cfg);
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    assert_eq!(run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]).0, 0);
+
+    let reset = c.now + 55 * 60;
+    let mut lim = acct("work", "at_limit");
+    lim["limited_until"] = json!(reset);
+    b.lock().accounts = vec![lim];
+    b.set("sendmeter-impl-12", |t| {
+        t["reported"] = json!({"state": "error", "note": "no response"});
+    });
+
+    let drive_fake = || {
+        acp_fake(&["echo", "claude-agent-acp"])
+            .pressure("1\n")
+            .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+            .reply("gh pr view issue-12", "")
+            .reply("git -C", "")
+    };
+
+    let before = b.all("send").len();
+    let starts_before = b.starts().len();
+    for mins in [5, 35, 50] {
+        let f = drive_fake();
+        let (code, out) = run(&at(&c, c.now + mins * 60), &b.cli(&f), &["drive"]);
+        assert_eq!(code, 0, "{out}");
+    }
+    let sent: Vec<_> = b
+        .all("send")
+        .into_iter()
+        .skip(before)
+        .filter(|p| p["name"] == "sendmeter-impl-12")
+        .collect();
+    assert!(sent.is_empty(), "must not nudge during account limit: {sent:?}");
+    assert_eq!(b.starts().len(), starts_before, "must not respawn during account limit");
+    let ev = drover::events::read(&c.state).unwrap();
+    let nh: Vec<_> = ev.iter().filter(|e| e.kind == "needs-human").collect();
+    assert!(nh.is_empty(), "must not escalate to LANE_SILENT: {nh:?}");
+    let nudged: Vec<_> = ev.iter().filter(|e| e.kind == "stall-nudged").collect();
+    assert!(nudged.is_empty(), "must not log stall-nudged: {nudged:?}");
+
+    b.lock().accounts = vec![acct("work", "ready")];
+    let after_before = b.all("send").len();
+    let starts_after_before = b.starts().len();
+    let f = drive_fake();
+    let (code, out) = run(&at(&c, reset), &b.cli(&f), &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    let recovered = b.all("send").len() > after_before || b.starts().len() > starts_after_before;
+    assert!(recovered, "lane must recover via nudge or respawn once reset passes");
+    let ev = drover::events::read(&c.state).unwrap();
+    let nh: Vec<_> = ev.iter().filter(|e| e.kind == "needs-human").collect();
+    assert!(nh.is_empty(), "recovery must not strand lane in needs-human: {nh:?}");
+}

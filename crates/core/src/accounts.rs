@@ -283,11 +283,22 @@ pub fn limited(mut all: Vec<proto::Account>, events: &[Event], now: u64) -> Vec<
     all
 }
 
-fn hit_on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (agent, sp): (&str, &Event), a: &Session) -> Result<Option<String>> {
+fn hit_on(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    all: &[proto::Account],
+    (agent, sp): (&str, &Event),
+    a: &Session,
+) -> Result<Option<String>> {
     let Some(n) = a.account.as_deref().or(sp.str("account")).filter(|n| *n != "auto") else {
         return Ok(None);
     };
-    crate::hosts::hold_limit(ctx, cfg, r, (sp, Some(n)), a.note.as_deref().unwrap_or_default())?;
+    let until = all
+        .iter()
+        .find(|x| x.provider == agent && x.name == n)
+        .and_then(|x| x.limited_until);
+    crate::hosts::hold_limit_at(ctx, cfg, r, (sp, Some(n)), a.note.as_deref().unwrap_or_default(), until)?;
     let at = format!("{agent}/{n}");
     Ok(limits(&working(&ctx.state)?, ctx.now).contains_key(&at).then_some(at))
 }
@@ -383,7 +394,7 @@ pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     };
     for a in crate::session::live_on(r)?
         .iter()
-        .filter(|a| a.signed_out() || a.limit_hit())
+        .filter(|a| a.signed_out() || a.limit_hit() || a.status() == Some(crate::session::Status::Limited))
     {
         let events = working(&ctx.state)?;
         let active = |s: &crate::events::IssueState| {
@@ -400,7 +411,11 @@ pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let (from, why) = if a.signed_out() {
             (saw(ctx, cfg, &all, &events, harness, a)?, "signed out")
         } else {
-            (hit_on(ctx, cfg, r, (harness, sp), a)?, "usage limit")
+            let hit = hit_on(ctx, cfg, r, &all, (harness, sp), a)?;
+            if !a.limit_hit() {
+                continue;
+            }
+            (hit, "usage limit")
         };
         let Some(from) = from else {
             continue;
@@ -504,8 +519,176 @@ pub fn alerts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<
             "signed-out"
         };
         let key = format!("account:{at}:{:?}:{}", h.why, tried.map_or(0, |e| e.ts));
-        let d = json!({"key": key, "account": at, "reason": h.line(r), "signin": h.signin()});
+        let mut d = json!({"key": key, "account": at, "reason": h.line(r), "signin": h.signin()});
+        if let Why::Limited(Some(until)) = h.why {
+            d.put("until", json!(until));
+        }
         Event::new(now, "drover", None, kind, d)
     };
     holds.into_iter().map(alert).chain(extra).collect()
+}
+
+thread_local! {
+    static PASS: std::cell::RefCell<Option<Vec<proto::Account>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct Scope(Option<Vec<proto::Account>>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        PASS.set(self.0.take());
+    }
+}
+
+pub(crate) fn scope(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Scope {
+    Scope(PASS.replace(ls(ctx, cfg, r)))
+}
+
+pub(crate) fn cached(ctx: &Ctx) -> Option<Vec<proto::Account>> {
+    if let Some(k) = crate::changes::known(ctx) {
+        return Some(k.accounts);
+    }
+    PASS.with_borrow(Clone::clone)
+}
+
+pub(crate) fn limit_hold(e: &anyhow::Error) -> bool {
+    let msg = format!("{e:#}");
+    msg.contains("LOGIN_NEEDED")
+        && (msg.contains("usage limit") || msg.contains("past the reserve") || msg.contains("paid extra usage"))
+}
+
+fn lane_provider(cfg: &Config, sp: &Event) -> Option<String> {
+    if let Some(h) = sp.str("harness").filter(|h| !h.is_empty()) {
+        return Some(h.to_string());
+    }
+    if let Some(a) = sp
+        .val("runs_on")
+        .get("agent")
+        .and_then(serde_json::Value::as_str)
+        .filter(|a| !a.is_empty())
+    {
+        return Some(crate::providers::of_agent(a).unwrap_or(a).to_string());
+    }
+    let role = sp.str("role").unwrap_or_default();
+    let r = cfg.fleet.get(&sp.fleet)?.role.get(role)?;
+    if !r.harness.is_empty() {
+        return Some(r.harness.clone());
+    }
+    r.agent
+        .as_deref()
+        .map(|a| crate::providers::of_agent(a).unwrap_or(a).to_string())
+}
+
+fn lane_account(cfg: &Config, sp: &Event, session: Option<&Session>) -> Option<(String, Account)> {
+    let provider = lane_provider(cfg, sp)?;
+    let named = session
+        .and_then(|s| s.account.as_deref())
+        .or_else(|| sp.str("account"))
+        .filter(|n| !n.is_empty() && *n != "auto");
+    let acct = match named {
+        Some(n) => Account::Named(n.to_string()),
+        None => cfg.account(&sp.fleet, sp.str("role").unwrap_or_default()),
+    };
+    Some((provider, acct))
+}
+
+pub(crate) fn lane_limited(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: Option<&dyn Runner>,
+    events: &[Event],
+    sp: &Event,
+    session: Option<&Session>,
+) -> bool {
+    let Some((provider, acct)) = lane_account(cfg, sp, session) else {
+        return false;
+    };
+    let all = cached(ctx).or_else(|| r.and_then(|r| ls(ctx, cfg, r)));
+    if let Some(all) = all {
+        let all = limited(all, events, ctx.now);
+        match &acct {
+            Account::Named(n) => {
+                if let Some(x) = all.iter().find(|x| x.provider == provider && x.name == *n) {
+                    let at_limit = x
+                        .flow
+                        .as_ref()
+                        .is_some_and(|f| matches!(f.state, AccountFlow::AtLimit | AccountFlow::Switched));
+                    return at_limit && x.limited_until.is_none_or(|u| ctx.now < u);
+                }
+            }
+            Account::Auto => {
+                return matches!(of(&all, &provider, &Account::Auto).map(|h| h.why), Some(Why::Limited(u)) if u.is_none_or(|t| ctx.now < t));
+            }
+        }
+    }
+    let since = crate::hosts::held_since(events);
+    let key = match &acct {
+        Account::Named(n) => Some(format!("{provider}/{n}")),
+        Account::Auto => None,
+    };
+    let agent = sp.str("agent");
+    events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "usage-limit" && e.ts >= since)
+        .filter(|e| {
+            key.as_deref().is_some_and(|k| e.str("account") == Some(k))
+                || (e.ts >= sp.ts && agent.is_some_and(|a| e.str("agent") == Some(a)))
+        })
+        .any(|e| e.val("until").as_u64().is_some_and(|u| u > ctx.now))
+}
+
+pub(crate) fn lane_is_limited(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: Option<&dyn Runner>,
+    events: &[Event],
+    agents: &[Session],
+    lane: &str,
+) -> bool {
+    let Some(sp) = last_spawn(events, lane) else {
+        return false;
+    };
+    let session = agents.iter().find(|a| a.name == lane);
+    lane_limited(ctx, cfg, r, events, sp, session)
+}
+
+pub(crate) fn lane_reset(
+    ctx: &Ctx,
+    cfg: &Config,
+    events: &[Event],
+    sp: &Event,
+    session: Option<&Session>,
+) -> Option<u64> {
+    let (provider, acct) = lane_account(cfg, sp, session)?;
+    if let Some(all) = cached(ctx) {
+        let from_shed = match &acct {
+            Account::Named(n) => all
+                .iter()
+                .find(|x| x.provider == provider && x.name == *n)
+                .and_then(|x| x.limited_until),
+            Account::Auto => of(&all, &provider, &Account::Auto).and_then(|h| match h.why {
+                Why::Limited(u) => u,
+                _ => None,
+            }),
+        };
+        if let Some(u) = from_shed.filter(|u| *u >= sp.ts) {
+            return Some(u);
+        }
+    }
+    let since = crate::hosts::held_since(events);
+    let key = match &acct {
+        Account::Named(n) => Some(format!("{provider}/{n}")),
+        Account::Auto => None,
+    };
+    let agent = sp.str("agent");
+    events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "usage-limit" && e.ts >= since)
+        .filter(|e| {
+            key.as_deref().is_some_and(|k| e.str("account") == Some(k))
+                || (e.ts >= sp.ts && agent.is_some_and(|a| e.str("agent") == Some(a)))
+        })
+        .find_map(|e| e.val("until").as_u64().filter(|u| *u >= sp.ts))
 }

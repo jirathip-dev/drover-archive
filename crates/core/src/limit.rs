@@ -56,6 +56,18 @@ pub fn wait(ctx: &Ctx, r: &dyn Runner, (fleet, n): (&str, u64), by: &str) -> Res
 }
 
 pub(crate) fn reset_at(r: &dyn Runner, note: &str, now: u64) -> Option<u64> {
+    let z = crate::usage::date(r, now, "+%z").parse::<i64>().unwrap_or(0);
+    let off = z / 100 * 3600 + z % 100 * 60;
+    parse_reset(note, now, off)
+}
+
+pub(crate) fn parse_reset(note: &str, anchor: u64, off_secs: i64) -> Option<u64> {
+    if let Some(ts) = parse_iso_note(note) {
+        return Some(ts);
+    }
+    if let Some(delta) = parse_relative(note) {
+        return Some(anchor.saturating_add(delta));
+    }
     let s = note
         .to_lowercase()
         .replace([',', '(', ')', '.'], " ")
@@ -74,13 +86,131 @@ pub(crate) fn reset_at(r: &dyn Runner, note: &str, now: u64) -> Option<u64> {
         let m = u64::try_from(months.split(' ').position(|x| mon.starts_with(x))?).ok()? + 1;
         Some((m, day.parse::<u64>().ok()?))
     });
-    let z = crate::usage::date(r, now, "+%z").parse::<i64>().unwrap_or(0);
-    let off = z / 100 * 3600 + z % 100 * 60;
-    let today = now.saturating_add_signed(off) / 86400;
+    let off = if words.iter().any(|w| matches!(*w, "utc" | "gmt")) {
+        0
+    } else {
+        off_secs
+    };
+    let today = anchor.saturating_add_signed(off) / 86400;
     (today..today + 400)
         .filter(|&d| date.is_none_or(|md| md == crate::access::civil_month_day(d)))
         .map(|d| (d * 86400 + secs).saturating_add_signed(-off))
-        .find(|&t| t > now)
+        .find(|&t| t > anchor)
+}
+
+fn parse_iso_note(note: &str) -> Option<u64> {
+    note.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '"' | '\''))
+        .find_map(parse_iso)
+}
+
+fn parse_iso(tok: &str) -> Option<u64> {
+    let tok = tok.trim_end_matches('.');
+    let (date, rest) = tok.split_once('T').or_else(|| tok.split_once('t'))?;
+    let mut dp = date.split('-');
+    let (y, m, d) = (
+        dp.next()?.parse::<i64>().ok()?,
+        dp.next()?.parse::<i64>().ok()?,
+        dp.next()?.parse::<i64>().ok()?,
+    );
+    if dp.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let (time, off) = if let Some(t) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
+        (t, 0_i64)
+    } else if let Some((t, o)) = rest.rsplit_once('+') {
+        (t, parse_tz(o)?)
+    } else if let Some((t, o)) = rest.rsplit_once('-') {
+        (t, -parse_tz(o)?)
+    } else {
+        return None;
+    };
+    let time = time.split('.').next().unwrap_or(time);
+    let mut tp = time.split(':');
+    let (hh, mm, ss) = (
+        tp.next()?.parse::<u64>().ok()?,
+        tp.next()?.parse::<u64>().ok()?,
+        tp.next().unwrap_or("0").parse::<u64>().ok()?,
+    );
+    if tp.next().is_some() || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let days = days_from_civil(y, m, d)?;
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(hh * 3600 + mm * 60 + ss)?
+        .checked_add_signed(-off)?;
+    Some(secs)
+}
+
+fn parse_tz(s: &str) -> Option<i64> {
+    let (h, m) = s.split_once(':')?;
+    let (hh, mm) = (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?);
+    (hh <= 23 && mm <= 59).then_some(hh * 3600 + mm * 60)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> Option<u64> {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    u64::try_from(era * 146_097 + doe - 719_468).ok()
+}
+
+fn parse_relative(note: &str) -> Option<u64> {
+    let lower = note.to_lowercase().replace([',', '(', ')', ';', '.'], " ");
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    for (i, w) in words.iter().enumerate() {
+        let Some((secs, parts)) = parse_dur_token(w) else {
+            continue;
+        };
+        let cued = i > 0
+            && words
+                .get(i - 1)
+                .is_some_and(|p| matches!(*p, "in" | "after" | "resets" | "reset" | "wait" | "again"));
+        if parts >= 2 || cued {
+            let mut total = secs;
+            for next in words.iter().skip(i + 1) {
+                if let Some((more, _)) = parse_dur_token(next) {
+                    total = total.saturating_add(more);
+                } else {
+                    break;
+                }
+            }
+            if total > 0 {
+                return Some(total);
+            }
+        }
+    }
+    None
+}
+
+fn parse_dur_token(tok: &str) -> Option<(u64, usize)> {
+    let mut num: u64 = 0;
+    let mut has_digit = false;
+    let mut total: u64 = 0;
+    let mut parts: usize = 0;
+    for ch in tok.chars() {
+        if let Some(d) = ch.to_digit(10) {
+            num = num.checked_mul(10)?.checked_add(u64::from(d))?;
+            has_digit = true;
+        } else if has_digit {
+            let mult = match ch {
+                'h' => 3600,
+                'm' => 60,
+                's' => 1,
+                _ => return None,
+            };
+            total = total.checked_add(num.checked_mul(mult)?)?;
+            num = 0;
+            has_digit = false;
+            parts += 1;
+        } else {
+            return None;
+        }
+    }
+    (!has_digit && parts > 0).then_some((total, parts))
 }
 
 /// Who picked: `by`, or in an orchestrator's thread the owner's `line` there since the lane went rate-limited.

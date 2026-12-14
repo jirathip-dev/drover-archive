@@ -1624,10 +1624,14 @@ fn since(events: &[Event], id: &str, seq: u64, flag: &str) -> bool {
     })
 }
 
-fn pending<'a>(events: &'a [Event], id: &str) -> Option<&'a Event> {
+pub(crate) fn pending<'a>(events: &'a [Event], id: &str) -> Option<&'a Event> {
     let h = of(events, id).rfind(|e| e.kind == "thread-msg" && e.data.get("held").is_some())?;
     let sent = of(events, id).any(|e| e.seq > h.seq && e.kind == "thread-continued");
     (!sent && !since(events, id, h.seq, "held")).then_some(h)
+}
+
+fn kept_msg(e: &Event) -> bool {
+    human(e) || (e.kind == "thread-msg" && (e.str("lane_ask").is_some() || !e.val("needs_human").is_null()))
 }
 
 fn held(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, events: &[Event], a: Option<&Session>) -> Result<()> {
@@ -1643,7 +1647,7 @@ fn held(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, events: &[Event], a:
 fn hold_row(ctx: &Ctx, cfg: &Config, t: &Event, events: &[Event], mut d: Value) -> Result<()> {
     let id = t.str("thread").unwrap_or_default();
     let Some(m) = of(events, id)
-        .rfind(|e| human(e))
+        .rfind(|e| kept_msg(e))
         .filter(|m| !since(events, id, m.seq, "held"))
     else {
         return Ok(());
@@ -1768,7 +1772,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
                     .collect(),
             });
             let sent = deliver(ctx, cfg, r, t, &line).is_ok();
-            if sent && kept.is_some() {
+            if sent && kept.is_some_and(human) {
                 log(ctx, cfg, t, "system", ("your kept message is sent", &[]))?;
             }
             let d = json!({"thread": id, "held": h.seq, "sent": sent});
