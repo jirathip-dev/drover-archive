@@ -28,18 +28,22 @@ impl<'a> Call<'a> {
 
     /// A GET's JSON reply.
     pub fn get(&self, path: &str) -> Result<Value> {
-        let text = self.text(path)?;
+        let text = self.call("GET", path, None, &[])?;
         serde_json::from_str(&text).with_context(|| format!("{} {path}: not JSON", self.prog()))
     }
 
-    /// A GET's raw reply (a job's log).
+    /// A GET's raw reply (a job's log), its terminal escape sequences stripped.
     pub fn text(&self, path: &str) -> Result<String> {
-        self.call("GET", path, None)
+        let raw: &[&str] = match self.project.host {
+            Host::Github => &["--allow-escape-sequences"],
+            Host::Gitlab | Host::Azure => &[],
+        };
+        Ok(plain(&self.call("GET", path, None, raw)?))
     }
 
     /// A POST or PATCH, with its JSON body when set.
     pub fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<()> {
-        self.call(method, path, body).map(drop)
+        self.call(method, path, body, &[]).map(drop)
     }
 
     pub(crate) fn run_for(&self, args: &[String], wait: Duration) -> Result<crate::runner::Out> {
@@ -71,7 +75,7 @@ impl<'a> Call<'a> {
         }
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<String> {
+    fn call(&self, method: &str, path: &str, body: Option<&Value>, flags: &[&str]) -> Result<String> {
         let mut a: Vec<String> = match self.project.host {
             Host::Gitlab | Host::Github => argv(&["api"]),
             Host::Azure => argv(&["rest", "--resource", AZURE_RESOURCE, "--url"]),
@@ -80,6 +84,7 @@ impl<'a> Call<'a> {
             a.splice(1..1, argv(&["--method", method]));
         }
         a.push(path.to_string());
+        a.extend(argv(flags));
         let stdin_body = match (self.project.host, body) {
             (Host::Azure, Some(b)) => {
                 a.extend(argv(&["--body", &b.to_string()]));
@@ -112,6 +117,37 @@ impl<'a> Call<'a> {
         }
         Ok(o.stdout)
     }
+}
+
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                let mut esc = false;
+                for c in chars.by_ref() {
+                    if c == '\u{7}' || (esc && c == '\\') {
+                        break;
+                    }
+                    esc = c == '\u{1b}';
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The string at JSON pointer `ptr` (a number as its digits), else empty.

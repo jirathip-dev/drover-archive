@@ -976,3 +976,63 @@ fn mirror_ci_labels_a_green_sha_as_the_last_green_run_seen() {
     );
     assert!(out.contains(&row), "{out}");
 }
+
+const ESCAPES_REFUSED: &str =
+    "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway";
+
+fn refused(prefix: &str) -> (String, drover::runner::Out) {
+    let out = drover::runner::Out {
+        code: 1,
+        stdout: String::new(),
+        stderr: ESCAPES_REFUSED.into(),
+    };
+    (prefix.into(), out)
+}
+
+#[test]
+fn a_github_job_log_is_read_past_gh_escape_refusal_with_its_escapes_stripped() {
+    let path = "repos/owner/app/actions/jobs/7/logs";
+    let raw = "\u{1b}[36;1mStep 1\u{1b}[0m\nerror: \u{1b}]8;;https://x\u{7}boom\u{1b}]8;;\u{1b}\\ here\u{1b}c\n";
+    let mut f = Fake::default().reply(&format!("gh api {path} --allow-escape-sequences"), raw);
+    f.replies.push(refused(&format!("gh api {path}")));
+    let project = drover::ci::host::project(Host::Github.url()).unwrap();
+    let log = drover::ci::Call::new(&f, project, None).text(path).unwrap();
+    assert_eq!(log, "Step 1\nerror: boom here\n");
+    assert!(!log.contains('\u{1b}'), "{log:?}");
+}
+
+#[test]
+fn a_job_log_that_cannot_be_read_still_logs_the_run_and_the_nightly_after_it() {
+    let h = Host::Github;
+    let c = nightly_world("unread", h);
+    let mut runs: Value = serde_json::from_str(&h.runs(&[(101, St::Red)])).unwrap();
+    let night: Value = serde_json::from_str(&scheduled(h, &[(102, St::Green)])).unwrap();
+    runs["workflow_runs"]
+        .as_array_mut()
+        .unwrap()
+        .extend(night["workflow_runs"].as_array().unwrap().iter().cloned());
+    let mut f = Fake::default();
+    f.replies.push(refused("gh api repos/owner/app/actions/jobs/1011/logs"));
+    let f = f
+        .reply(&h.runs_line("staging"), &runs.to_string())
+        .reply(&h.runs_line("main"), h.empty())
+        .reply(&h.jobs_line(101), &h.jobs(101, 1, St::Red))
+        .reply(&h.jobs_line(102), &h.jobs(102, 1, St::Green))
+        .reply(h.rerun_line(), "{}");
+    let (code, out) = run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("ci: not read:"), "{out}");
+    assert!(
+        out.contains("unknown (log not read: gh GET repos/owner/app/actions/jobs/1011/logs"),
+        "{out}"
+    );
+    let ids: Vec<Value> = kinds(&c, "watch-run").iter().map(|e| e.val("run").clone()).collect();
+    assert_eq!(ids, vec![json!(101), json!(102)]);
+    assert_eq!(f.count(h.rerun_line()), 1, "{:?}", f.calls.borrow());
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let events = read(&c.state).unwrap();
+    assert_eq!(
+        drover::ci::nightly_standing(&events, "sendmeter", cfg.fleet("sendmeter").unwrap()),
+        Ok(())
+    );
+}

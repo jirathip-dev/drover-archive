@@ -18,6 +18,15 @@ impl Cause {
         }
     }
 
+    /// A red job whose log could not be read: its cause is unknown, `err` says why.
+    pub fn unread(step: Option<String>, err: &str) -> Cause {
+        Cause::Code {
+            step,
+            first_error: format!("unknown (log not read: {err})"),
+            tail: String::new(),
+        }
+    }
+
     /// The first error, or the infrastructure's reason.
     pub fn why(&self) -> &str {
         match self {

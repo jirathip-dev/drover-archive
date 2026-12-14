@@ -312,10 +312,11 @@ fn one(
             job,
             newer_running,
         };
-        let cause = match job.filter(|_| episode::fresh(&ep, &sight)) {
-            Some(j) => Some(ci.adapter.cause(&ci.call, j)?),
-            None => None,
-        };
+        let cause = job.filter(|_| episode::fresh(&ep, &sight)).map(|j| {
+            ci.adapter
+                .cause(&ci.call, j)
+                .unwrap_or_else(|e| Cause::unread(j.step.clone(), &crate::lanes::mask(&format!("{e:#}"))))
+        });
         for e in episode::step(&ep, &sight, cause.as_ref(), ctx.now, (&cfg.limits, w.rerun_first)) {
             let e = match (e, standing) {
                 (episode::Effect::File(c), Some(n)) => episode::Effect::Add(n, c),
