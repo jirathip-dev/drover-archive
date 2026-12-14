@@ -320,10 +320,16 @@ impl Checkout {
         let mise = |l: &&str| l.contains("mise") && l.contains("not trusted");
         let never = |l: &&str| l.contains("could not execute process") && l.contains("(never executed)");
         let disk = |l: &&str| l.contains("No space left on device") || l.contains("(os error 28)");
+        let signal = |l: &&str| {
+            ["Terminated: 15", "signal: 15", "Killed: 9"]
+                .iter()
+                .any(|s| l.contains(s))
+        };
         let line = text
             .lines()
             .find(mise)
             .or_else(|| text.lines().find(disk))
+            .or_else(|| text.lines().find(signal))
             .or_else(|| {
                 text.contains("(os error 2)")
                     .then(|| text.lines().find(never))

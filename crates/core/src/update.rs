@@ -495,13 +495,11 @@ fn serve_port(exe: &str, args: &[&str]) -> Option<u16> {
         let name = Path::new(a).file_name().and_then(|n| n.to_str()).unwrap_or(a);
         name.starts_with("drover") || Path::new(exe).file_name().and_then(|n| n.to_str()) == Some(name)
     };
-    let bin = |a: &str| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("drover-serve");
-    let at = args.iter().position(|a| bin(a)).map(|i| i + 1);
-    let at = at.or_else(|| {
-        args.windows(2)
-            .position(|p| matches!(p, [d, "serve"] if ours(d)))
-            .map(|i| i + 2)
-    })?;
+    let at = match args {
+        [p, ..] if Path::new(p).file_name().and_then(|n| n.to_str()) == Some("drover-serve") => 1,
+        [d, "serve", ..] if ours(d) => 2,
+        _ => return None,
+    };
     let rest = args.get(at..)?;
     if rest.first().is_some_and(|a| !a.starts_with('-')) || rest.contains(&"--export") {
         return None;
@@ -646,5 +644,8 @@ mod tests {
         assert_eq!(port("drover serve --export /x"), None);
         assert_eq!(port("vim serve --addr 1:2"), None);
         assert_eq!(port("drover check"), None);
+        assert_eq!(port("cargo build --release --locked -p drover-serve --lib"), None);
+        assert_eq!(port("cargo test -p drover-serve"), None);
+        assert_eq!(port("drover forge run drover abc -- drover serve"), None);
     }
 }

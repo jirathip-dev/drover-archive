@@ -749,6 +749,50 @@ fn check_stops_every_serve_on_a_port_but_the_control_socket_owner_and_logs_serve
 }
 
 #[test]
+fn check_never_stops_a_build_or_test_that_only_names_drover_serve_but_stops_a_second_real_one() {
+    let c = ctx(&tmpdir("ho-cargo"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let sock = drover::update::serve_sock(&c, 7777);
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let owner = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+        writeln!(s, "pid 9001").unwrap();
+    });
+    let ps = "9001 /opt/bin/drover-serve --addr 127.0.0.1:7777\n\
+              9002 cargo build --release --locked -p drover-serve --lib\n\
+              9003 cargo test -p drover-serve\n\
+              9004 /opt/bin/drover forge run drover abc -- cargo test -p drover-serve --test x\n\
+              9005 cargo build --release --locked -p drover-serve --bin drover-serve\n\
+              9006 /opt/target/release/drover-serve\n";
+    let f = Fake::default().reply("ps -Ao pid=,args=", ps);
+    let (code, out) = run(&c, &f, &["check"]);
+    owner.join().unwrap();
+    assert_eq!(code, 0, "{out}");
+    let stopped: Vec<_> = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "serve-extra-stopped")
+        .cloned()
+        .collect();
+    assert_eq!(stopped.len(), 1, "{stopped:?}");
+    assert_eq!(stopped[0].data["kept"], json!(9001), "{stopped:?}");
+    assert_eq!(
+        stopped[0].data["pids"],
+        json!([9006]),
+        "only the second real serve: {stopped:?}"
+    );
+    for p in 9002..=9005 {
+        assert!(
+            !f.called(&format!("kill -TERM {p}")),
+            "{p} is a build or test, not a serve"
+        );
+    }
+    assert!(f.called("kill -TERM 9006"), "the second real serve gets SIGTERM");
+}
+
+#[test]
 fn check_counts_a_serve_without_addr_or_under_another_name_and_kills_one_that_ignores_term() {
     let c = ctx(
         &tmpdir("ho-term-kill"),

@@ -65,3 +65,46 @@ fn a_mise_not_trusted_refusal_is_an_infra_try_held_after_three_and_never_red() {
     }
     held_never_red(&w, &r, &head);
 }
+
+#[test]
+fn a_part_killed_by_a_signal_is_an_infra_try_held_after_three_and_never_red() {
+    for (n, line) in [
+        "sh: line 1: 37523 Terminated: 15          cargo build --release --locked -p drover-serve --lib",
+        "error: process didn't exit successfully: `rustc` (signal: 15, SIGTERM: termination signal)",
+        "sh: line 1: 4242 Killed: 9               cargo test -p drover-serve",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let w = world(&format!("checks-signal{n}"), "");
+        let fake = Fake::default();
+        let r = Host::new(&fake);
+        let head = opened(&w, &r, (&format!("echo '{line}'"), 1));
+        assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+        for want in [
+            "queued again, an infra try",
+            "queued again, an infra try",
+            "held after 3 infra tries",
+        ] {
+            let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+            assert_eq!(code, 0, "{out}");
+            assert!(out.contains(want), "{line}: {want}: {out}");
+            assert_ne!(row(&w, &head).unwrap().state, "failure", "{line}: {out}");
+        }
+        held_never_red(&w, &r, &head);
+    }
+}
+
+#[test]
+fn a_part_that_fails_on_a_compile_error_is_still_red() {
+    let w = world("checks-compile-red", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let say = "echo 'error[E0425]: cannot find value `x` in this scope'";
+    let head = opened(&w, &r, (say, 101));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (_, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert!(out.contains("failure (exit 101)"), "{out}");
+    assert!(!out.contains("infra try"), "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "failure", "{out}");
+}
