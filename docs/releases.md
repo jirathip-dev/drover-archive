@@ -376,13 +376,18 @@ the host CLI's own login.
 - `drover merge` writes its evidence comment but leaves a watch's issue open; the issue closes when the job is green
   on every branch it was red on. A red at a sha holding the merged fix sends the issue back to a fix round
   (`watch-refix`); a second one is `STUCK`. A red past `base_red_hours` is one `watch-red-long` alert.
+- A watch's view of a job only moves forward (#3042): it never acts on a run older than, or the same run and attempt
+  as, the newest one it handled; closing the issue by hand ends the episode but keeps that mark. A job red with an
+  open issue under the other watch on the same mirror adds to that issue, never files a second.
 
-`drover mirror ci <fleet> [--json]` lists each watched job's state from the log, with no CI call.
+`drover mirror ci <fleet> [--json]` lists each watched job's state from the log, with no CI call; a green job shows
+the last green run seen on each branch.
 
 ### The nightly watch (#2785)
 
 A fleet with `local_nightly = false` runs its heavy nightly gates on a mirror's CI. The same step reads that mirror's
-newest ended scheduled run on the integration branch:
+newest ended scheduled run on the integration branch. On Azure a pipeline with any scheduled build is the nightly
+watch's alone, whoever queued the build (#3042); the release watch skips it:
 
 - A first red night (a code red) is one line in the repo's desk thread with the run link, the red job and the PRs
   since the last green night; nothing is filed or rerun, and no start is held. An infrastructure red is rerun as above.

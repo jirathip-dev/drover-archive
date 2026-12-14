@@ -69,7 +69,7 @@ fn at(e: &Event) -> Option<(u64, u32)> {
 impl Episode {
     fn fold(&mut self, e: &Event) {
         let branch = e.str("branch").unwrap_or_default().to_string();
-        let last = at(e).or(self.last);
+        let last = at(e).max(self.last);
         match e.kind.as_str() {
             "watch-rerun" => {
                 let before = match self.phase {
@@ -108,7 +108,7 @@ impl Episode {
         self.last = last;
     }
 
-    /// Every job's episode under `key`, an issue closed by hand ending its own.
+    /// Every job's episode under `key`, an issue closed by hand ending its own but keeping the newest run it handled.
     pub fn read(log: &Log, key: Key) -> BTreeMap<String, Episode> {
         let mut all: BTreeMap<String, Episode> = BTreeMap::new();
         for e in of_kind(log, &KINDS).into_iter().filter(|e| key.owns(e)) {
@@ -137,6 +137,7 @@ impl Episode {
                 if closed {
                     *ep = Episode {
                         green: std::mem::take(&mut ep.green),
+                        last: ep.last,
                         ..Episode::default()
                     };
                 }
@@ -173,6 +174,11 @@ impl Seen<'_> {
         (self.run.id, self.job.map_or(0, |j| j.attempt))
     }
 
+    /// Whether this sight's run is older than the newest run `ep` handled.
+    pub fn behind(&self, ep: &Episode) -> bool {
+        ep.last.is_some_and(|(run, _)| self.run.id < run)
+    }
+
     /// Whether the job is red here.
     pub fn red(&self) -> bool {
         self.job.is_some_and(|j| j.end == JobEnd::Red)
@@ -186,12 +192,10 @@ impl Seen<'_> {
 
 /// Whether a red sight is new to `ep` and needs its cause read.
 pub fn fresh(ep: &Episode, seen: &Seen) -> bool {
-    let older = matches!(ep.phase, Phase::Rerun { run, .. } if seen.run.id < run);
-    seen.red() && ep.last != Some(seen.at()) && !older
+    seen.red() && ep.last.is_none_or(|l| seen.at() > l)
 }
 
 fn red(ep: &Episode, seen: &Seen, c: &Cause, (l, rerun_first): (&Limits, bool)) -> Vec<Effect> {
-    let (run, attempt) = seen.at();
     let first = |c: &Cause| match c {
         Cause::Code { .. } if !rerun_first => Effect::Strike(c.clone()),
         _ => Effect::Rerun(c.clone()),
@@ -200,12 +204,6 @@ fn red(ep: &Episode, seen: &Seen, c: &Cause, (l, rerun_first): (&Limits, bool)) 
         (Phase::Green | Phase::Strike, _) if seen.newer_running => vec![],
         (Phase::Down, _) if seen.newer_running => vec![Effect::Up],
         (Phase::Down, _) => vec![Effect::Up, first(c)],
-        (
-            Phase::Rerun {
-                run: r0, attempt: a0, ..
-            },
-            _,
-        ) if run < *r0 || run == *r0 && attempt <= *a0 => vec![],
         (Phase::Rerun { infra, .. }, Cause::Infra(w)) if u64::from(*infra) >= l.check_infra_tries => {
             vec![Effect::Down(w.clone())]
         }
@@ -227,7 +225,8 @@ pub fn step(
     (l, rerun_first): (&Limits, bool),
 ) -> Vec<Effect> {
     let mut out = match &ep.phase {
-        Phase::Rerun { run, .. } if seen.green() && seen.run.id >= *run => vec![Effect::Flake],
+        _ if seen.behind(ep) => vec![],
+        Phase::Rerun { .. } if seen.green() => vec![Effect::Flake],
         Phase::Down if seen.green() => vec![Effect::Up],
         Phase::Red { issue, .. } if seen.green() && ep.reds.iter().all(|b| *b == seen.run.branch) => {
             vec![Effect::Close(*issue)]
@@ -465,5 +464,44 @@ mod tests {
         };
         assert_eq!(night(&struck, 7, &c), vec![]);
         assert_eq!(night(&struck, 8, &c), vec![Effect::File(c)]);
+    }
+
+    #[test]
+    fn a_red_run_behind_the_newest_handled_run_has_no_effect_in_any_phase() {
+        let (c, infra) = (code(), Cause::Infra("runner system failure".into()));
+        let phases = [
+            Phase::Green,
+            Phase::Strike,
+            Phase::Rerun {
+                run: 9,
+                attempt: 1,
+                infra: 0,
+            },
+            Phase::Red {
+                issue: 9,
+                since: 0,
+                long: true,
+            },
+            Phase::Down,
+        ];
+        for phase in phases {
+            let ep = Episode {
+                phase: phase.clone(),
+                last: Some((9, 1)),
+                reds: ["staging".to_string()].into(),
+                ..Episode::default()
+            };
+            for (id, attempt) in [(7, 1), (7, 3), (9, 1)] {
+                for cause in [&c, &infra] {
+                    let (r, j) = (run(id, RunEnd::Red), job(id, attempt, JobEnd::Red));
+                    assert_eq!(sight(&ep, &r, &j, Some(cause)), vec![], "{phase:?} {id}/{attempt}");
+                }
+            }
+            assert_eq!(
+                sight(&ep, &run(8, RunEnd::Green), &job(8, 1, JobEnd::Green), None),
+                vec![],
+                "{phase:?}"
+            );
+        }
     }
 }

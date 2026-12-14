@@ -2,8 +2,9 @@ use super::call::{list, str_at, u64_at, Call};
 use super::{Adapter, Job, JobEnd, Run, RunEnd, Trigger};
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
-/// Azure DevOps: a repo's builds by `branchName` and `reason`, a build's timeline `Job` records, a log, and a stage retry.
+/// Azure DevOps: a repo's builds by `branchName` (a pipeline with any scheduled build is the nightly watch's, whoever queued the build), a build's timeline `Job` records, a log, and a stage retry.
 pub struct Azure;
 
 const API: &str = "api-version=7.1";
@@ -57,10 +58,21 @@ impl Adapter for Azure {
             "{base}/build/builds?branchName=refs/heads/{branch}&queryOrder=queueTimeDescending&$top={top}&{API}"
         );
         let all = c.get(&url)?;
+        let sched = c.get(&format!(
+            "{base}/build/builds?reasonFilter=schedule&queryOrder=queueTimeDescending&$top={top}&{API}"
+        ))?;
+        let mine = |b: &&Value| str_at(b, "/repository/name") == repo;
+        let nightly: BTreeSet<u64> = list(&sched, "/value")
+            .iter()
+            .chain(list(&all, "/value"))
+            .filter(mine)
+            .filter(|b| str_at(b, "/reason") == "schedule")
+            .map(|b| u64_at(b, "/definition/id"))
+            .collect();
         Ok(list(&all, "/value")
             .iter()
-            .filter(|b| str_at(b, "/repository/name") == repo)
-            .filter(|b| (str_at(b, "/reason") == "schedule") == (t == Trigger::Schedule))
+            .filter(mine)
+            .filter(|b| nightly.contains(&u64_at(b, "/definition/id")) == (t == Trigger::Schedule))
             .map(|b| Run {
                 id: u64_at(b, "/id"),
                 pipeline: str_at(b, "/definition/name"),

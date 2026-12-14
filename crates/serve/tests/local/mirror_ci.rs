@@ -3,6 +3,7 @@ use drover::events::{append, read, Event};
 use serde_json::{json, Value};
 
 const AZ: &str = "az rest --resource 499b84ac-1321-427f-aa17-267ca6975798 --url https://dev.azure.com/org/proj/_apis";
+const SCHEDULED: &str = "az rest --resource 499b84ac-1321-427f-aa17-267ca6975798 --url https://dev.azure.com/org/proj/_apis/build/builds?reasonFilter=schedule&";
 const ISSUE: u64 = 2861;
 const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/2861\n";
 
@@ -263,7 +264,8 @@ fn fake(h: Host, p: &Poll) -> Fake {
 fn fake_of(h: Host, p: &Poll, runs: &str) -> Fake {
     let mut f = Fake::default()
         .reply(&h.runs_line("staging"), runs)
-        .reply(&h.runs_line("main"), h.empty());
+        .reply(&h.runs_line("main"), h.empty())
+        .reply(SCHEDULED, runs);
     for &(run, attempt, st) in &p.jobs {
         f = f.reply(&h.jobs_line(run), &h.jobs(run, attempt, st));
     }
@@ -872,4 +874,105 @@ fn mirror_watch_polls_dispatched_release_tag_respecting_watch_filter() {
     let (code, out) = run(&c_off, &f_off, &["mirror", "watch", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
     assert!(f_off.calls.borrow().is_empty());
+}
+
+fn close_issue(c: &drover::Ctx) {
+    append(
+        &c.state,
+        &Event::new(c.now, "sendmeter", Some(ISSUE), "closed", json!({})),
+    )
+    .unwrap();
+}
+
+#[test]
+fn closing_a_red_jobs_issue_never_makes_its_old_red_run_new_again() {
+    for h in HOSTS {
+        let c = nightly_world("rewind", h);
+        night(&c, h, (100, St::Green));
+        night(&c, h, (101, St::Red));
+        night(&c, h, (102, St::Red));
+        assert_eq!(kinds(&c, "watch-red").len(), 2);
+        close_issue(&c);
+        let (desk_before, red_before) = (kinds(&c, "thread-msg").len(), kinds(&c, "watch-red").len());
+        let f = night(&c, h, (102, St::Red));
+        assert!(!f.called(h.rerun_line()), "{:?}", f.calls.borrow());
+        assert_eq!(filed(&f), Vec::<String>::new());
+        assert_eq!(
+            kinds(&c, "thread-msg").len(),
+            desk_before,
+            "{:?}",
+            kinds(&c, "thread-msg")
+        );
+        assert_eq!(kinds(&c, "watch-red").len(), red_before);
+
+        let c = world("rewind", h);
+        file_one(&c, h);
+        close_issue(&c);
+        let f = watch(&c, h, &poll(&[(101, St::Red)], &[(101, 2, St::Red)]));
+        assert!(!f.called(h.rerun_line()), "{:?}", f.calls.borrow());
+        assert_eq!(filed(&f), Vec::<String>::new());
+        assert!(kinds(&c, "watch-rerun").len() == 1, "{:?}", kinds(&c, "watch-rerun"));
+    }
+}
+
+#[test]
+fn an_azure_build_queued_by_hand_of_a_scheduled_pipeline_is_the_nightly_watchs_alone() {
+    let h = Host::Azure;
+    let c = nightly_world("by-hand", h);
+    let by_hand = h
+        .runs(&[(101, St::Red)])
+        .replace(r#""reason":"individualCI""#, r#""reason":"manual""#);
+    let f = Fake::default()
+        .reply(&h.runs_line("staging"), &by_hand)
+        .reply(&h.runs_line("main"), h.empty())
+        .reply(SCHEDULED, &scheduled(h, &[(100, St::Green)]))
+        .reply(&h.jobs_line(101), &h.jobs(101, 1, St::Red))
+        .reply(h.log_line(), &log_text());
+    let (code, out) = run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let runs = kinds(&c, "watch-run");
+    let watches: Vec<_> = runs.iter().map(|e| (e.str("watch"), e.val("run").as_u64())).collect();
+    assert_eq!(watches, vec![(Some("nightly"), Some(101))]);
+    let red = kinds(&c, "watch-red");
+    assert_eq!((red.len(), red[0].str("watch")), (1, Some("nightly")), "{red:?}");
+    assert!(kinds(&c, "watch-rerun").is_empty(), "the release watch never reads it");
+}
+
+#[test]
+fn a_red_job_holding_an_issue_from_one_watch_gets_no_second_issue_from_another() {
+    for h in HOSTS {
+        let c = nightly_world("one-issue", h);
+        night(&c, h, (100, St::Green));
+        let d = json!({"watch": "release", "mirror": "ci", "branch": "staging", "run": 99, "attempt": 2,
+            "sha": sha(99), "url": "u", "job": h.job()});
+        append(
+            &c.state,
+            &Event::new(c.now, "sendmeter", Some(ISSUE), "watch-red", d).passive(),
+        )
+        .unwrap();
+        night(&c, h, (101, St::Red));
+        let f = night(&c, h, (102, St::Red));
+        assert_eq!(filed(&f), Vec::<String>::new(), "{:?}", f.calls.borrow());
+        assert!(f.called("gh issue edit"), "{:?}", f.calls.borrow());
+        let red = kinds(&c, "watch-red");
+        assert_eq!(
+            red.last().map(|e| (e.str("watch"), e.issue)),
+            Some((Some("nightly"), Some(ISSUE)))
+        );
+    }
+}
+
+#[test]
+fn mirror_ci_labels_a_green_sha_as_the_last_green_run_seen() {
+    let h = Host::Github;
+    let c = world("green-label", h);
+    watch(&c, h, &poll(&[(100, St::Green)], &[(100, 1, St::Green)]));
+    let (code, out) = run(&c, &Fake::default(), &["mirror", "ci", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let row = format!(
+        "sendmeter ci release {} green last green run seen: staging {:.7}\n",
+        h.job(),
+        sha(100)
+    );
+    assert!(out.contains(&row), "{out}");
 }

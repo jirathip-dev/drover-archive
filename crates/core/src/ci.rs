@@ -300,11 +300,13 @@ fn one(
         .chain(absent.map(|(name, _)| (name.as_str(), None)));
     for (name, job) in sights {
         let ep = episodes.get(name).cloned().unwrap_or_default();
+        let current = working(&ctx.state)?;
         let standing = if w.one_issue {
-            standing(&*working(&ctx.state)?, key, name)
+            standing(&current, key, name)
         } else {
             None
-        };
+        }
+        .or_else(|| elsewhere(&current, key, name));
         let sight = Seen {
             run,
             job,
@@ -343,6 +345,15 @@ pub fn standing(log: &crate::events::Log, key: Key, job: &str) -> Option<u64> {
             Phase::Red { issue, .. } => Some(issue),
             _ => None,
         })
+}
+
+fn elsewhere(log: &crate::events::Log, key: Key, job: &str) -> Option<u64> {
+    watches().into_iter().filter(|w| w.name != key.watch).find_map(|w| {
+        match Episode::read(log, Key { watch: w.name, ..key }).remove(job)?.phase {
+            Phase::Red { issue, .. } => Some(issue),
+            _ => None,
+        }
+    })
 }
 
 fn seen(ctx: &Ctx, cfg: &Config, log: &[Event], key: Key, run: &Run, jobs: &[Job]) -> Result<()> {
@@ -408,11 +419,12 @@ fn row(fleet: &str, (m, w): (&Mirror, &str), job: &str, ep: &Episode) -> Value {
     let (state, detail) = match &ep.phase {
         Phase::Green => (
             "green",
-            ep.green
-                .iter()
-                .map(|(b, s)| format!("{b} {s:.7}"))
-                .collect::<Vec<_>>()
-                .join(", "),
+            if ep.green.is_empty() {
+                "no green run seen yet".to_string()
+            } else {
+                let at: Vec<String> = ep.green.iter().map(|(b, s)| format!("{b} {s:.7}")).collect();
+                format!("last green run seen: {}", at.join(", "))
+            },
         ),
         Phase::Rerun { infra, .. } => ("rerun", format!("infra reruns {infra}")),
         Phase::Down => ("down", String::new()),
