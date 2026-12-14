@@ -262,9 +262,13 @@ impl<'a> Seen<'a> {
         if turn == Turn::Working && finished {
             (turn, t) = (Turn::None, format!("{t}, but its session finished"));
         }
-        let (fast, fa) = match f.filter(|f| crate::gate::full_ci_first(f, ev, s)) {
-            Some(_) => (Fast::Pending, "fast tier not enough after a CI-only FAIL".into()),
-            None => fast(&json),
+        let first = f.is_some_and(|f| crate::gate::full_ci_first(f, ev, s));
+        let (fast, fa) = match fast(&json) {
+            (v, _) if pr == Pr::Green && (first || v != Fast::None) => {
+                (Fast::Green, "fast tier green: the head's check is green".into())
+            }
+            _ if first => (Fast::Pending, "fast tier not enough after a CI-only FAIL".into()),
+            x => x,
         };
         let cond = Cond {
             lane,
@@ -506,16 +510,25 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
     };
     let built = s.lane.is_some() && s.lane.as_ref() != s.check_lane();
     let stage = |e: &Event| built || e.str("stage").is_none_or(|x| x == s.stage);
+    let consumed = |seen: &Event| {
+        let role = seen.str("lane").and_then(|l| l.rsplit(':').next());
+        let lane = role.and_then(|r| s.lanes.get(r));
+        let since = lane
+            .and_then(|l| crate::events::last_spawn(events, l))
+            .map_or(0, |sp| sp.ts);
+        (mine.iter())
+            .any(|v| v.kind == "verdict" && v.ts >= since && at(v) && v.str("stage").is_none_or(|x| Some(x) == role))
+    };
     let word = |e: &Event| match e.kind.as_str() {
         "verdict" if stage(e) && e.str("verdict") == Some("PASS") => Some(Verdict::Pass),
         "verdict" if stage(e) || e.str("verdict") == Some("FAIL") => Some(Verdict::Fail),
         "verdict-refused" => Some(Verdict::Refused),
-        "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some(Verdict::Written),
+        "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) && !consumed(e) => Some(Verdict::Written),
         _ => None,
     };
     let rereview = s.state.starts_with("review");
     let round = (mine.iter().rposition(|e| rereview && e.kind == "fix-done")).map_or(0, |i| i + 1);
-    let words: Vec<(Verdict, &Event)> = (mine.into_iter().skip(round).rev())
+    let words: Vec<(Verdict, &Event)> = (mine.iter().copied().skip(round).rev())
         .filter(|e| at(e))
         .filter_map(|e| Some((word(e)?, e)))
         .collect();

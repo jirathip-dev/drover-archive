@@ -3,9 +3,13 @@
 Each pass decides every open issue from its row in the flow table (`docs/flow.md`). Where today's pass would take
 the same step, that code runs it; where they differ, the row's action runs (`flow::act`), in order: records and merges,
 then prompts, then the rest, then starts. The pass logs `row-entered`, `row-tried` (a failed try, or the row's deadline
-passed), `row-held` and `row-escalated`. After three tries the issue's orchestrator thread gets one ask with [retry] and
-[park]; #3045: it stays the desk's at any round (unanswered after `escalate_minutes` the desk is reminded once), and
-the owner gets the card only when no desk can be reached. A card today's paths raise (`needs-human` with no row,
+passed, its `why` the failing command's message), `row-held` and `row-escalated`. A failed try of a row's action is
+tried again only after `fast_secs`, doubling to `stall_minutes` (#3059). After three tries the issue's orchestrator
+thread gets one ask with [retry] and [park]; #3045: it stays the desk's at any round (unanswered after
+`escalate_minutes` the desk is reminded once), and the owner gets the card only when no desk can be reached. Once
+[retry] was answered for a row, the same cause (its code) at the same head retries again by itself (`row-retry` by
+drive), never a second ask. A verdict recorded at the head is the row's verdict, never its worktree file read again. A
+card today's paths raise (`needs-human` with no row,
 keeping its code and reason) pages nobody when the issue has an orchestrator thread: the `needs-human/no-card` row takes
 it to the thread; with no thread it is the owner's card at once and the row raises
 no second. A lane's ask on an issue with a thread goes the same way (the thread, reminded once after

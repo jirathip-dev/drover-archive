@@ -365,3 +365,23 @@ fn code_fixed_a_base_red_head_holds_its_fix_round_until_the_integration_head_mov
     let h = Hold::of("BASE_RED", "red at b200000 too".into(), NOW, &l, Action::SpawnBuild).unwrap();
     assert_eq!((h.release, h.limit), (Release::Lands(vec![]), None));
 }
+
+#[test]
+fn fact_fixed_a_green_check_at_the_head_reads_fast_green_after_a_ci_only_fail() {
+    let (c, sh) = on("flow-fact-fast-green");
+    let head = sha("abc");
+    lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    ev(&c, 20, "pushed", json!({"sha": head}));
+    let d = json!({"verdict": "FAIL", "sha": head, "body": "FAIL\n\nCI is red at abc: ci.", "stage": "gates", "loop": "rev"});
+    ev(&c, 30, "verdict", d);
+    let wt = lane(&c, c.now - 900, "impl", "sendmeter-impl-12", "issue-12");
+    sh.lane("sendmeter-impl-12", "idle", &wt.to_string_lossy());
+    let r = fake(&head).reply("git -C", "");
+    look(&c, &r);
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter", "--flow"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(" · pr green · ") && out.contains(" · fast green · "),
+        "{out}"
+    );
+}

@@ -46,6 +46,25 @@ fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Optio
     (format!("{}: {}", step.row, last.join("; ")), opts)
 }
 
+fn cause_of(events: &[Event], s: &IssueState, ep: &Episode, row: &str) -> String {
+    let mine = of_issue(events, &s.fleet, s.issue);
+    let last = (mine.into_iter().rev().take_while(|e| e.ts >= ep.began))
+        .find(|e| e.kind == "row-tried" && e.str("row") == Some(row));
+    let code = last.and_then(|e| e.str("code")).unwrap_or("TIMEOUT");
+    format!("{row} {code} at {}", ep.head.as_deref().unwrap_or("no head"))
+}
+
+fn retried(events: &[Event], s: &IssueState, row: &str, cause: &str) -> bool {
+    let asked = |e: &&Event| e.kind == "needs-decision" && e.str("row") == Some(row) && e.str("cause") == Some(cause);
+    let retry = |a: &Event| {
+        let d = crate::events::ask_event(events, "decision", &s.fleet, a.str("id")?);
+        Some(d?.str("choice")? == "retry")
+    };
+    (of_issue(events, &s.fleet, s.issue).into_iter())
+        .filter(asked)
+        .any(|a| retry(a) == Some(true))
+}
+
 /// Raises issue `s`'s row to the level `decide` put `step` at, `code` its last try's refusal: one ask with [retry] and [park] in the issue's orchestrator thread, an owner card only with no desk to reach; a host's refusal raises nothing. The level the issue is at after.
 pub fn escalate(
     pass: &Pass,
@@ -84,16 +103,20 @@ pub fn escalate(
     {
         return Ok(ep.level.clone());
     }
+    let cause = cause_of(&events, s, ep, &step.row);
+    let mine_open = open.iter().find(mine).copied();
+    if ep.level == Level::Auto && mine_open.is_none() && retried(&events, s, &step.row, &cause) {
+        log(
+            pass,
+            s,
+            "row-retry",
+            json!({"row": step.row, "by": "drive", "cause": cause}),
+        )?;
+        return Ok(Level::Auto);
+    }
     let (q, opts) = card(&events, s, ep, step, code);
     let to = home.filter(|_| matches!(step.level, Level::Orchestrator { .. }));
-    let (ask, new) = ask_of(
-        pass,
-        cfg,
-        (s, ep),
-        step,
-        open.iter().find(mine).copied(),
-        (&q, &opts, &to),
-    )?;
+    let (ask, new) = ask_of(pass, cfg, (s, ep), step, mine_open, (&q, &opts, &to, &cause))?;
     let fresh = working(&ctx.state)?;
     let a = crate::events::ask_event(&fresh, "needs-decision", &s.fleet, &ask).context("card not logged")?;
     let at = routed_to(&fresh, a).map(String::from).or(to);
@@ -193,15 +216,14 @@ fn ask_of(
     (s, ep): (&IssueState, &Episode),
     step: &Step,
     open: Option<&Event>,
-    (q, opts, to): (&str, &[String], &Option<String>),
+    (q, opts, to, cause): (&str, &[String], &Option<String>, &str),
 ) -> Result<(String, bool)> {
     let ctx = pass.ctx();
     Ok(match (&ep.level, open) {
         (Level::Orchestrator { ask }, _) if !ask.is_empty() => (ask.clone(), false),
         (_, Some(a)) => (a.str("id").unwrap_or_default().to_string(), false),
         _ => {
-            let d =
-                json!({"question": q, "options": opts, "recommend": 1, "kind": "owner", "row": step.row, "routed": to});
+            let d = json!({"question": q, "options": opts, "recommend": 1, "kind": "owner", "row": step.row, "routed": to, "cause": cause});
             let ev = Event::new(ctx.now, &s.fleet, Some(s.issue), "needs-decision", d);
             let key = format!("row:{}:{}:{}:{}", s.fleet, s.issue, step.row, ep.began);
             let ev = crate::events::ask(&ctx.state, cfg, vec![ev], Some(&key))?.pop();
@@ -574,6 +596,30 @@ mod tests {
         assert!(!go("park", "orchestrator-t1"), "parking stays the owner's");
         assert!(go("retry", "owner"));
         assert_eq!(fx.last("row-retry").str("by"), Some("owner"));
+    }
+
+    #[test]
+    fn an_answered_retry_with_the_same_cause_at_the_same_head_files_no_new_ask() {
+        let mut fx = Fx::new("retry-cause", true);
+        let failed = |code: &str| json!({"row": ROW, "try": 3, "action": "record", "outcome": "failed", "code": code});
+        fx.add(Some(7), "row-tried", failed("ERROR"));
+        fx.up(ROW, orch(), Some("ERROR"));
+        let id = fx.last("needs-decision").str("id").unwrap().to_string();
+        fx.ctx.now += 60;
+        fx.add(Some(7), "decision", json!({"id": id, "choice": "retry", "by": "owner"}));
+        fx.add(Some(7), "row-retry", json!({"row": ROW, "by": "owner"}));
+        fx.add(Some(7), "row-tried", failed("ERROR"));
+        assert_eq!(fx.up(ROW, orch(), Some("ERROR")), Level::Auto);
+        assert_eq!(
+            fx.count("needs-decision"),
+            1,
+            "the same cause is retried, not asked again"
+        );
+        assert_eq!(fx.last("row-retry").str("by"), Some("drive"));
+        fx.ctx.now += 60;
+        fx.add(Some(7), "row-tried", failed("EXIT"));
+        assert!(matches!(fx.up(ROW, orch(), Some("EXIT")), Level::Orchestrator { .. }));
+        assert_eq!(fx.count("needs-decision"), 2, "a new cause is asked");
     }
 
     struct HoldStub {

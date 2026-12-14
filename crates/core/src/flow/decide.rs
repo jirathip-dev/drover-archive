@@ -399,7 +399,20 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         backoff: false,
     };
     laddered(&mut step, row, ep, k, l, due);
+    let again = due.filter(|a| spent > 0 && row_on_try(row, spent - 1) == Some(*a));
+    spaced(&mut step, ep, (k.now, l), (spent, again));
     Some(step)
+}
+
+fn spaced(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), (spent, again): (u8, Option<Action>)) {
+    let Some(a) = again.filter(|a| !a.starts() && step.now == Now::Due(*a)) else {
+        return;
+    };
+    let wait = crate::breaker::backoff_secs(l.fast_secs, l.stall_minutes, usize::from(spent));
+    let again = ep.last.get(&step.row).map(|t| t.saturating_add(wait));
+    if let Some(again) = again.filter(|t| now < *t) {
+        (step.now, step.deadline, step.exit) = (Now::Wait, Deadline::At(again), Exit::Retry(a));
+    }
 }
 
 fn starts(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), a: Action) {

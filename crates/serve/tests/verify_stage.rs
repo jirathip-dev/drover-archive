@@ -1094,3 +1094,119 @@ fn a_merge_refused_in_a_drive_pass_logs_its_code_and_waiting_shows_it() {
     assert_eq!(code, 0, "{w}");
     assert!(w.contains("BASE_MISMATCH") && !w.contains("merging next pass"), "{w}");
 }
+
+fn rev_recorded_then_verify(name: &str) -> (drover::Ctx, Fake, FakeShed, String) {
+    let (c, sh) = sctx(name, &config());
+    let head = sha("abc");
+    let wt = |n: &str| c.worktrees.join("sendmeter").join(n).to_string_lossy().into_owned();
+    let spawn = |ts, role: &str, dir: &str| {
+        let agent = format!("sendmeter-{dir}");
+        let d = json!({"role": role, "stage": role, "check": role != "impl", "agent": agent, "pane": agent,
+            "runtime": "shed", "worktree": wt(dir), "branch": "issue-12", "sha": head});
+        ev(&c, ts, "spawn", d);
+    };
+    spawn(10, "impl", "impl-12");
+    spawn(20, "rev", "rev-12-r1");
+    let seen = json!({"lane": "sendmeter:12:rev", "head": head, "first": "PASS", "mtime": 25});
+    ev(&c, 25, "verdict-seen", seen);
+    let d = json!({"verdict": "PASS", "sha": head, "stage": "rev", "loop": "rev", "round": 1, "body": "PASS"});
+    ev(&c, 30, "verdict", d);
+    spawn(40, "verify", "verify-12-r1");
+    std::fs::create_dir_all(wt("verify-12-r1")).unwrap();
+    sh.lane("sendmeter-verify-12-r1", "idle", &wt("verify-12-r1"));
+    let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt("verify-12-r1")), &head);
+    r.replies
+        .extend(fake(&head, "web/src/queue.ts\n").reply(RECIPE, "").replies);
+    (c, r, sh, head)
+}
+
+fn data(es: Vec<Event>, keep: impl Fn(&Event) -> bool) -> Vec<serde_json::Value> {
+    es.into_iter()
+        .filter(|e| keep(e))
+        .map(|e| serde_json::Value::Object(e.data))
+        .collect()
+}
+
+fn rerecords(c: &drover::Ctx) -> Vec<serde_json::Value> {
+    data(kinds(c, "driven"), |e| {
+        e.str("step") == Some("verdict") || e.str("code") == Some("ERROR")
+    })
+}
+
+#[test]
+fn a_recorded_rev_pass_whose_worktree_is_gone_is_never_recorded_again_and_goes_on_to_verify() {
+    let (mut c, r, _sh, _) = rev_recorded_then_verify("verify-3059-recorded");
+    assert!(!c.worktrees.join("sendmeter/rev-12-r1").exists());
+    for _ in 0..4 {
+        drive(&c, &r);
+        c.now += 5;
+    }
+    let none = Vec::<serde_json::Value>::new();
+    assert_eq!(rerecords(&c), none, "no drover verdict re-run, no driven ERROR");
+    let failed = data(kinds(&c, "row-tried"), |e| e.str("outcome") != Some("done"));
+    assert_eq!(failed, none);
+    assert_eq!(data(kinds(&c, "needs-decision"), |_| true), none, "no ask");
+    assert_eq!(state(&c), "verify(1)");
+}
+
+#[test]
+fn a_recorded_verify_pass_with_green_ci_merges_in_one_pass_without_recording_again() {
+    let (c, r, sh, head) = rev_recorded_then_verify("verify-3059-verified");
+    let wt = c.worktrees.join("sendmeter/verify-12-r1");
+    std::fs::write(wt.join("verdict.md"), format!("PASS\n\nReviewed head: {head}\n")).unwrap();
+    sh.lane("sendmeter-verify-12-r1", "idle", &wt.to_string_lossy());
+    let seen = json!({"lane": "sendmeter:12:verify", "head": head, "first": "PASS", "mtime": 45});
+    ev(&c, 45, "verdict-seen", seen);
+    let d = json!({"verdict": "PASS", "sha": head, "stage": "verify", "loop": "verify", "round": 1, "body": "PASS"});
+    ev(&c, 50, "verdict", d);
+    let o = drive(&c, &r);
+    let (_, w) = run(&c, &r, &["waiting", "sendmeter", "--flow"]);
+    eprintln!(
+        "DRIVE {o}\nWAIT {w}\nEV {:?}",
+        read(&c.state)
+            .unwrap()
+            .iter()
+            .map(|e| (e.kind.clone(), e.data.clone()))
+            .collect::<Vec<_>>()
+    );
+    let none = Vec::<serde_json::Value>::new();
+    assert_eq!(rerecords(&c), none, "no drover verdict re-run");
+    assert_eq!(data(kinds(&c, "needs-decision"), |_| true), none, "no ask");
+    assert!(r.called("gh pr merge 100"), "{:?}", r.calls.borrow());
+    assert_eq!(state(&c), "merged");
+}
+
+#[test]
+fn an_unreadable_verdict_file_is_tried_again_only_after_the_backoff_and_names_its_cause() {
+    let (mut c, sh) = sctx("verify-3059-backoff", &config());
+    let head = sha("abc");
+    let wt = c.worktrees.join("sendmeter/rev-12-r1");
+    let d = |role: &str, agent: &str| {
+        json!({"role": role, "stage": role, "check": role != "impl", "agent": agent,
+        "pane": agent, "runtime": "shed", "worktree": wt, "branch": "issue-12", "sha": head})
+    };
+    ev(&c, 10, "spawn", d("impl", "sendmeter-impl-12"));
+    ev(&c, 20, "spawn", d("rev", "sendmeter-rev-12-r1"));
+    let seen = json!({"lane": "sendmeter:12:rev", "head": head, "first": "PASS", "mtime": 25});
+    ev(&c, 25, "verdict-seen", seen);
+    sh.lane("sendmeter-rev-12-r1", "idle", &wt.to_string_lossy());
+    let r = fake(&head, "src/a.rs\n").reply(
+        "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+        &format!("{head}\n"),
+    );
+    let tries = |c: &drover::Ctx| data(kinds(c, "row-tried"), |e| e.str("outcome") == Some("failed"));
+    for _ in 0..3 {
+        drive(&c, &r);
+    }
+    let t = tries(&c);
+    assert_eq!(t.len(), 1, "one try in one pass, the next waits the backoff: {t:?}");
+    let why = t[0]["why"].as_str().unwrap_or_default();
+    assert!(why.starts_with("cannot read verdict file "), "{why}");
+    let wait = drover::config::Limits::default().fast_secs;
+    c.now += wait - 1;
+    drive(&c, &r);
+    assert_eq!(tries(&c).len(), 1, "not before the backoff");
+    c.now += 1;
+    drive(&c, &r);
+    assert_eq!(tries(&c).len(), 2, "again once the backoff passed");
+}

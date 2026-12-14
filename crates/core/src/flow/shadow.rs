@@ -149,10 +149,14 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value], r: &dyn crate:
         let code = (acts.iter())
             .filter(|a| a["issue"] == s.issue)
             .find_map(|a| a["code"].as_str());
+        let why = (acts.iter().filter(|a| a["issue"] == s.issue))
+            .find_map(|a| a["why"].as_str())
+            .unwrap_or_default();
+        let cause = if why.is_empty() { "today's drive" } else { why };
         let starting = matches!(step.now, Now::Held(_)) || step.now.due().is_some_and(Action::starts) || step.backoff();
         let spent = match code.map(super::table::class) {
             _ if starting => None,
-            Some(c @ ("failed" | "final")) => Some((c, code.unwrap_or_default(), "today's drive")),
+            Some(c @ ("failed" | "final")) => Some((c, code.unwrap_or_default(), cause)),
             _ if step.expired && ep.level == Level::Auto => Some(("failed", "TIMEOUT", "deadline passed")),
             _ => None,
         };
@@ -165,9 +169,6 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value], r: &dyn crate:
         }
         let mut now = decide(t, &s, &c, &ep, &clock, &cfg.limits).unwrap_or_else(|| step.clone());
         ran(pass, (&s, &mut ep), &mut now, acts)?;
-        let why = (acts.iter().filter(|a| a["issue"] == s.issue))
-            .find_map(|a| a["why"].as_str())
-            .unwrap_or_default();
         let hold = (step.now.hold().cloned())
             .or_else(|| Hold::of(code?, why.into(), ctx.now, &cfg.limits, step.now.due()?))
             .or_else(|| waiting_on(&events, &s, &step, &cfg.limits));
