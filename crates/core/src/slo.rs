@@ -73,7 +73,8 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleets
         now.extend(errors(ctx, &events, f));
         now.extend(stalls(ctx, cfg, &events, f));
     }
-    let eps = episodes(&events);
+    let hist = crate::events::since(&ctx.state, &KINDS, 0)?;
+    let eps = episodes(&hist);
     let mut loud: BTreeSet<String> = eps
         .iter()
         .filter(|(k, ep)| {
@@ -284,6 +285,7 @@ fn heal(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, h: &Heal) 
                 return format!("restart not logged: {e:#}");
             }
             let n = s.issue.to_string();
+            let _all = crate::view::whole();
             match crate::cli::run(&["spawn", &s.fleet, &n, &s.role, "--supersede"], ctx, r, out) {
                 Ok(0) => format!("restarted #{n} {}: wip saved, lane cleaned, respawned", s.role),
                 Ok(c) => format!("restart of #{n} {}: exit {c}", s.role),

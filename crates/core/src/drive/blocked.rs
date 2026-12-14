@@ -87,3 +87,41 @@ pub(super) fn pass(
     }
     working(&ctx.state)
 }
+
+pub(super) fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+    let events = working(&ctx.state)?;
+    let refs: std::collections::BTreeSet<String> = crate::queue::view(&events, &events.states, fleet)
+        .into_iter()
+        .flat_map(|i| i.blockers.into_iter().map(move |b| format!("{fleet}#{b}")).chain(i.ext))
+        .collect();
+    let mut next: Option<u64> = None;
+    for b in refs {
+        let Some((repo, n)) = b.rsplit_once('#') else { continue };
+        let tracker = match cfg.fleet.get(repo) {
+            Some(f) => f.tracker(ctx, r),
+            None => crate::tracker::for_repo(r, repo),
+        };
+        let p = gh::cache_path(ctx, "blocker", &b.replace(['/', '#'], "-"), 0);
+        let ts = crate::usage::load::<serde_json::Value>(&p).and_then(|c| c.at("ts").as_u64());
+        if let Some(t) = ts.filter(|t| ctx.now < t + 300) {
+            next = Some(next.map_or(t + 300, |m| m.max(t + 300)));
+            continue;
+        }
+        let v = tracker.view(n, "state");
+        gh::store(&p, &json!({"ts": ctx.now}))?;
+        if v.is_ok_and(|v| v.at("state") == "CLOSED") {
+            writeln!(out, "{fleet}: blocker {b} closed")?;
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, fleet, None, "blocker-closed", json!({"ref": b})),
+            )?;
+        } else {
+            next = Some(next.map_or(ctx.now + 300, |m| m.max(ctx.now + 300)));
+        }
+    }
+    if let Some(at) = next {
+        crate::clock::due(at, "blocker");
+    }
+    Ok(())
+}

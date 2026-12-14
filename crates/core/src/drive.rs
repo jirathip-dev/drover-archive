@@ -575,7 +575,11 @@ fn wait(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, lock: &str, fleet: &str)
 
 /// `drover drive`, the fast job and the tick's: each `[hosts]` machine added to shed, roots, offline hosts, every host with no fresh word polled at once, the runtime canary, stale panes, duplicates and the SLOs, then each fleet's pass started as its own process; it waits for none.
 pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let (t0, _pass) = (crate::clock::instant(), crate::session::look::open());
+    let (t0, _pass, _live) = (
+        crate::clock::instant(),
+        crate::session::look::open(),
+        crate::view::live(),
+    );
     std::fs::create_dir_all(state_dir(ctx))?;
     let stamp = ctx.state.with_file_name("drive-fast.at");
     std::fs::write(&stamp, ctx.now.to_string()).ok();
@@ -607,7 +611,9 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             writeln!(out, "redeliver: {e:#}")?;
         }
     }
-    if let Err(e) = crate::secret::secrets_left(ctx, &events) {
+    if let Err(e) = crate::events::since(&ctx.state, &["secrets-left", "secrets-removed"], 0)
+        .and_then(|sec| crate::secret::secrets_left(ctx, &sec))
+    {
         writeln!(out, "secrets files: {e:#}")?;
     }
     if let Err(e) = crate::roots::watch(ctx, cfg, r, out) {
@@ -1418,7 +1424,7 @@ fn pass(
 }
 
 fn post_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
-    failed(ext_closed(ctx, cfg, r, out, fleet), out, fleet, "blockers");
+    failed(blocked::ext_closed(ctx, cfg, r, out, fleet), out, fleet, "blockers");
     if KICK.get().is_none() {
         failed(crate::land::watch(ctx, cfg, r, out, fleet), out, fleet, "land");
         failed(
@@ -1750,37 +1756,6 @@ fn external(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result
     Ok(())
 }
 
-fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
-    let events = working(&ctx.state)?;
-    let refs: std::collections::BTreeSet<String> = queue::view(&events, &events.states, fleet)
-        .into_iter()
-        .flat_map(|i| i.blockers.into_iter().map(move |b| format!("{fleet}#{b}")).chain(i.ext))
-        .collect();
-    for b in refs {
-        let Some((repo, n)) = b.rsplit_once('#') else { continue };
-        let tracker = match cfg.fleet.get(repo) {
-            Some(f) => f.tracker(ctx, r),
-            None => crate::tracker::for_repo(r, repo),
-        };
-        let p = gh::cache_path(ctx, "blocker", &b.replace(['/', '#'], "-"), 0);
-        let ts = crate::usage::load::<Value>(&p).and_then(|c| c.at("ts").as_u64());
-        if ts.is_some_and(|t| !crate::clock::reached(ctx.now, t + 300, "blocker")) {
-            continue;
-        }
-        let v = tracker.view(n, "state");
-        gh::store(&p, &json!({"ts": ctx.now}))?;
-        if v.is_ok_and(|v| v.at("state") == "CLOSED") {
-            writeln!(out, "{fleet}: blocker {b} closed")?;
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, fleet, None, "blocker-closed", json!({"ref": b})),
-            )?;
-        }
-    }
-    Ok(())
-}
-
 /// Each pending spawn's fleet with its count, most first (`berth 3, web 2`): who holds the slots.
 pub fn holders(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> String {
     let mut by = BTreeMap::<String, usize>::new();
@@ -1875,7 +1850,7 @@ type At<'a> = (&'a str, Option<u64>, &'a str);
 type Code = Option<&'static str>;
 
 fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event], at: At, c: &[&str]) -> Result<Code> {
-    let (_all, (fleet, issue, step)) = (crate::view::whole(), at);
+    let (fleet, issue, step) = at;
     let mut buf = vec![];
     let spawn = issue.filter(|_| c.first() == Some(&"spawn"));
     let kicks = spawn.is_some() && step != "conflict" && KICK.get().is_none() && cfg.limits.max_parallel_spawns > 0;
@@ -1910,13 +1885,16 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
         (None, None, None) => match (full(), marked) {
             (Some(why), _) => crate::gate::refused("HOST_FULL", why),
             (None, Some(n)) => admitted(ctx, cfg, r, ev, (fleet, n), c, false).and_then(|(l, _)| {
-                let _marker = Lock(ctx.state.clone(), l);
+                let (_marker, _all) = (Lock(ctx.state.clone(), l), crate::view::whole());
                 SLOT.set(true);
                 let res = crate::cli::run(c, ctx, r, &mut buf);
                 SLOT.set(false);
                 res
             }),
-            (None, None) => crate::cli::run(c, ctx, r, &mut buf),
+            (None, None) => {
+                let _all = crate::view::whole();
+                crate::cli::run(c, ctx, r, &mut buf)
+            }
         },
     };
     IN_ACT.set(false);

@@ -736,6 +736,67 @@ pub fn issues(state: &Path) -> Result<events::States> {
     since(state, i64::MAX.unsigned_abs(), true, None).map(|t| t.1)
 }
 
+/// Whether `fleet` has any open (`done = 0`) issue in `states`.
+pub fn fleet_has_open(state: &Path, fleet: &str) -> Result<bool> {
+    let q = "SELECT EXISTS(SELECT 1 FROM states WHERE fleet = ?1 AND done = 0)";
+    with(state, false, false, |c| {
+        Ok(c.prepare_cached(q)?.query_row([fleet], |r| r.get::<_, i64>(0))? != 0)
+    })
+}
+
+/// Open (`done = 0`) issue states for `fleet` only.
+pub fn fleet_open_states(state: &Path, fleet: &str) -> Result<Vec<events::IssueState>> {
+    let q = "SELECT json FROM states WHERE fleet = ?1 AND done = 0";
+    with(state, false, vec![], |c| {
+        let mut q = c.prepare_cached(q)?;
+        let rows = q.query_map([fleet], |r| r.get::<_, String>(0))?;
+        rows.map(|j| Ok(serde_json::from_str(&j?)?)).collect()
+    })
+}
+
+/// Whether `fleet` #`issue` is marked done (`done > 0`) in `states`.
+pub fn state_done(state: &Path, fleet: &str, issue: u64) -> Result<bool> {
+    let q = "SELECT done FROM states WHERE fleet = ?1 AND issue = ?2";
+    with(state, false, false, |c| {
+        let d: Option<u8> = c
+            .prepare_cached(q)?
+            .query_row(params![fleet, issue], |r| r.get(0))
+            .optional()?;
+        Ok(d.is_some_and(|d| d > 0))
+    })
+}
+
+/// Whether any agent in `agents` has a recorded lane belonging to `fleet` (indexed by `lanes_agent`).
+pub fn fleet_has_lane(state: &Path, fleet: &str, agents: &[&str]) -> Result<bool> {
+    if agents.is_empty() {
+        return Ok(false);
+    }
+    let marks = vec!["?"; agents.len()].join(", ");
+    let q = format!("SELECT EXISTS(SELECT 1 FROM lanes WHERE agent IN ({marks}) AND fleet = ?)");
+    let args = agents.iter().copied().chain(std::iter::once(fleet));
+    with(state, false, false, |c| {
+        let hit: i64 = c
+            .prepare_cached(&q)?
+            .query_row(rusqlite::params_from_iter(args), |r| r.get(0))?;
+        Ok(hit != 0)
+    })
+}
+
+pub(crate) fn fleet_events(state: &Path, fleet: &str, kinds: &[&str]) -> Result<Vec<Event>> {
+    let list = view::sql_list(kinds);
+    let q = format!("SELECT seq, json FROM events WHERE archived = 0 AND fleet = ?1 AND type IN ({list}) ORDER BY seq");
+    with(state, false, vec![], |c| {
+        let mut q = c.prepare_cached(&q)?;
+        let rows = q.query_map([fleet], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|r| {
+            let (seq, json) = r?;
+            ROWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(events::aliased(numbered(seq, &json)?))
+        })
+        .collect()
+    })
+}
+
 /// An ask's ending as its `asks` row holds it: (`ORDER` rank, `drover asks`' text); `None` while open.
 pub type Ending = Option<(usize, String)>;
 pub type Endings = std::collections::BTreeMap<u64, Ending>;

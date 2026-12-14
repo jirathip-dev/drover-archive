@@ -161,40 +161,39 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -
 
 fn open(ctx: &Ctx, fleet: &str) -> bool {
     let quiet = |s: &crate::events::IssueState| s.done() || matches!(s.state.as_str(), "needs-human" | "parked");
-    crate::db::issues(&ctx.state).map_or(true, |st| st.values().any(|s| s.fleet == fleet && !quiet(s)))
+    crate::db::fleet_open_states(&ctx.state, fleet).map_or(true, |st| st.iter().any(|s| !quiet(s)))
 }
 
 /// Fleet `fleet` has nothing for a pass to step: no open issue, nothing queued, no open epic and no lane running; read by index, never the live view.
 pub fn quiet(ctx: &Ctx, cfg: &Config, fleet: &str) -> bool {
-    let Ok(st) = crate::db::issues(&ctx.state) else {
+    if crate::db::fleet_has_open(&ctx.state, fleet).unwrap_or(true) {
         return false;
-    };
-    let Ok(ev) = crate::events::since(&ctx.state, &["queue", "epic", "epic-landed"], 0) else {
-        return false;
-    };
-    let landed = |p: u64| ev.iter().any(|e| e.is("epic-landed", fleet, p));
-    let done = |n: u64| {
-        st.get(&(fleet.to_string(), n))
-            .is_some_and(crate::events::IssueState::done)
-    };
-    let epic = crate::epic::replay(&ev, fleet)
-        .into_keys()
-        .any(|p| !done(p) && !landed(p));
+    }
     let heard = crate::link::view::View::load(ctx, cfg)
         .ok()
         .and_then(|v| v.last_word().checked().ok());
     let Some(running) = heard.map(|s| s.running()) else {
         return false;
     };
-    let Ok(lanes) = crate::db::lanes(&ctx.state, None) else {
+    if running
+        .iter()
+        .any(|s| s.labels.get("fleet").is_some_and(|f| f == fleet))
+    {
+        return false;
+    }
+    let names: Vec<&str> = running.iter().map(|s| s.name.as_str()).collect();
+    if crate::db::fleet_has_lane(&ctx.state, fleet, &names).unwrap_or(true) {
+        return false;
+    }
+    let Ok(ev) = crate::db::fleet_events(&ctx.state, fleet, &["queue", "epic", "epic-landed"]) else {
         return false;
     };
-    let agents: Vec<&str> = (lanes.iter().filter(|e| e.fleet == fleet))
-        .filter_map(|e| e.str("agent"))
-        .collect();
-    let lane = (running.iter())
-        .any(|s| agents.contains(&s.name.as_str()) || s.labels.get("fleet").is_some_and(|f| f == fleet));
-    !st.values().any(|s| s.fleet == fleet && !s.done()) && crate::queue::replay(&ev, fleet).is_empty() && !epic && !lane
+    if !crate::queue::replay(&ev, fleet).is_empty() {
+        return false;
+    }
+    let landed = |p: u64| ev.iter().any(|e| e.is("epic-landed", fleet, p));
+    let open = |p: u64| !landed(p) && !crate::db::state_done(&ctx.state, fleet, p).unwrap_or(false);
+    !crate::epic::replay(&ev, fleet).into_keys().any(open)
 }
 
 /// A skipped tick: `drive-<fleet>.last` stamped, one line on the first skip after a pass; nothing written to state.db.

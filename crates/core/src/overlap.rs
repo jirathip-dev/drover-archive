@@ -40,22 +40,48 @@ fn keep_going(o: u64) -> String {
     format!("may conflict with #{o}; keep going, drover updates you after it merges")
 }
 
+fn remote_heads(r: &dyn Runner, dir: &Path) -> Result<BTreeMap<String, String>> {
+    let out = git(
+        r,
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/remotes/origin",
+        ],
+    )?;
+    let mut refs = BTreeMap::new();
+    for line in out.lines() {
+        let Some((name, sha)) = line.split_once(' ') else {
+            continue;
+        };
+        if let Some(branch) = name.strip_prefix("refs/remotes/origin/").filter(|_| !sha.is_empty()) {
+            refs.insert(branch.to_string(), sha.to_string());
+        }
+    }
+    Ok(refs)
+}
+
 /// Every pair of pushed, unmerged branches and each against integration, cached by head pair; logs one `conflict-predicted` per new pair and prompts an impl/fix lane once per head about a ready PR or integration.
 pub fn preview(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, events: &[Event]) -> Result<Conflicts> {
     let (f, p) = (cfg.fleet(fleet)?, gh::cache_path(ctx, "conflicts", fleet, 0));
     let dir = f.local_path();
-    let rev = |b: &str| git(r, &dir, &["rev-parse", &format!("origin/{b}")]);
     let ev = |n, kind, d| emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), kind, d));
     crate::clone::fetch_branches(ctx, r, &dir)?;
     crate::baseline::grafts(r, f, &dir).ok();
+    let refs = remote_heads(r, &dir)?;
     let st: Vec<IssueState> = fold(events)
         .into_values()
         .filter(|s| s.fleet == fleet && !s.done())
         .collect();
     let pushed = st
         .iter()
-        .filter_map(|s| Some((s.issue, rev(&crate::gate::branch_of(Some(s), s.issue)).ok()?)));
-    let heads: Vec<(u64, String)> = std::iter::once((0, rev(&f.integration)?)).chain(pushed).collect();
+        .filter_map(|s| Some((s.issue, refs.get(&crate::gate::branch_of(Some(s), s.issue))?.clone())));
+    let base = refs
+        .get(&f.integration)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("origin/{} not found", f.integration))?;
+    let heads: Vec<(u64, String)> = std::iter::once((0, base)).chain(pushed).collect();
     let old = crate::usage::load::<Value>(&p).unwrap_or_default();
     let (mut cache, mut out) = (BTreeMap::new(), Conflicts::new());
     for (i, (a, ha)) in heads.iter().enumerate() {

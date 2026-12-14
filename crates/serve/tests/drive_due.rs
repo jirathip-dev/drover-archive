@@ -367,6 +367,8 @@ fn copied(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
+static ROWS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn quiet_pass(other: &[(Option<u64>, &str, serde_json::Value)], lane: Option<&str>) -> (usize, bool) {
     let root = tmpdir("drive-quiet");
     let c = ctx(&root.join("warm"), &format!("{CONFIG}{OTHER}"));
@@ -400,6 +402,7 @@ fn quiet_pass(other: &[(Option<u64>, &str, serde_json::Value)], lane: Option<&st
     }
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
+    let _rows = ROWS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (code, out) = run_only(&c, &r, &["drive", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
     copied(&root.join("warm"), &root.join("cold"));
@@ -620,4 +623,235 @@ fn a_spawn_backoff_refusal_waits_until_backoff_expires_not_every_tick() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(passes(&c.state), before + 1, "pass runs once backoff expires: {out}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn staggered_blockers_coalesce_onto_one_due_cycle() {
+    let dir = tmpdir("drive-due-blockers");
+    let cfg = CONFIG.replace("[limits]", "[limits]\npass_idle_secs = 600\nslow_secs = 600");
+    let mut c = ctx(&dir, &cfg);
+    c.now = 1_000_000;
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let v87 = "gh issue view 87 -R jirathip-dev/berth --json state";
+    let v88 = "gh issue view 88 -R jirathip-dev/berth --json state";
+    let r = OnShed::new(
+        Fake::default()
+            .reply("git -C", "")
+            .reply("gh api", "")
+            .reply(v87, r#"{"state":"OPEN"}"#)
+            .reply(v88, r#"{"state":"OPEN"}"#),
+    );
+    r.1.attach(&c);
+    for args in [
+        &["queue", "sendmeter", "add", "12", "13"][..],
+        &["queue", "sendmeter", "block", "12", "--on", "jirathip-dev/berth#87"][..],
+        &["queue", "sendmeter", "block", "13", "--on", "jirathip-dev/berth#88"][..],
+    ] {
+        let (code, out) = run_only(&c, &r, args);
+        assert_eq!(code, 0, "{args:?}: {out}");
+    }
+    let p87 = drover::gh::cache_path(&c, "blocker", "jirathip-dev-berth-87", 0);
+    let p88 = drover::gh::cache_path(&c, "blocker", "jirathip-dev-berth-88", 0);
+    std::fs::create_dir_all(p87.parent().unwrap()).unwrap();
+    std::fs::write(&p87, json!({"ts": c.now - 250}).to_string()).unwrap();
+    std::fs::write(&p88, json!({"ts": c.now - 100}).to_string()).unwrap();
+
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    let rec = drover::db::get::<Record>(&c.state, "pass-sendmeter").unwrap().1;
+    assert_eq!(rec.wait, "blocker", "{rec:?}");
+    assert_eq!(
+        rec.due,
+        c.now + 200,
+        "staggered blockers coalesce to latest due time: {rec:?}"
+    );
+    assert_eq!(r.0.count(v87), 0);
+    assert_eq!(r.0.count(v88), 0);
+
+    let passes = |state: &std::path::Path| {
+        read(state)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "drive-pass" && e.fleet == "sendmeter")
+            .count()
+    };
+    let before = passes(&c.state);
+    c.now += 50;
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        passes(&c.state),
+        before,
+        "earlier staggered blocker does not wake drive"
+    );
+
+    c.now = rec.due;
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter", "--due"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(passes(&c.state), before + 1);
+    assert_eq!(r.0.count(v87), 1, "both blockers checked in one coalesced pass");
+    assert_eq!(r.0.count(v88), 1, "both blockers checked in one coalesced pass");
+    let rec2 = drover::db::get::<Record>(&c.state, "pass-sendmeter").unwrap().1;
+    assert_eq!(rec2.wait, "blocker", "{rec2:?}");
+    assert_eq!(rec2.due, c.now + 300, "synchronized onto one 300s cycle: {rec2:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn due_quiet_short_circuits_on_open_issue_and_skips_other_fleets_events() {
+    let dir = tmpdir("drive-due-quiet-idx");
+    let c = ctx(&dir, &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let r = OnShed::new(Fake::default().reply("git -C", ""));
+    r.1.attach(&c);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    append(&c.state, &Event::new(1, "sendmeter", None, "note", json!({}))).unwrap();
+    let rows = ROWS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    {
+        let mut db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
+        let tx = db.transaction().unwrap();
+        let q = "INSERT INTO events (ts, fleet, issue, type, json) VALUES (?1, ?2, ?3, ?4, ?5)";
+        for i in 1..=500u64 {
+            let e = Event::new(
+                900_000 + i,
+                "sendmeter",
+                None,
+                "queue",
+                json!({"op": "add", "issues": [i]}),
+            );
+            let j = serde_json::to_string(&e).unwrap();
+            tx.execute(q, rusqlite::params![e.ts, e.fleet, e.issue, e.kind, j])
+                .unwrap();
+        }
+        let sp = Event::new(
+            900_600,
+            "sendmeter",
+            Some(1),
+            "spawn",
+            json!({"role": "impl", "agent": "sendmeter-impl-1", "pane": "sendmeter-impl-1", "worktree": "/wt/1", "branch": "issue-1"}),
+        );
+        let j = serde_json::to_string(&sp).unwrap();
+        tx.execute(q, rusqlite::params![sp.ts, sp.fleet, sp.issue, sp.kind, j])
+            .unwrap();
+        tx.commit().unwrap();
+    }
+    drover::db::rebuild(&c.state).unwrap();
+
+    let r0 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(!drover::drive::due::quiet(&c, &cfg, "sendmeter"));
+    let active_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r0;
+    assert!(
+        active_rows < 100,
+        "open issue short-circuits without scanning queue events: {active_rows} rows"
+    );
+
+    let r1 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(drover::drive::due::quiet(&c, &cfg, "otherfleet"));
+    let quiet_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r1;
+    drop(rows);
+    assert!(
+        quiet_rows < 100,
+        "quiet fleet scans no other fleet's queue/epic events: {quiet_rows} rows"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn drive_fast_step_and_refused_spawn_stay_on_live_view() {
+    let dir = tmpdir("drive-live-view");
+    let mut c = ctx(&dir, CONFIG);
+    c.now = 1_000_000;
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    append(&c.state, &Event::new(1, "sendmeter", None, "note", json!({}))).unwrap();
+    {
+        let mut db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
+        let tx = db.transaction().unwrap();
+        let q = "INSERT INTO events (ts, fleet, issue, type, json) VALUES (?1, ?2, ?3, ?4, ?5)";
+        for i in 0..10_000u64 {
+            let e = Event::new(c.now - 100_000 + i, "sendmeter", None, "job", json!({"name": "triage"}));
+            let j = serde_json::to_string(&e).unwrap();
+            tx.execute(q, rusqlite::params![e.ts, e.fleet, e.issue, e.kind, j])
+                .unwrap();
+        }
+        for i in 0..10_005u64 {
+            let e = Event::new(
+                c.now - 50_000 + i,
+                "sendmeter",
+                None,
+                "drive-pass",
+                json!({"by": "fast", "actions": [], "n": i}),
+            );
+            let j = serde_json::to_string(&e).unwrap();
+            tx.execute(q, rusqlite::params![e.ts, e.fleet, e.issue, e.kind, j])
+                .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let rows = ROWS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    drover::db::rebuild(&c.state).unwrap();
+    append(
+        &c.state,
+        &Event::new(
+            c.now - 10,
+            "sendmeter",
+            None,
+            "queue",
+            json!({"op": "add", "issues": [12]}),
+        ),
+    )
+    .unwrap();
+    append(
+        &c.state,
+        &Event::new(
+            c.now - 5,
+            "sendmeter",
+            Some(12),
+            "spawn-error",
+            json!({"step": "start", "role": "impl", "error": "boom", "head": serde_json::Value::Null}),
+        ),
+    )
+    .unwrap();
+
+    let fast_dir = tmpdir("drive-live-fast");
+    copied(&dir, &fast_dir);
+    let mut c_fast = ctx(&fast_dir, CONFIG);
+    c_fast.now = c.now;
+    let r_fast = OnShed::new(Fake::default().reply("git -C", "").reply("sh -c nohup", "4321\n"));
+    r_fast.1.attach(&c_fast);
+
+    let act_dir = tmpdir("drive-live-act");
+    copied(&dir, &act_dir);
+    let mut c_act = ctx(&act_dir, CONFIG);
+    c_act.now = c.now;
+    let r_act = OnShed::new(Fake::default().reply("git -C", "").reply("gh api", ""));
+    r_act.1.attach(&c_act);
+
+    let r0 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    let (code, out) = run_only(&c_fast, &r_fast, &["drive"]);
+    let fast_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r0;
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        fast_rows < 13_000,
+        "drover drive stays on live view instead of loading Scope::Working: {fast_rows} rows"
+    );
+
+    let r1 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    let (code, out) = run_only(&c_act, &r_act, &["drive", "sendmeter", "--due"]);
+    let act_rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r1;
+    drop(rows);
+    assert_eq!(code, 0, "{out}");
+    let rec = drover::db::get::<Record>(&c_act.state, "pass-sendmeter").unwrap().1;
+    assert_eq!(
+        rec.wait, "SPAWN_BACKOFF",
+        "refused spawn hit drive::act backoff: {rec:?}"
+    );
+    assert!(
+        act_rows < 13_000,
+        "refused spawn in drive::act stays on live view instead of loading Scope::Working: {act_rows} rows"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&fast_dir).ok();
+    std::fs::remove_dir_all(&act_dir).ok();
 }

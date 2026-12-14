@@ -89,14 +89,16 @@ pub fn plan(mut entries: Vec<Entry>, snap: &Snapshot, (now, l): (u64, &Limits)) 
     }
 }
 
-fn second(
+type TodayMap<'a> = std::collections::HashMap<(&'a str, u64), &'a Candidate>;
+type FleetViews<'a> = std::collections::HashMap<&'a str, std::collections::HashMap<u64, crate::queue::Item>>;
+
+fn second<'a>(
     cfg: &Config,
-    (ev, st): (&[crate::events::Event], &crate::events::States),
-    views: &std::collections::HashMap<&str, std::collections::HashMap<u64, crate::queue::Item>>,
-    s: &IssueState,
-    first: bool,
+    (ev, st): (&[crate::events::Event], &'a crate::events::States),
+    views: &mut FleetViews<'a>,
+    (fleet, s, first): (&'a str, &IssueState, bool),
 ) -> Option<(&'static str, String, Release)> {
-    let f = cfg.fleet.get(&s.fleet)?;
+    let f = cfg.fleet.get(fleet)?;
     if f.paused {
         return Some(("PAUSED", "the fleet is paused".into(), Release::Owner("resume".into())));
     }
@@ -113,7 +115,15 @@ fn second(
             Release::Lands(on),
         ));
     }
-    let item = views.get(s.fleet.as_str()).and_then(|q| q.get(&s.issue));
+    let item = views
+        .entry(fleet)
+        .or_insert_with(|| {
+            crate::queue::view(ev, st, fleet)
+                .into_iter()
+                .map(|i| (i.issue, i))
+                .collect()
+        })
+        .get(&s.issue);
     if let Some(i) = item.filter(|i| !i.blockers.is_empty() || !i.ext.is_empty()) {
         let on: Vec<String> = i
             .blockers
@@ -126,13 +136,10 @@ fn second(
     if !first {
         return None;
     }
-    let (g, h) = crate::queue::serial_full(ev, st, f, (&s.fleet, s.issue))?;
+    let (g, h) = crate::queue::serial_full(ev, st, f, (fleet, s.issue))?;
     let on = h.iter().map(|x| format!("#{}", x.issue)).collect();
     Some(("SERIAL_BUSY", crate::queue::holds(&g, &h), Release::Lands(on)))
 }
-
-type TodayMap<'a> = std::collections::HashMap<(&'a str, u64), &'a Candidate>;
-type FleetViews<'a> = std::collections::HashMap<&'a str, std::collections::HashMap<u64, crate::queue::Item>>;
 
 fn entry<'a>(
     ctx: &Ctx,
@@ -164,28 +171,23 @@ fn entry<'a>(
     }
     let weight = cfg.fleet.get(fleet).and_then(|f| f.weight).unwrap_or(1).max(1);
     let since = ep.entered.as_ref().filter(|e| e.0 == step.row).map_or(ctx.now, |e| e.1);
-    let pr = crate::gh::cached_pr(ctx, fleet, s.issue);
-    let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
-    let red = crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
-        let why = format!(
-            "red at {:.7} too{}",
-            e.str("base").unwrap_or_default(),
-            crate::drive::red::age_of(ctx.now, ev, fleet)
-        );
-        (super::BASE_RED, why, Release::Lands(vec![]))
+    let red = || {
+        let pr = crate::gh::cached_pr(ctx, fleet, s.issue);
+        let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
+        crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
+            let why = format!(
+                "red at {:.7} too{}",
+                e.str("base").unwrap_or_default(),
+                crate::drive::red::age_of(ctx.now, ev, fleet)
+            );
+            (super::BASE_RED, why, Release::Lands(vec![]))
+        })
+    };
+    let held = step.now.due().and_then(|a| {
+        second(cfg, (ev, st), views, (fleet, s, first))
+            .or_else(red)
+            .and_then(|(code, why, release)| Hold::of(code, why, ctx.now, l, a).map(|h| Hold { release, ..h }))
     });
-    views.entry(fleet).or_insert_with(|| {
-        crate::queue::view(ev, st, fleet)
-            .into_iter()
-            .map(|i| (i.issue, i))
-            .collect()
-    });
-    let held = second(cfg, (ev, st), views, s, first)
-        .or(red)
-        .and_then(|(code, why, release)| {
-            let a = step.now.due()?;
-            Hold::of(code, why, ctx.now, l, a).map(|h| Hold { release, ..h })
-        });
     Some(Entry {
         fleet: s.fleet.clone(),
         n: s.issue,

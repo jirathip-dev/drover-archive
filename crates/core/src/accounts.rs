@@ -413,7 +413,11 @@ pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             why: Some(format!("{why} on {from}: move to a ready account")),
             ..Default::default()
         };
-        if let Err(e) = crate::spawn::spawn(ctx, cfg, r, out, (&fleet, issue, &role), &o) {
+        let res = {
+            let _all = crate::view::whole();
+            crate::spawn::spawn(ctx, cfg, r, out, (&fleet, issue, &role), &o)
+        };
+        if let Err(e) = res {
             writeln!(out, "{}: move off {from} failed: {e:#}", a.name)?;
             continue;
         }

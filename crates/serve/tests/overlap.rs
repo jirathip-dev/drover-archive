@@ -318,6 +318,15 @@ fn merge_tree_finds_the_pair_and_its_files_once() {
     let r2 = Mixed(Fake::default());
     let again = drover::overlap::preview(&c, &cfg, &r2, "sendmeter", &read(&c.state).unwrap()).unwrap();
     assert_eq!(again, got);
+    let rev_parses = r2.0.calls.borrow().iter().filter(|l| l.contains("rev-parse")).count();
+    let each_refs =
+        r2.0.calls
+            .borrow()
+            .iter()
+            .filter(|l| l.contains("for-each-ref"))
+            .count();
+    assert_eq!(rev_parses, 0, "no per-issue rev-parse forks: {:?}", r2.0.calls.borrow());
+    assert_eq!(each_refs, 1, "one batched for-each-ref call: {:?}", r2.0.calls.borrow());
     assert!(trees > 0 && !r2.0.calls.borrow().iter().any(|l| l.contains("merge-tree")));
     assert_eq!(
         read(&c.state)

@@ -590,6 +590,7 @@ pub fn disk_low(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<String> {
     let min = cfg.limits.min_free_gb;
     let low = || host::free_gb(r).filter(|g| *g < min);
     let mut gb = low()?;
+    let _all = crate::view::whole();
     let events = working(&ctx.state).unwrap_or_default();
     let live = crate::check::live_lanes(ctx, cfg, r).ok();
     let trim = |l| crate::check::trim_builds(ctx, cfg, 0.0, l, &mut std::io::sink(), false).unwrap_or(0);
