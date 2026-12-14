@@ -15,7 +15,7 @@ pub(super) fn prompted(
     (s, role): (&IssueState, &str),
 ) -> Result<bool> {
     let (fleet, n) = (s.fleet.as_str(), s.issue);
-    let idle = |a: &Session| matches!(a.status(), Some(Status::Done | Status::Idle));
+    let idle = |a: &Session| matches!(a.status(), Some(Status::Done | Status::Idle)) && warm(a);
     let lane = s
         .lanes
         .get(role)
@@ -23,7 +23,7 @@ pub(super) fn prompted(
     let fail = events
         .iter()
         .rfind(|e| e.is("verdict", fleet, n))
-        .filter(|e| e.str("verdict") == Some("FAIL"));
+        .filter(|e| e.str("verdict") == Some("FAIL") && from_ci(e));
     let (Some(lane), Some(v)) = (lane, fail) else {
         return Ok(false);
     };
@@ -32,9 +32,8 @@ pub(super) fn prompted(
     };
     let sha = v.str("sha").unwrap_or_default();
     let text = format!(
-        "drover: fix round {}: review FAIL at {}. The findings, verbatim:\n\n{}\n\nFix each blocking finding \
-         (if one is wrong or out of scope, say so in your report with file:line proof), push, refresh the PR \
-         body's evidence to the new head, then `drover turn done`.",
+        "drover: fix round {}: CI FAIL at {}. The failed checks, verbatim:\n\n{}\n\nFix the failed checks, \
+         commit, push, refresh the PR body's evidence to the new head, then `drover turn done`.",
         s.rounds,
         sha.get(..7).unwrap_or(sha),
         v.str("body").unwrap_or_default()
@@ -53,6 +52,18 @@ pub(super) fn prompted(
     super::ACTS.with_borrow_mut(|m| m.entry(fleet.into()).or_default().push(a));
     writeln!(out, "{fleet} #{n} fix: prompted {lane}, its idle lane")?;
     Ok(true)
+}
+
+fn from_ci(v: &Event) -> bool {
+    let file = v.str("file").map(std::path::Path::new);
+    file.and_then(|p| p.file_name()?.to_str())
+        .is_some_and(|n| n.starts_with("ci-"))
+}
+
+fn warm(a: &Session) -> bool {
+    a.usage
+        .as_ref()
+        .is_some_and(|u| u.used.saturating_mul(100) < u.size.saturating_mul(70))
 }
 
 pub(super) fn no_change(

@@ -549,3 +549,104 @@ fn two_fix_prs_each_red_on_the_part_the_other_fixes_are_named_a_mutual_base_red(
     assert!(reason.contains("fixing: #21 (rust/deny), #22 (coverage)"), "{reason}");
     assert!(reason.contains("blocked on fix: #30 (rust/deny)"), "{reason}");
 }
+
+fn red_with_impl(wt: &Path, head: &str, status: &str, used: Option<u64>) -> Fake {
+    let r = red_on(wt, head);
+    sh().lane("sendmeter-impl-12", status, &wt.to_string_lossy());
+    if let Some(used) = used {
+        sh().set("sendmeter-impl-12", |t| {
+            t["session"] = json!({"id": "s1", "usage": {"used": used, "size": 200_000}});
+        });
+    }
+    r
+}
+
+#[test]
+fn ci_red_fix_prompts_the_warm_idle_impl_lane_under_70_percent_context() {
+    let c = setup("ci-red-warm");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    let head = sha("abc");
+    done_at(&c, 20, &head);
+    let (out, _) = drive(&c, &red_with_impl(&wt, &head, "done", Some(139_999)));
+    assert!(out.contains("sendmeter #12 fix: prompted sendmeter-impl-12"), "{out}");
+    assert!(kinds(&c, "supersede").is_empty(), "the warm lane is not killed: {out}");
+    assert!(started("sendmeter-impl-12").is_empty(), "no new lane: {out}");
+    let told = sh().sent("sendmeter-impl-12");
+    let fix = told
+        .iter()
+        .filter(|t| t.contains("fix round 1: CI FAIL at abc0000") && t.contains("error: 1 test failed"));
+    assert_eq!(fix.count(), 1, "{told:?} {out}");
+    assert!(told.iter().any(|t| t.contains("`drover turn done`")), "{told:?}");
+    let reused = kinds(&c, "spawn")
+        .into_iter()
+        .filter(|e| e.val("reused") == &json!(true))
+        .count();
+    assert_eq!(reused, 1, "{out}");
+    assert_eq!(state(&c), "fix(1)");
+    assert_eq!(kinds(&c, "ci-red-fix").len(), 1, "{out}");
+    let (again, _) = drive(&at(&c, 60), &red_with_impl(&wt, &head, "done", Some(139_999)));
+    assert!(kinds(&c, "supersede").is_empty(), "{again}");
+    assert!(started("sendmeter-impl-12").is_empty(), "{again}");
+    assert_eq!(
+        sh().sent("sendmeter-impl-12").len(),
+        told.len(),
+        "prompted once: {again}"
+    );
+}
+
+#[test]
+fn ci_red_fix_starts_a_fresh_lane_past_a_hibernated_failed_or_70_percent_full_impl_lane() {
+    for (i, (status, used)) in [
+        ("idle", Some(140_000)),
+        ("idle", None),
+        ("hibernated", Some(10_000)),
+        ("failed", Some(10_000)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let c = setup(&format!("ci-red-cold-{i}"));
+        let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+        let head = sha("abc");
+        done_at(&c, 20, &head);
+        let (out, steps) = drive(&c, &red_with_impl(&wt, &head, status, used));
+        assert_eq!(steps, ["ci-red", "fix"], "{status} {used:?}: {out}");
+        let told = sh().sent("sendmeter-impl-12");
+        assert!(
+            !told.iter().any(|t| t.contains("CI FAIL at")),
+            "{status} {used:?}: {told:?}"
+        );
+        let spawned = kinds(&c, "spawn");
+        assert!(
+            spawned.iter().all(|e| e.val("reused") != &json!(true)),
+            "{status} {used:?}: {out}"
+        );
+        assert!(
+            out.contains("sendmeter #12 fix: \"sendmeter-impl-12\""),
+            "{status} {used:?}: {out}"
+        );
+    }
+}
+
+#[test]
+fn each_red_head_keeps_its_own_ci_verdict_file() {
+    let c = setup("ci-red-per-sha");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    let heads = [sha("a1"), sha("a2")];
+    for (i, head) in (0..).zip(&heads) {
+        let now = at(&c, i * 120);
+        done_at(&c, now.now, head);
+        let (out, _) = drive(&now, &red_on(&wt, head));
+        assert!(out.contains("ci-red-fix"), "{out}");
+    }
+    let files: Vec<String> = kinds(&c, "verdict")
+        .iter()
+        .map(|e| e.str("file").unwrap().to_string())
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+    for (head, file) in heads.iter().zip(&files) {
+        assert!(file.ends_with(&format!("ci-sendmeter-12-{}.md", &head[..7])), "{file}");
+        let body = std::fs::read_to_string(file).unwrap();
+        assert!(body.contains(&format!("red at {}", &head[..7])), "{body}");
+    }
+}

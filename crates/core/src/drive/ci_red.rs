@@ -77,7 +77,12 @@ pub(super) fn ci_red(
     if gone.is_none() && base_red(ctx, cfg, r, out, events, s, pr)? {
         return Ok(());
     }
-    let file = state_dir(ctx).join(format!("ci-{fleet}-{n}.md"));
+    let name = if head.is_empty() {
+        format!("ci-{fleet}-{n}.md")
+    } else {
+        format!("ci-{fleet}-{n}-{head:.7}.md")
+    };
+    let file = state_dir(ctx).join(name);
     let body = match gone {
         Some(m) => format!("FAIL\n\n{m} at {head}: no checks; fix the workflow.\n"),
         None if pushed => gh::findings(ctx, r, f, pr, head, &[]),
@@ -109,9 +114,16 @@ pub(super) fn ci_red(
     let ev = working(&ctx.state)?;
     let this = |x: &IssueState| x.fleet == fleet && x.issue == s.issue;
     let row = waiting::scan_where(ctx, cfg, seen, (&ev, agents), false, this).pop();
-    let Some(c) = row.and_then(|x| x.1.next_cmd).filter(|c| c.ends_with(" --supersede")) else {
+    let Some((now, c)) = row.and_then(|(st, w)| w.next_cmd.map(|c| (st, c))) else {
         return Ok(());
     };
+    if !c.ends_with(" --supersede") {
+        return Ok(());
+    }
     let a: Vec<&str> = c.split_whitespace().skip(1).collect();
+    let role = a.get(3).copied().unwrap_or("impl");
+    if super::fix::prompted(ctx, cfg, (r, out), (&ev, agents), (&now, role))? {
+        return Ok(());
+    }
     act(ctx, cfg, r, out, &ev, (fleet, Some(s.issue), "fix"), &a).map(drop)
 }

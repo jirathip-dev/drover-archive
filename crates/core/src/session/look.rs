@@ -15,6 +15,7 @@ const ended = ['exited', 'gone']
 const kept = (t) => ({
   name: t.name, labels: t.labels, cwd: t.cwd, cmd: [], keep: t.keep, state: 'running', flow: t.flow,
   exit: t.exit, pid: t.pid, reported: t.reported, resources: t.resources, acp: t.acp, account: t.account,
+  session: t.session == null ? null : {id: t.session.id, usage: t.session.usage},
 })
 const last = async (t) => {
   const acp = await shed.read({name: t.name, events: true, n: 20}).catch(() => null)

@@ -221,7 +221,7 @@ fn a_quiet_reviewer_with_no_verdict_is_nudged_then_respawned_at_the_head_then_ca
 }
 
 #[test]
-fn a_fail_with_the_impl_lane_live_and_idle_prompts_it_instead_of_a_new_lane() {
+fn a_rev_fail_starts_a_fresh_lane_even_past_a_warm_idle_impl_lane() {
     let c = setup("drive-fix-prompt");
     let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     let head = sha("abc");
@@ -234,27 +234,24 @@ fn a_fail_with_the_impl_lane_live_and_idle_prompts_it_instead_of_a_new_lane() {
         json!({"verdict": "FAIL", "sha": head, "stage": "rev", "body": body}),
     );
     let at_ = wt.display().to_string();
-    let live = [("sendmeter-impl-12", "done", at_.as_str())];
-    let r = || {
-        fake(&live)
-            .reply("gh pr view issue-12", &pr(&head, "green"))
-            .reply("git -C", "")
-    };
-    let (out, _) = drive(&c, &r());
-    assert!(kinds(&c, "supersede").is_empty(), "the idle lane is not killed: {out}");
-    assert!(started("sendmeter-impl-12").is_empty(), "no new lane: {out}");
+    let r = fake(&[("sendmeter-impl-12", "done", at_.as_str())])
+        .reply("gh pr view issue-12", &pr(&head, "green"))
+        .reply("git -C", "");
+    sh().set("sendmeter-impl-12", |t| {
+        t["session"] = json!({"id": "s1", "usage": {"used": 10_000, "size": 200_000}});
+    });
+    let (out, _) = drive(&c, &r);
     let told = sh().sent("sendmeter-impl-12");
-    assert_eq!(told.iter().filter(|t| t.contains(body)).count(), 1, "{told:?} {out}");
-    assert_eq!(state(&c), "fix(1)");
-    let (again, _) = drive(&at(&c, 60), &r());
-    assert!(kinds(&c, "supersede").is_empty(), "{again}");
-    assert!(kinds(&c, "respawn").is_empty(), "{again}");
-    assert!(started("sendmeter-impl-12").is_empty(), "{again}");
-    assert_eq!(
-        sh().sent("sendmeter-impl-12").len(),
-        told.len(),
-        "prompted once: {again}"
+    assert!(
+        !told.iter().any(|t| t.starts_with("drover: fix round")),
+        "the warm lane is not prompted: {told:?} {out}"
     );
+    assert_eq!(started("sendmeter-impl-12").len(), 1, "a fresh lane: {out}");
+    assert!(
+        kinds(&c, "spawn").iter().all(|e| e.data.get("reused").is_none()),
+        "{out}"
+    );
+    assert_eq!(state(&c), "fix(1)");
 }
 
 fn working_impl_done_at(name: &str) -> (drover::Ctx, PathBuf, String) {

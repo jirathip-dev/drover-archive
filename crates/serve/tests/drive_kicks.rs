@@ -1295,6 +1295,9 @@ fn ci_red_after_pass(name: &str, live: bool) -> (drover::Ctx, FakeShed, Replies)
     sh.lane("sendmeter-rev-1-r1", "idle", &rev.to_string_lossy());
     if live {
         sh.lane("sendmeter-impl-1", "idle", &wt.to_string_lossy());
+        sh.set("sendmeter-impl-1", |t| {
+            t["session"] = serde_json::json!({"id": "s1", "usage": {"used": 50_000, "size": 200_000}});
+        });
     }
     let red = serde_json::json!({"__typename": "CheckRun", "name": "ui-webkit", "status": "COMPLETED",
         "conclusion": "FAILURE", "detailsUrl": "https://github.com/jirathip-dev/sendmeter/actions/runs/777/job/1"});
