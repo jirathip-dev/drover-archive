@@ -297,24 +297,10 @@ impl Server<'_> {
             .get("repo")
             .filter(|r| tab.fleets.iter().any(|f| &f.name == *r))
             .map(String::as_str);
-        let all: usize = active.iter().map(|c| c.rows.len()).sum();
-        let mut opts = vec![chip("all", format!("all {all}"))];
-        let dot = |c: &QueueCard| format!("{} {}{}", c.name, c.rows.len(), if c.need > 0 { " ●" } else { "" });
-        opts.extend(active.iter().map(|f| chip(&f.name, dot(f))));
-        if !off.is_empty() {
-            opts.push(k::ChoiceOption {
-                values: Some(fields([("sheet", "/screens/fleets".into())])),
-                ..chip("paused", format!("paused {}", off.len()))
-            });
-        }
         let mut shown: Vec<&QueueCard> = tab.fleets.iter().filter(|f| sel.is_none_or(|s| f.name == s)).collect();
         shown.sort_by_key(|c| c.need == 0);
-        let repos = chips("repo", opts)
-            .id("repo")
-            .selected(vec![sel.unwrap_or("all").to_string()])
-            .action("filter");
         let mut blocks = vec![
-            chips_block(repos),
+            repo_chips(&active, &off, sel),
             stats(ctx, &ev, &ev.states, sel, &lanes),
             counts(&shown.iter().copied().filter(|c| !paused(c)).collect::<Vec<_>>()),
         ];
@@ -326,35 +312,60 @@ impl Server<'_> {
                 .iter()
                 .map(|c| card::fleet_card(ctx, &ev, c, q, &lanes, late.as_ref())),
         );
-        let mut kept = q.clone();
-        kept.retain(|k, _| k != "repo" || sel.is_some());
-        let stream = card::view(&kept, "", "").replacen("/screens/queue", "/screens/queue/stream", 1);
-        let menu = vec![
-            Act {
-                label: "Fleets…".into(),
-                tap: Some(sheet("/screens/fleets")),
-                ..Act::default()
-            },
-            Act {
-                label: "Drive all now".into(),
-                action: Some("drive-all".into()),
-                ..Act::default()
-            },
-        ];
-        let more = Act {
-            label: "More".into(),
-            icon: Some("more".into()),
-            menu: Some(menu),
-            ..Act::default()
-        };
+        let stream = queue_stream(q, sel);
         let badge = self.needs_count(ctx, &ev);
         k::Screen::new()
             .id("queue")
             .title("Queue")
             .stream(stream)
             .badge(u64::try_from(badge).unwrap_or(u64::MAX))
-            .actions(vec![more])
+            .actions(vec![more_act()])
             .blocks(blocks)
             .block()
+    }
+}
+
+fn repo_chips(active: &[&QueueCard], off: &[&QueueCard], sel: Option<&str>) -> k::Block {
+    let all: usize = active.iter().map(|c| c.rows.len()).sum();
+    let mut opts = vec![chip("all", format!("all {all}"))];
+    let dot = |c: &QueueCard| format!("{} {}{}", c.name, c.rows.len(), if c.need > 0 { " ●" } else { "" });
+    opts.extend(active.iter().map(|f| chip(&f.name, dot(f))));
+    if !off.is_empty() {
+        opts.push(k::ChoiceOption {
+            values: Some(fields([("sheet", "/screens/fleets".into())])),
+            ..chip("paused", format!("paused {}", off.len()))
+        });
+    }
+    let repos = chips("repo", opts)
+        .id("repo")
+        .selected(vec![sel.unwrap_or("all").to_string()])
+        .action("filter");
+    chips_block(repos)
+}
+
+fn queue_stream(q: &Q, sel: Option<&str>) -> String {
+    let mut kept = q.clone();
+    kept.retain(|k, _| k != "repo" || sel.is_some());
+    card::view(&kept, "", "").replacen("/screens/queue", "/screens/queue/stream", 1)
+}
+
+fn more_act() -> Act {
+    let menu = vec![
+        Act {
+            label: "Fleets…".into(),
+            tap: Some(sheet("/screens/fleets")),
+            ..Act::default()
+        },
+        Act {
+            label: "Drive all now".into(),
+            action: Some("drive-all".into()),
+            ..Act::default()
+        },
+    ];
+    Act {
+        label: "More".into(),
+        icon: Some("more".into()),
+        menu: Some(menu),
+        ..Act::default()
     }
 }

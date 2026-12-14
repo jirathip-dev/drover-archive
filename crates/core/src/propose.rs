@@ -408,8 +408,7 @@ pub fn rollouts(events: &[Event]) -> Vec<&Event> {
         .collect()
 }
 
-/// After `fleet` #`n` merged with a `## Rollout` in `body`: logs `rollout-open` once and posts its config card, built from its `toml` fenced lines over the live fleet.toml (else naming why they do not apply, with no diff), to the thread that filed it (else the repo's newest). With no `toml` lines it logs `rollout-done` instead.
-pub fn open_rollout(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), body: &str) -> Result<()> {
+pub(crate) fn open_rollout(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), body: &str) -> Result<()> {
     let Some(ro) = rollout(body) else {
         return Ok(());
     };

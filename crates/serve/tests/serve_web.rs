@@ -435,12 +435,7 @@ fn page_reads_only_cached_pr_data_and_serves_pwa_assets() {
     assert!(page.contains("data-ts=1000000"), "render time for the stale badge");
 }
 
-#[test]
-fn lanes_group_by_fleet_and_skip_sessions_drover_did_not_spawn() {
-    let d = tmpdir("lanes");
-    let two = format!("{CONFIG}\n[fleet.tangelo]\nrepo = \"o/tangelo-apps\"\nlocal = \"/p/tangelo-apps\"\nintegration = \"staging\"\n");
-    let c = ctx(&d, &two);
-    let cfg = drover::config::Config::load(&c.config).unwrap();
+fn seed_two_fleet_spawns(c: &drover::Ctx) {
     let ev = |fleet: &str, issue: Option<u64>, d: serde_json::Value| {
         append(&c.state, &Event::new(900_000, fleet, issue, "spawn", d)).unwrap();
     };
@@ -464,6 +459,47 @@ fn lanes_group_by_fleet_and_skip_sessions_drover_did_not_spawn() {
         Some(7),
         json!({"role": "impl", "agent": "tangelo-impl-7", "harness": "claude", "pane": "w5:p1"}),
     );
+}
+
+fn assert_lanes_screen(c: &drover::Ctx, wt: &str) {
+    let sh = FakeShed::attached(c);
+    sh.lane("sendmeter-impl-12", "working", "/x");
+    sh.set("sendmeter-impl-12", |t| {
+        t["reported"]["note"] = json!("running: cargo test (4m)");
+    });
+    sh.lane("tangelo-design-5", "done", "/x");
+    for (name, harness, cwd, state) in [
+        ("w3", "claude", wt, "working"),
+        ("side-project", "codex", "/Users/me/Projects/side", "idle"),
+    ] {
+        sh.add(name, json!({"fleet": "", "harness": harness}));
+        sh.set(name, |t| {
+            (t["cwd"], t["reported"]) = (json!(cwd), json!({"state": state}));
+        });
+    }
+    sh.lane("tangelo-impl-7", "blocked", "/p/tangelo-apps");
+    let f = Fake::default();
+    let r = sh.on(&f);
+    let lanes = screen(&Server::new(c, &r, Some(ADDR.into())), "/screens/lanes");
+    assert_eq!(find(&lanes, "lanes-working").unwrap()["header"], "working (1)");
+    assert_eq!(
+        find(&lanes, "l-sendmeter-impl-12").unwrap()["subtitle"],
+        "impl · ‹local› · running: cargo test (4m)"
+    );
+    assert_eq!(
+        find(&lanes, "lanes-stuck").unwrap_or_else(|| panic!("{lanes}"))["blocks"][0]["rows"][0]["id"],
+        "l-sendmeter-rev-9-r1",
+        "a log/pane mismatch is dead"
+    );
+}
+
+#[test]
+fn lanes_group_by_fleet_and_skip_sessions_drover_did_not_spawn() {
+    let d = tmpdir("lanes");
+    let two = format!("{CONFIG}\n[fleet.tangelo]\nrepo = \"o/tangelo-apps\"\nlocal = \"/p/tangelo-apps\"\nintegration = \"staging\"\n");
+    let c = ctx(&d, &two);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    seed_two_fleet_spawns(&c);
     let events = read(&c.state).unwrap();
     let st = drover::events::fold(&events);
     let wt = c.worktrees.join("tangelo-apps/designer").to_string_lossy().into_owned();
@@ -507,35 +543,7 @@ fn lanes_group_by_fleet_and_skip_sessions_drover_did_not_spawn() {
         (lanes[0].model.as_deref(), lanes[0].effort.as_deref(), lanes[0].issue),
         (Some("opus"), Some("high"), Some(12))
     );
-    let sh = FakeShed::attached(&c);
-    sh.lane("sendmeter-impl-12", "working", "/x");
-    sh.set("sendmeter-impl-12", |t| {
-        t["reported"]["note"] = json!("running: cargo test (4m)");
-    });
-    sh.lane("tangelo-design-5", "done", "/x");
-    for (name, harness, cwd, state) in [
-        ("w3", "claude", wt.as_str(), "working"),
-        ("side-project", "codex", "/Users/me/Projects/side", "idle"),
-    ] {
-        sh.add(name, json!({"fleet": "", "harness": harness}));
-        sh.set(name, |t| {
-            (t["cwd"], t["reported"]) = (json!(cwd), json!({"state": state}));
-        });
-    }
-    sh.lane("tangelo-impl-7", "blocked", "/p/tangelo-apps");
-    let f = Fake::default();
-    let r = sh.on(&f);
-    let lanes = screen(&Server::new(&c, &r, Some(ADDR.into())), "/screens/lanes");
-    assert_eq!(find(&lanes, "lanes-working").unwrap()["header"], "working (1)");
-    assert_eq!(
-        find(&lanes, "l-sendmeter-impl-12").unwrap()["subtitle"],
-        "impl · ‹local› · running: cargo test (4m)"
-    );
-    assert_eq!(
-        find(&lanes, "lanes-stuck").unwrap_or_else(|| panic!("{lanes}"))["blocks"][0]["rows"][0]["id"],
-        "l-sendmeter-rev-9-r1",
-        "a log/pane mismatch is dead"
-    );
+    assert_lanes_screen(&c, &wt);
 }
 
 #[test]

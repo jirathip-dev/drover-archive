@@ -228,8 +228,7 @@ pub fn accounts(r: &dyn Runner, w: &Wire) -> Result<Vec<proto::Account>> {
     Ok(serde_json::from_value(call(r, w, Method::AccountLs, ls)?)?)
 }
 
-/// Doctor's rows of shed's own checks on host `host` (`doctor` on `w`): one per check under the host, `✓`, `!` or `✗` with its detail; one `✗` naming the host when its shed does not answer.
-pub fn doctor_rows(r: &dyn Runner, w: &Wire, host: &str) -> Vec<String> {
+pub(crate) fn doctor_rows(r: &dyn Runner, w: &Wire, host: &str) -> Vec<String> {
     let got = call(r, w, Method::Doctor, json!(proto::DoctorParams::default()))
         .and_then(|v| Ok(serde_json::from_value::<Vec<proto::DoctorCheck>>(v)?));
     match got {
@@ -366,8 +365,7 @@ pub fn upload(r: &dyn Runner, name: &str, file: &str, bytes: &[u8]) -> Result<St
 
 const UPLOAD_CHUNK: usize = 1 << 20;
 
-/// `prompt` with the files `upload` saved for `name`, by handle: shed sends each as the agent takes it.
-pub fn prompt_with(r: &dyn Runner, name: &str, text: &str, attachments: &[String]) -> Result<()> {
+pub(crate) fn prompt_with(r: &dyn Runner, name: &str, text: &str, attachments: &[String]) -> Result<()> {
     let w = &crate::session::list::wire(r)?;
     let working = StateParams {
         name: name.into(),

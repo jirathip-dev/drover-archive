@@ -189,6 +189,18 @@ impl Server<'_> {
             format!("Not approved: `{dir}/` on `design` at {sha:.7}, the latest read.")
         };
         let mut blocks = vec![text("design-state", state)];
+        blocks.extend(self.design_readme(f, sha, dir, &names));
+        blocks.extend(render_sections(&r.files));
+        let head = r.issue.map_or_else(|| dir.to_string(), |n| format!("#{n} {dir}/"));
+        Some(
+            k::Modal::new(format!("{head} at {sha:.7}"), blocks)
+                .id(format!("designs-{}-{dir}", f.name))
+                .cancel("Done")
+                .block(),
+        )
+    }
+
+    fn design_readme(&self, f: &Fleet, sha: &str, dir: &str, names: &str) -> Option<k::Block> {
         let md = (names.lines())
             .find(|p| p.to_ascii_lowercase().ends_with(".md"))
             .map_or_else(
@@ -202,45 +214,43 @@ impl Server<'_> {
                 },
                 |p| (p.to_string(), self.design_git(f, &["show", &format!("{sha}:{p}")])),
             );
-        if let (p, Some(body)) = md {
-            blocks.push(section(
-                "design-readme",
-                &p,
-                super::sheets::markdown("design-readme-body", &body),
-            ));
-        }
-        let images: Vec<k::Image> = (r.files.iter().filter(|x| x.kind == "image"))
-            .map(|x| k::Image {
-                src: x.src.clone(),
-                alt: Some(x.path.clone()),
-                caption: Some(x.path.clone()),
-                badge: None,
-            })
-            .collect();
-        if !images.is_empty() {
-            blocks.push(section(
-                "pngs",
-                "renders",
-                vec![k::Images::new(images).id("png-list").block()],
-            ));
-        }
-        let pages: Vec<k::Block> = (r.files.iter().filter(|x| x.kind == "page"))
-            .enumerate()
-            .map(|(i, x)| super::parts::link(&format!("page-{i}"), &x.path, url(x.src.as_str())).block())
-            .collect();
-        if !pages.is_empty() {
-            blocks.push(section(
-                "pages",
-                "mockups (sandboxed)",
-                vec![rows_list("page-list", pages)],
-            ));
-        }
-        let head = r.issue.map_or_else(|| dir.to_string(), |n| format!("#{n} {dir}/"));
-        Some(
-            k::Modal::new(format!("{head} at {sha:.7}"), blocks)
-                .id(format!("designs-{}-{dir}", f.name))
-                .cancel("Done")
-                .block(),
-        )
+        let (p, body) = md;
+        let body = body?;
+        Some(section(
+            "design-readme",
+            &p,
+            super::sheets::markdown("design-readme-body", &body),
+        ))
     }
+}
+
+fn render_sections(files: &[DesignFile]) -> Vec<k::Block> {
+    let mut blocks = vec![];
+    let images: Vec<k::Image> = (files.iter().filter(|x| x.kind == "image"))
+        .map(|x| k::Image {
+            src: x.src.clone(),
+            alt: Some(x.path.clone()),
+            caption: Some(x.path.clone()),
+            badge: None,
+        })
+        .collect();
+    if !images.is_empty() {
+        blocks.push(section(
+            "pngs",
+            "renders",
+            vec![k::Images::new(images).id("png-list").block()],
+        ));
+    }
+    let pages: Vec<k::Block> = (files.iter().filter(|x| x.kind == "page"))
+        .enumerate()
+        .map(|(i, x)| super::parts::link(&format!("page-{i}"), &x.path, url(x.src.as_str())).block())
+        .collect();
+    if !pages.is_empty() {
+        blocks.push(section(
+            "pages",
+            "mockups (sandboxed)",
+            vec![rows_list("page-list", pages)],
+        ));
+    }
+    blocks
 }

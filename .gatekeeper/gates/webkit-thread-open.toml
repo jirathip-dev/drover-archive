@@ -5,4 +5,4 @@ leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/screen_blocks.rs"]
-run = "scripts/webkit.sh cargo test --locked --test serve_web screen_blocks::parity_46 -- --nocapture"
+run = "scripts/webkit.sh cargo test --locked --test suite screen_blocks::parity_46 -- --nocapture"

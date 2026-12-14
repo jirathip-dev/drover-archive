@@ -4,4 +4,4 @@ budget_secs = 300
 leg = "ui-webkit"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/keyboard_webkit.rs", "crates/serve/tests/ui/keyboard.mjs", "crates/serve/tests/url_links.rs", "crates/serve/tests/parity_webkit.rs"]
-run = "scripts/webkit.sh {tool:cargo-nextest} nextest run --locked --no-fail-fast --test-threads 2 --test ui_webkit -E 'test(/^keyboard_webkit::/) | test(/^url_links::/) | test(/^parity_webkit::/)'"
+run = "scripts/webkit.sh {tool:cargo-nextest} nextest run --locked --no-fail-fast --test-threads 2 --test suite -E 'test(/^keyboard_webkit::/) | test(/^url_links::/) | test(/^parity_webkit::/)'"

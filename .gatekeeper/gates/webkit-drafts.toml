@@ -5,4 +5,4 @@ leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/page_drafts.rs", "crates/serve/tests/ui/build.mjs", "crates/serve/tests/ui/drafts.mjs", "crates/serve/tests/ui/repaint.mjs", "crates/serve/tests/ui/compose.mjs", "crates/serve/tests/ui/answered.mjs", "crates/serve/tests/ui/optimistic.mjs", "crates/serve/tests/ui/settled.mjs", "crates/serve/tests/ui/revive.mjs", "crates/serve/tests/ui/stray.mjs", "crates/serve/tests/ui/viewer.mjs", "crates/serve/tests/ui/design_viewer.mjs", "crates/serve/tests/ui/webkit.mjs"]
-run = "scripts/webkit.sh cargo test --locked --test ui_webkit page_drafts::"
+run = "scripts/webkit.sh cargo test --locked --test suite page_drafts::"

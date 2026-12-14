@@ -431,64 +431,90 @@ pub(in crate::serve) fn epic_graph(ctx: &Ctx, cfg: &Config, ev: &Log, fleet: &st
     }
 }
 
-pub(in crate::serve) fn issue_graph(ctx: &Ctx, cfg: &Config, ev: &Log, fleet: &str, issue: u64) -> Option<DepGraph> {
-    let closed_ext = closed_refs(ev);
-    let local_closed = local_closed_set(ctx, cfg);
-    let me_id = node_id(fleet, issue);
-    let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
-    let mut edges: Vec<GraphEdge> = vec![];
-    let mut edge_seen: BTreeSet<(String, String)> = BTreeSet::new();
+struct Walk<'a> {
+    ctx: &'a Ctx,
+    cfg: &'a Config,
+    ev: &'a Log,
+    closed_ext: BTreeSet<String>,
+    local_closed: BTreeSet<(String, u64)>,
+    nodes: BTreeMap<String, GraphNode>,
+    edges: Vec<GraphEdge>,
+    seen: BTreeSet<(String, String)>,
+}
 
-    let my_q = crate::queue::replay(ev, fleet);
-    if let Some(qi) = my_q.iter().find(|i| i.issue == issue) {
-        for b in item_blockers(cfg, ev, &closed_ext, &local_closed, fleet, qi) {
+impl Walk<'_> {
+    fn link(&mut self, from: &str, to: &str) {
+        if self.seen.insert((from.to_string(), to.to_string())) {
+            self.edges.push(GraphEdge {
+                from: from.to_string(),
+                to: to.to_string(),
+                cycle: false,
+            });
+        }
+    }
+
+    fn upstream(&mut self, fleet: &str, issue: u64, me_id: &str) {
+        let (ctx, cfg, ev) = (self.ctx, self.cfg, self.ev);
+        let my_q = crate::queue::replay(ev, fleet);
+        let Some(qi) = my_q.iter().find(|i| i.issue == issue) else {
+            return;
+        };
+        for b in item_blockers(cfg, ev, &self.closed_ext, &self.local_closed, fleet, qi) {
             let from_id = ext_id(&b);
-            if edge_seen.insert((from_id.clone(), me_id.clone())) {
-                edges.push(GraphEdge {
-                    from: from_id.clone(),
-                    to: me_id.clone(),
-                    cycle: false,
-                });
-            }
+            self.link(&from_id, me_id);
             let dim = !b.open;
-            nodes
+            self.nodes
                 .entry(from_id)
                 .or_insert_with(|| node_from_blocker(ctx, cfg, ev, &b, Some(fleet), false, dim));
         }
     }
 
-    for fname in cfg.fleet.keys() {
-        let q = crate::queue::replay(ev, fname);
-        for qi in &q {
-            if fname == fleet && qi.issue == issue {
-                continue;
+    fn downstream(&mut self, fleet: &str, issue: u64, me_id: &str) {
+        let (ctx, cfg, ev) = (self.ctx, self.cfg, self.ev);
+        for fname in cfg.fleet.keys() {
+            let q = crate::queue::replay(ev, fname);
+            for qi in &q {
+                if fname == fleet && qi.issue == issue {
+                    continue;
+                }
+                let blockers = item_blockers(cfg, ev, &self.closed_ext, &self.local_closed, fname, qi);
+                let blocks_it = blockers
+                    .iter()
+                    .any(|b| b.fleet.as_deref() == Some(fleet) && b.issue == issue);
+                if !blocks_it {
+                    continue;
+                }
+                let to_id = node_id(fname, qi.issue);
+                self.link(me_id, &to_id);
+                let show_fleet = fname != fleet;
+                self.nodes
+                    .entry(to_id)
+                    .or_insert_with(|| node_from_known(ctx, cfg, ev, fname, qi.issue, show_fleet, false, false));
             }
-            let blockers = item_blockers(cfg, ev, &closed_ext, &local_closed, fname, qi);
-            let blocks_it = blockers
-                .iter()
-                .any(|b| b.fleet.as_deref() == Some(fleet) && b.issue == issue);
-            if !blocks_it {
-                continue;
-            }
-            let to_id = node_id(fname, qi.issue);
-            if edge_seen.insert((me_id.clone(), to_id.clone())) {
-                edges.push(GraphEdge {
-                    from: me_id.clone(),
-                    to: to_id.clone(),
-                    cycle: false,
-                });
-            }
-            let show_fleet = fname != fleet;
-            nodes
-                .entry(to_id)
-                .or_insert_with(|| node_from_known(ctx, cfg, ev, fname, qi.issue, show_fleet, false, false));
         }
     }
+}
 
-    if edges.is_empty() {
+pub(in crate::serve) fn issue_graph(ctx: &Ctx, cfg: &Config, ev: &Log, fleet: &str, issue: u64) -> Option<DepGraph> {
+    let me_id = node_id(fleet, issue);
+    let mut w = Walk {
+        ctx,
+        cfg,
+        ev,
+        closed_ext: closed_refs(ev),
+        local_closed: local_closed_set(ctx, cfg),
+        nodes: BTreeMap::new(),
+        edges: vec![],
+        seen: BTreeSet::new(),
+    };
+    w.upstream(fleet, issue, &me_id);
+    w.downstream(fleet, issue, &me_id);
+    if w.edges.is_empty() {
         return None;
     }
-
+    let Walk {
+        mut nodes, mut edges, ..
+    } = w;
     nodes
         .entry(me_id.clone())
         .or_insert_with(|| node_from_known(ctx, cfg, ev, fleet, issue, false, false, false));
@@ -505,29 +531,7 @@ pub(in crate::serve) fn issue_graph(ctx: &Ctx, cfg: &Config, ev: &Log, fleet: &s
 }
 
 pub(in crate::serve) fn diagram_blocks(id: &str, g: &DepGraph) -> Vec<k::Block> {
-    let nodes: Vec<k::Node> = g
-        .nodes
-        .iter()
-        .map(|n| {
-            let look = if n.ghost {
-                Some(k::NodeLook::Ghost)
-            } else if n.dim {
-                Some(k::NodeLook::Dim)
-            } else {
-                None
-            };
-            let chips: Vec<String> = n.labels.iter().map(|l| l.name.clone()).collect();
-            k::Node {
-                id: Some(n.id.clone()),
-                label: Some(n.label.clone()),
-                state: Some(parse_tone(&n.tone)),
-                look,
-                chips: (!chips.is_empty()).then_some(chips),
-                tap: Some(n.tap.clone()),
-                ..k::Node::default()
-            }
-        })
-        .collect();
+    let nodes: Vec<k::Node> = g.nodes.iter().map(diagram_node).collect();
     let edges: Vec<k::DiagramEdge> = g
         .edges
         .iter()
@@ -546,6 +550,34 @@ pub(in crate::serve) fn diagram_blocks(id: &str, g: &DepGraph) -> Vec<k::Block> 
         diag = diag.selected(sel.as_str());
     }
     let mut out = vec![diag.block()];
+    let flags = graph_flags(id, g);
+    if !flags.is_empty() {
+        out.push(rows_list(&format!("{id}-flags"), flags));
+    }
+    out
+}
+
+fn diagram_node(n: &GraphNode) -> k::Node {
+    let look = if n.ghost {
+        Some(k::NodeLook::Ghost)
+    } else if n.dim {
+        Some(k::NodeLook::Dim)
+    } else {
+        None
+    };
+    let chips: Vec<String> = n.labels.iter().map(|l| l.name.clone()).collect();
+    k::Node {
+        id: Some(n.id.clone()),
+        label: Some(n.label.clone()),
+        state: Some(parse_tone(&n.tone)),
+        look,
+        chips: (!chips.is_empty()).then_some(chips),
+        tap: Some(n.tap.clone()),
+        ..k::Node::default()
+    }
+}
+
+fn graph_flags(id: &str, g: &DepGraph) -> Vec<k::Block> {
     let mut flags: Vec<k::Block> = vec![];
     for (idx, c) in g.cycles.iter().enumerate() {
         let mut r = titled(format!("{id}-cycle-{idx}"), c.label.as_str())
@@ -569,8 +601,5 @@ pub(in crate::serve) fn diagram_blocks(id: &str, g: &DepGraph) -> Vec<k::Block> 
         .tap(n.tap.clone());
         flags.push(r.block());
     }
-    if !flags.is_empty() {
-        out.push(rows_list(&format!("{id}-flags"), flags));
-    }
-    out
+    flags
 }

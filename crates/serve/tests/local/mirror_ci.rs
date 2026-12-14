@@ -161,71 +161,9 @@ impl Host {
 
     fn jobs(self, run: u64, attempt: u64, st: St) -> String {
         match self {
-            Host::Gitlab => {
-                let mut all = vec![];
-                for k in 1..=attempt {
-                    let mut j = fixture("gitlab/job.json");
-                    let now = k == attempt;
-                    let status = if now { gl(st) } else { "failed" };
-                    let reason = match st {
-                        St::Infra => json!("runner_system_failure"),
-                        _ if status == "failed" => json!("script_failure"),
-                        _ => Value::Null,
-                    };
-                    set(&mut j, "id", json!(run * 10 + k));
-                    set(&mut j, "status", json!(status));
-                    set(&mut j, "failure_reason", reason);
-                    all.push(j);
-                }
-                let mut t = fixture("gitlab/job.json");
-                set(&mut t, "id", json!(run * 10 + 9));
-                set(&mut t, "name", json!("test"));
-                all.push(t);
-                json!(all).to_string()
-            }
-            Host::Github => {
-                let mut j = fixture("github/job.json");
-                set(&mut j, "id", json!(run * 10 + attempt));
-                set(&mut j, "run_attempt", json!(attempt));
-                match st {
-                    St::Green => {}
-                    St::Red => {
-                        set(&mut j, "conclusion", json!("failure"));
-                        j["steps"][1]["conclusion"] = json!("failure");
-                    }
-                    St::Infra => {
-                        set(&mut j, "conclusion", json!("timed_out"));
-                        for s in j["steps"].as_array_mut().unwrap() {
-                            s["status"] = json!("queued");
-                            s["conclusion"] = Value::Null;
-                        }
-                    }
-                    St::Running => {
-                        set(&mut j, "status", json!("in_progress"));
-                        set(&mut j, "conclusion", Value::Null);
-                    }
-                }
-                json!({"total_count": 1, "jobs": [j]}).to_string()
-            }
-            Host::Azure => {
-                let mut t = fixture("azure/timeline.json");
-                let recs = t["records"].as_array_mut().unwrap();
-                recs[2]["attempt"] = json!(attempt);
-                match st {
-                    St::Green => {}
-                    St::Red => {
-                        recs[2]["result"] = json!("failed");
-                        recs[3]["result"] = json!("failed");
-                    }
-                    St::Infra => {
-                        recs[2]["result"] = json!("failed");
-                        recs[2]["issues"] =
-                            json!([{"type": "error", "message": "The agent lost communication with the server."}]);
-                    }
-                    St::Running => recs[2]["state"] = json!("inProgress"),
-                }
-                t.to_string()
-            }
+            Host::Gitlab => gitlab_jobs(run, attempt, st),
+            Host::Github => github_jobs(run, attempt, st),
+            Host::Azure => azure_jobs(attempt, st),
         }
     }
 
@@ -235,6 +173,73 @@ impl Host {
             Host::Github | Host::Azure => "docker build",
         }
     }
+}
+
+fn gitlab_jobs(run: u64, attempt: u64, st: St) -> String {
+    let mut all = vec![];
+    for k in 1..=attempt {
+        let mut j = fixture("gitlab/job.json");
+        let now = k == attempt;
+        let status = if now { gl(st) } else { "failed" };
+        let reason = match st {
+            St::Infra => json!("runner_system_failure"),
+            _ if status == "failed" => json!("script_failure"),
+            _ => Value::Null,
+        };
+        set(&mut j, "id", json!(run * 10 + k));
+        set(&mut j, "status", json!(status));
+        set(&mut j, "failure_reason", reason);
+        all.push(j);
+    }
+    let mut t = fixture("gitlab/job.json");
+    set(&mut t, "id", json!(run * 10 + 9));
+    set(&mut t, "name", json!("test"));
+    all.push(t);
+    json!(all).to_string()
+}
+
+fn github_jobs(run: u64, attempt: u64, st: St) -> String {
+    let mut j = fixture("github/job.json");
+    set(&mut j, "id", json!(run * 10 + attempt));
+    set(&mut j, "run_attempt", json!(attempt));
+    match st {
+        St::Green => {}
+        St::Red => {
+            set(&mut j, "conclusion", json!("failure"));
+            j["steps"][1]["conclusion"] = json!("failure");
+        }
+        St::Infra => {
+            set(&mut j, "conclusion", json!("timed_out"));
+            for s in j["steps"].as_array_mut().unwrap() {
+                s["status"] = json!("queued");
+                s["conclusion"] = Value::Null;
+            }
+        }
+        St::Running => {
+            set(&mut j, "status", json!("in_progress"));
+            set(&mut j, "conclusion", Value::Null);
+        }
+    }
+    json!({"total_count": 1, "jobs": [j]}).to_string()
+}
+
+fn azure_jobs(attempt: u64, st: St) -> String {
+    let mut t = fixture("azure/timeline.json");
+    let recs = t["records"].as_array_mut().unwrap();
+    recs[2]["attempt"] = json!(attempt);
+    match st {
+        St::Green => {}
+        St::Red => {
+            recs[2]["result"] = json!("failed");
+            recs[3]["result"] = json!("failed");
+        }
+        St::Infra => {
+            recs[2]["result"] = json!("failed");
+            recs[2]["issues"] = json!([{"type": "error", "message": "The agent lost communication with the server."}]);
+        }
+        St::Running => recs[2]["state"] = json!("inProgress"),
+    }
+    t.to_string()
 }
 
 struct Poll {
@@ -479,7 +484,6 @@ fn the_issue_closes_on_the_next_green_run_not_on_its_fix_merging() {
         file_one(&c, h);
         let merged = json!({"pr": "77", "merge_sha": sha(150), "into": "staging"});
         append(&c.state, &Event::new(c.now, "sendmeter", Some(ISSUE), "merged", merged)).unwrap();
-        assert!(drover::ci::awaits_green(&read(&c.state).unwrap(), "sendmeter", ISSUE));
         let f = watch(
             &c,
             h,
@@ -492,7 +496,6 @@ fn the_issue_closes_on_the_next_green_run_not_on_its_fix_merging() {
         let f = watch(&c, h, &poll(&[(103, St::Green)], &[(103, 1, St::Green)]));
         assert_eq!(f.count("gh issue close 2861"), 1, "{:?}", f.calls.borrow());
         assert_eq!(kinds(&c, "watch-green").len(), 1);
-        assert!(!drover::ci::awaits_green(&read(&c.state).unwrap(), "sendmeter", ISSUE));
         let f = watch(&c, h, &poll(&[(104, St::Red)], &[(104, 1, St::Red)]));
         assert_eq!(f.count(h.rerun_line()), 1, "after green a new red starts over");
     }

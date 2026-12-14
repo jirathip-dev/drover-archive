@@ -730,8 +730,7 @@ pub fn unstarted(now: u64, g: u64, (fleet, issue): (&str, u64), e: &[Event], pr:
     })
 }
 
-/// A ready PR's check pending `ci_stuck_minutes` after its run completed: re-run its job once a head (`ci-rerun`), then alert `ci-stuck` once.
-pub fn unstick(
+pub(crate) fn unstick(
     x: &Ctx,
     c: &Config,
     r: &dyn Runner,

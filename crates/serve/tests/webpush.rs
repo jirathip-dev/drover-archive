@@ -46,6 +46,22 @@ fn decrypt(body: &[u8], ua: &SecretKey, auth: &[u8]) -> Option<Vec<u8>> {
     (pt.pop() == Some(2)).then_some(pt)
 }
 
+fn subscribe_mac(c: &drover::Ctx, ua: &SecretKey) {
+    let f: std::collections::BTreeMap<String, String> = sub_form(ua, "https://push.example/ep")
+        .split('&')
+        .map(|kv| kv.split_once('=').unwrap())
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
+}
+
+fn push_count(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
 #[test]
 fn rfc8291_vector_encrypts_and_decrypts_back() {
     let (eph, ua) = (
@@ -280,18 +296,8 @@ fn phones_hear_owner_asks_and_defaults_never_a_waiting_routine_ask() {
     );
     let cfg = Config::parse(&toml).unwrap();
     let ua = SecretKey::from_slice(&d(UA_PRIVATE)).unwrap();
-    let f: std::collections::BTreeMap<String, String> = sub_form(&ua, "https://push.example/ep")
-        .split('&')
-        .map(|kv| kv.split_once('=').unwrap())
-        .map(|(k, v)| (k.into(), v.into()))
-        .collect();
-    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
-    let pushes = || {
-        std::fs::read_to_string(dir.join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
+    subscribe_mac(&c, &ua);
+    let pushes = || push_count(&dir);
     let ev = |kind: &str, d: serde_json::Value| Event::new(1, "sendmeter", Some(36), kind, d);
     let ask = |kind: &str| {
         ev(
@@ -325,12 +331,7 @@ fn needs_human_push_names_the_issue_the_reason_and_the_finding() {
     let c = ctx(&dir, CONFIG);
     let cfg = Config::parse(PUSH).unwrap();
     let ua = SecretKey::from_slice(&d(UA_PRIVATE)).unwrap();
-    let f: std::collections::BTreeMap<String, String> = sub_form(&ua, "https://push.example/ep")
-        .split('&')
-        .map(|kv| kv.split_once('=').unwrap())
-        .map(|(k, v)| (k.into(), v.into()))
-        .collect();
-    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
+    subscribe_mac(&c, &ua);
     let ev = |kind: &str, d: serde_json::Value| Event::new(1, "sendmeter", Some(96), kind, d);
     let v = serde_json::json!({"verdict": "FAIL", "sha": "a", "body": "FAIL\n\nblocking: src/x.rs:9 wrong\n"});
     emit(&c.state, &cfg, ev("verdict", v)).unwrap();
@@ -597,18 +598,8 @@ fn a_orchestrator_reply_and_a_thread_choice_push_with_the_thread_named() {
     let c = ctx(&dir, CONFIG);
     let cfg = Config::parse(PUSH).unwrap();
     let ua = SecretKey::from_slice(&d(UA_PRIVATE)).unwrap();
-    let f: std::collections::BTreeMap<String, String> = sub_form(&ua, "https://push.example/ep")
-        .split('&')
-        .map(|kv| kv.split_once('=').unwrap())
-        .map(|(k, v)| (k.into(), v.into()))
-        .collect();
-    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
-    let pushes = || {
-        std::fs::read_to_string(dir.join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
+    subscribe_mac(&c, &ua);
+    let pushes = || push_count(&dir);
     let last = || {
         let body = std::fs::read(dir.join("body")).unwrap();
         serde_json::from_slice::<serde_json::Value>(&decrypt(&body, &ua, &d(AUTH)).expect("decrypts")).unwrap()
@@ -644,18 +635,8 @@ fn parity_9_no_push_for_the_thread_open_on_a_board() {
     let c = ctx(&dir, CONFIG);
     let cfg = Config::parse(PUSH).unwrap();
     let ua = SecretKey::from_slice(&d(UA_PRIVATE)).unwrap();
-    let f: std::collections::BTreeMap<String, String> = sub_form(&ua, "https://push.example/ep")
-        .split('&')
-        .map(|kv| kv.split_once('=').unwrap())
-        .map(|(k, v)| (k.into(), v.into()))
-        .collect();
-    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
-    let pushes = || {
-        std::fs::read_to_string(dir.join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
+    subscribe_mac(&c, &ua);
+    let pushes = || push_count(&dir);
     for t in ["t1", "t2"] {
         let d = serde_json::json!({"thread": t, "title": "Grill"});
         emit(&c.state, &cfg, Event::new(100, "sendmeter", None, "thread-new", d)).unwrap();

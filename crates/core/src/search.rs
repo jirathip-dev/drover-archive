@@ -148,8 +148,7 @@ pub fn lane(ctx: &Ctx, agent: &str, t: &Transcript) -> Result<()> {
     })
 }
 
-/// The one back-fill of what state.db already holds: every thread message, ask, answer and issue.
-pub fn backfill(c: &Connection) -> Result<()> {
+pub(crate) fn backfill(c: &Connection) -> Result<()> {
     let q =
         "SELECT seq, json FROM events WHERE type IN ('thread-msg', 'decision') UNION ALL SELECT seq, json FROM asks";
     let rows: Vec<(u64, String)> = {
@@ -176,8 +175,7 @@ pub fn backfill(c: &Connection) -> Result<()> {
     issues.iter().try_for_each(|(f, n)| issue(c, (f, *n)))
 }
 
-/// The one back-fill of the lane logs kept beside `state`, each its own short write.
-pub fn backfill_lanes(c: &mut Connection, state: &Path) -> Result<()> {
+pub(crate) fn backfill_lanes(c: &mut Connection, state: &Path) -> Result<()> {
     if state.parent().is_none_or(|p| p.as_os_str().is_empty()) {
         return Ok(());
     }

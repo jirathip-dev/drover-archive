@@ -691,6 +691,31 @@ fn upload(p: &Value, uploads: &mut BTreeMap<String, Vec<u8>>, max: Option<u64>) 
     Ok(json!({"handle": handle, "size": size}))
 }
 
+fn prompted(name: &str, st: &mut State) -> Value {
+    let t = st.terms.get_mut(name).unwrap();
+    if t["acp"].is_string() {
+        phases(t, &mut st.events, st.phase_last.as_deref());
+    }
+    let was = t.as_object_mut().unwrap().remove("was");
+    if let Some(was) = was.filter(|w| !st.prompts_work || !w.is_null()) {
+        t["reported"] = was;
+    }
+    json!({})
+}
+
+fn agent_list(set: Option<&Value>) -> Value {
+    set.cloned()
+        .unwrap_or_else(|| json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]))
+}
+
+fn doctor(d: &Value) -> Result<Value, RpcError> {
+    match d {
+        Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
+        Value::Null => Ok(json!([])),
+        v => Ok(v.clone()),
+    }
+}
+
 fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if st.missing.iter().any(|x| x == m) {
         return Err(RpcError::new(ErrorCode::MethodNotFound, m));
@@ -707,10 +732,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let terms = &mut st.terms;
     match m {
         "run" if p["acp"].is_string() => run(name, p, st),
-        "agents" => Ok(st
-            .agents
-            .clone()
-            .unwrap_or_else(|| json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]))),
+        "agents" => Ok(agent_list(st.agents.as_ref())),
         "script" => script(p, st),
         "models.ls" => st
             .models
@@ -721,29 +743,14 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "account.ls" => Ok(json!(st.accounts)),
         "account.usage" if st.usage.is_null() => Err(RpcError::new(ErrorCode::MethodNotFound, m)),
         "account.usage" => Ok(st.usage.clone()),
-        "doctor" => match &st.doctor {
-            Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
-            Value::Null => Ok(json!([])),
-            v => Ok(v.clone()),
-        },
+        "doctor" => doctor(&st.doctor),
         "account.login" => Ok(login(p, terms)),
         "tools.check" => Ok(json!({"servers": [], "missing": st.tools_missing})),
         _ if !terms.contains_key(&name) => Err(gone()),
         "get" => Ok(terms[&name].clone()),
         "upload" => upload(p, &mut st.uploads, st.upload_max),
         "read" if p["events"] == true => Ok(history(p, &terms[&name])),
-        "send" if p["text"].as_str().is_some_and(|t| t.starts_with("\x1e{\"prompt\"")) => {
-            if terms[&name]["acp"].is_string() {
-                let t = terms.get_mut(&name).unwrap();
-                phases(t, &mut st.events, st.phase_last.as_deref());
-            }
-            let t = terms.get_mut(&name).unwrap();
-            let was = t.as_object_mut().unwrap().remove("was");
-            if let Some(was) = was.filter(|w| !st.prompts_work || !w.is_null()) {
-                t["reported"] = was;
-            }
-            Ok(json!({}))
-        }
+        "send" if p["text"].as_str().is_some_and(|t| t.starts_with("\x1e{\"prompt\"")) => Ok(prompted(&name, st)),
         "send" => Ok(json!({})),
         "wait" => {
             let outcome = st.waits.get(&name).map_or("matched", String::as_str);
@@ -752,14 +759,14 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "kill" => {
             let t = terms.get_mut(&name).unwrap();
             (t["state"], t["flow"]) = (json!("exited"), flow("exited"));
-            Ok(terms[&name].clone())
+            Ok(t.clone())
         }
         "rm" => Ok(terms.remove(&name).unwrap()),
         "state" => {
             let t = terms.get_mut(&name).unwrap();
             t["was"] = t["reported"].take();
             t["reported"] = json!({"state": p["state"]});
-            Ok(terms[&name].clone())
+            Ok(t.clone())
         }
         _ => Err(RpcError::new(ErrorCode::MethodNotFound, m)),
     }

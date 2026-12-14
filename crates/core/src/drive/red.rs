@@ -130,7 +130,29 @@ fn long(
     {
         return Ok(());
     }
-    let (q, open) = crate::events::with_states(events, |st| {
+    let (q, open) = queue_and_open(events, fleet);
+    let waits = base_red_waits(events, fleet, &open);
+    let fixes: BTreeMap<u64, Vec<&String>> = (open.iter())
+        .filter_map(|&n| {
+            let named = title_parts(ctx, fleet, n, parts);
+            (!named.is_empty()).then_some((n, named))
+        })
+        .collect();
+    let blocked = blocked_on_fix(ctx, fleet, &q, &fixes, parts);
+    let mutual = mutual_deadlocks(&fixes, &waits);
+    let waiting: Vec<String> = waits.iter().map(|(n, p)| format!("#{n} ({})", p.join(", "))).collect();
+    let (fixing, blocked_list) = (fmt_parts(&fixes), fmt_parts(&blocked));
+    let first = start.str("sha").unwrap_or_default();
+    let lines = long_lines((secs, first, parts), &waiting, &fixing, &blocked_list, &mutual);
+    let reason = lines.join(" · ");
+    writeln!(out, "{fleet} {reason}")?;
+    let d = json!({"first": first, "since": start.ts, "parts": parts, "waiting": waiting, "fixing": fixing,
+        "blocked": blocked_list, "mutual": mutual, "reason": reason});
+    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, LONG, d).push())
+}
+
+fn queue_and_open(events: &[Event], fleet: &str) -> (Vec<crate::queue::Item>, BTreeSet<u64>) {
+    crate::events::with_states(events, |st| {
         let q = crate::queue::view(events, st, fleet);
         let mut open: BTreeSet<u64> = (st.values())
             .filter(|s| s.fleet == fleet && !s.done())
@@ -138,20 +160,26 @@ fn long(
             .collect();
         open.extend(q.iter().map(|i| i.issue));
         (q, open)
-    });
-    let waits: BTreeMap<u64, Vec<String>> = (open.iter())
+    })
+}
+
+fn base_red_waits(events: &[Event], fleet: &str, open: &BTreeSet<u64>) -> BTreeMap<u64, Vec<String>> {
+    (open.iter())
         .filter_map(|&n| {
             let e = crate::events::last_of(events, "base-red", (fleet, n))?;
             (e.val("red") == &json!(true)).then(|| (n, strs(e.val("parts"))))
         })
-        .collect();
-    let fixes: BTreeMap<u64, Vec<&String>> = (open.iter())
-        .filter_map(|&n| {
-            let named = title_parts(ctx, fleet, n, parts);
-            (!named.is_empty()).then_some((n, named))
-        })
-        .collect();
-    let blocked: BTreeMap<u64, Vec<&String>> = (q.iter())
+        .collect()
+}
+
+fn blocked_on_fix<'a>(
+    ctx: &Ctx,
+    fleet: &str,
+    q: &[crate::queue::Item],
+    fixes: &BTreeMap<u64, Vec<&String>>,
+    parts: &'a [String],
+) -> BTreeMap<u64, Vec<&'a String>> {
+    (q.iter())
         .filter(|i| !fixes.contains_key(&i.issue))
         .filter_map(|i| {
             let mut hit: Vec<&String> = i
@@ -163,28 +191,29 @@ fn long(
             hit.dedup();
             (!hit.is_empty()).then_some((i.issue, hit))
         })
-        .collect();
-    let mutual = mutual_deadlocks(&fixes, &waits);
-    let waiting: Vec<String> = waits.iter().map(|(n, p)| format!("#{n} ({})", p.join(", "))).collect();
-    let (fixing, blocked_list) = (fmt_parts(&fixes), fmt_parts(&blocked));
-    let first = start.str("sha").unwrap_or_default();
+        .collect()
+}
+
+fn long_lines(
+    (secs, first, parts): (u64, &str, &[String]),
+    waiting: &[String],
+    fixing: &[String],
+    blocked_list: &[String],
+    mutual: &[String],
+) -> Vec<String> {
     let mut lines = vec![
         format!("staging red {}h: {}", secs / 3600, parts.join(", ")),
         format!("first red {first:.7}"),
     ];
     for (label, items) in [
-        ("waiting as base red", &waiting),
-        ("fixing", &fixing),
-        ("blocked on fix", &blocked_list),
+        ("waiting as base red", waiting),
+        ("fixing", fixing),
+        ("blocked on fix", blocked_list),
     ] {
         if !items.is_empty() {
             lines.push(format!("{label}: {}", items.join(", ")));
         }
     }
     lines.extend(mutual.iter().cloned());
-    let reason = lines.join(" · ");
-    writeln!(out, "{fleet} {reason}")?;
-    let d = json!({"first": first, "since": start.ts, "parts": parts, "waiting": waiting, "fixing": fixing,
-        "blocked": blocked_list, "mutual": mutual, "reason": reason});
-    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, LONG, d).push())
+    lines
 }

@@ -61,8 +61,7 @@ impl Version {
         patch: 0,
     };
 
-    /// Parse a bare `X.Y.Z` string with no prerelease or build metadata.
-    pub fn parse_bare(s: &str) -> Result<Version> {
+    pub(crate) fn parse_bare(s: &str) -> Result<Version> {
         let mut parts = s.split('.');
         let a = parts.next().ok_or_else(|| anyhow!("invalid version `{s}`"))?;
         let b = parts.next().ok_or_else(|| anyhow!("invalid version `{s}`"))?;
@@ -77,8 +76,7 @@ impl Version {
         })
     }
 
-    /// Parse a release tag `<prefix>X.Y.Z` or `<prefix>X.Y` (read as `X.Y.0`), ignoring non-release and prerelease tags.
-    pub fn parse_tag(tag: &str, prefix: &str) -> Option<Version> {
+    pub(crate) fn parse_tag(tag: &str, prefix: &str) -> Option<Version> {
         let name = tag.strip_prefix("refs/tags/").unwrap_or(tag);
         let bare = name.strip_prefix(prefix)?;
         Version::parse_bare(bare)

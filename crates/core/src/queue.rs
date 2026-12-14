@@ -734,15 +734,8 @@ pub fn skipped(
         return Some(q);
     }
     let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
-    let free = view(events, st, fleet)
-        .iter()
-        .any(|i| i.issue == n && labels(i).is_empty());
-    if let Some((v, starts, cap)) = f
-        .filter(|_| free)
-        .and_then(|f| flight_full(ctx, events, st, f, (fleet, n)))
-    {
-        let say = crate::promise::Say::InFlightCap(v.len() + starts, cap).line();
-        return Some((format!("in-flight cap {}/{cap}", v.len() + starts), say));
+    if let Some(c) = cap_held(events, st, f, fleet, (n, ctx)) {
+        return Some(c);
     }
     let now = ctx.now;
     let e = events
@@ -753,19 +746,7 @@ pub fn skipped(
     let (code, q) = (e.str("code")?, replay(events, fleet));
     let gs = f.map_or(vec![], |f| groups(&q, events, f, fleet, n));
     if let (Some(f), "SERIAL_BUSY") = (f, code) {
-        for g in &gs {
-            let h = holders(events, st, f, fleet, &g.name);
-            if h.len() >= g.max {
-                let who: Vec<u64> = h.iter().map(|s| s.issue).collect();
-                let held = format!("serial: {} held by {} ({}/{})", g.name, hashes(&who), h.len(), g.max);
-                return Some((format!("skip {code}"), held));
-            }
-        }
-        let g = &gs.first()?.name;
-        return Some((
-            format!("{g} slot free"),
-            crate::promise::Say::Starts(format!("{g} slot free;")).line(),
-        ));
+        return serial_busy(events, st, (f, fleet), &gs, code);
     }
     let mine = |m: u64| {
         f.is_some_and(|f| {
@@ -776,6 +757,56 @@ pub fn skipped(
     };
     let merged = |m: &Event| m.kind == "merged" && m.fleet == fleet && m.ts > e.ts && m.issue.is_some_and(mine);
     (!events.iter().any(merged)).then_some(())?;
+    refused_line(events, cfg, (fleet, n, ctx), (e, code), slots)
+}
+
+fn cap_held(
+    events: &[Event],
+    st: &States,
+    f: Option<&Fleet>,
+    fleet: &str,
+    (n, ctx): (u64, &crate::Ctx),
+) -> Option<(String, String)> {
+    let free = view(events, st, fleet)
+        .iter()
+        .any(|i| i.issue == n && labels(i).is_empty());
+    let (v, starts, cap) = f
+        .filter(|_| free)
+        .and_then(|f| flight_full(ctx, events, st, f, (fleet, n)))?;
+    let say = crate::promise::Say::InFlightCap(v.len() + starts, cap).line();
+    Some((format!("in-flight cap {}/{cap}", v.len() + starts), say))
+}
+
+fn serial_busy(
+    events: &[Event],
+    st: &States,
+    (f, fleet): (&Fleet, &str),
+    gs: &[Serial],
+    code: &str,
+) -> Option<(String, String)> {
+    for g in gs {
+        let h = holders(events, st, f, fleet, &g.name);
+        if h.len() >= g.max {
+            let who: Vec<u64> = h.iter().map(|s| s.issue).collect();
+            let held = format!("serial: {} held by {} ({}/{})", g.name, hashes(&who), h.len(), g.max);
+            return Some((format!("skip {code}"), held));
+        }
+    }
+    let g = &gs.first()?.name;
+    Some((
+        format!("{g} slot free"),
+        crate::promise::Say::Starts(format!("{g} slot free;")).line(),
+    ))
+}
+
+fn refused_line(
+    events: &[Event],
+    cfg: Option<&crate::config::Config>,
+    (fleet, n, ctx): (&str, u64, &crate::Ctx),
+    (e, code): (&Event, &str),
+    slots: &str,
+) -> Option<(String, String)> {
+    let now = ctx.now;
     let why = e.str("result")?.split_once(": ").map_or("", |w| w.1);
     let why = match code {
         "SPAWN_PENDING" => Some(slots).filter(|s| !s.is_empty())?.to_string(),
@@ -850,8 +881,7 @@ pub fn ls_json(events: &crate::events::Log, bundles: &[Event], fleet: &str) -> V
     Value::Array(view(events, st, fleet).iter().enumerate().map(row).collect())
 }
 
-/// `queue ls`'s lines: each row's place, issue, state, marks and its epic and wave tags.
-pub fn ls_text(rows: &Value, out: &mut dyn std::io::Write) -> anyhow::Result<()> {
+pub(crate) fn ls_text(rows: &Value, out: &mut dyn std::io::Write) -> anyhow::Result<()> {
     for r in rows.as_array().into_iter().flatten() {
         let i = Item {
             blockers: serde_json::from_value(r["blocked_by"].clone())?,

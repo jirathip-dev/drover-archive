@@ -642,9 +642,10 @@ pub(in crate::serve) fn item_blockers(
     out
 }
 
-pub(in crate::serve) fn collect(ctx: &Ctx, cfg: &Config, ev: &Log, lanes: &[Lane]) -> Vec<DeskItem> {
-    let closed_ext = closed_refs(ev);
-    let mut meta_by_fleet: BTreeMap<String, BTreeMap<u64, Meta>> = BTreeMap::new();
+type MetaByFleet = BTreeMap<String, BTreeMap<u64, Meta>>;
+
+fn metas(ctx: &Ctx, cfg: &Config) -> (MetaByFleet, BTreeSet<(String, u64)>) {
+    let mut meta_by_fleet: MetaByFleet = BTreeMap::new();
     let mut local_closed: BTreeSet<(String, u64)> = BTreeSet::new();
     for (fname, fc) in &cfg.fleet {
         let m = fleet_meta(ctx, fc);
@@ -655,99 +656,145 @@ pub(in crate::serve) fn collect(ctx: &Ctx, cfg: &Config, ev: &Log, lanes: &[Lane
         }
         meta_by_fleet.insert(fname.clone(), m);
     }
+    (meta_by_fleet, local_closed)
+}
 
+struct ItemBuild<'a> {
+    ctx: &'a Ctx,
+    cfg: &'a Config,
+    ev: &'a Log,
+    lanes: &'a [Lane],
+    closed_ext: &'a BTreeSet<String>,
+    local_closed: &'a BTreeSet<(String, u64)>,
+    fname: &'a String,
+    qmap: BTreeMap<u64, &'a crate::queue::Item>,
+    epic_titles: BTreeMap<u64, String>,
+    meta: Option<&'a BTreeMap<u64, Meta>>,
+}
+
+impl ItemBuild<'_> {
+    fn title_labels(&self, n: u64) -> (String, Vec<LabelChip>) {
+        let (ctx, fname) = (self.ctx, self.fname);
+        let m = self.meta.and_then(|m| m.get(&n));
+        let title = m
+            .map(|x| x.title.clone())
+            .filter(|t| !t.is_empty())
+            .or_else(|| gh::cached_title(ctx, fname, n))
+            .unwrap_or_default();
+        let labels = m
+            .map(|x| x.labels.clone())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| {
+                gh::cached_spec(ctx, fname, n)
+                    .map(|s| parse_labels(s.at("labels")))
+                    .unwrap_or_default()
+            });
+        (title, labels)
+    }
+
+    fn blockers(&self, n: u64) -> Vec<BlockerRef> {
+        self.qmap
+            .get(&n)
+            .map(|qi| {
+                item_blockers(self.cfg, self.ev, self.closed_ext, self.local_closed, self.fname, qi)
+                    .into_iter()
+                    .filter(|b| b.open)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn epic_title(&self, epic: Option<u64>) -> Option<String> {
+        epic.map(|p| {
+            self.epic_titles
+                .get(&p)
+                .cloned()
+                .filter(|t| !t.is_empty())
+                .or_else(|| issue_title(self.ctx, self.cfg, self.fname, p).into())
+                .unwrap_or_default()
+        })
+    }
+
+    fn item(&self, n: u64, pos: Option<usize>, st: Option<&IssueState>) -> DeskItem {
+        let (ev, fname) = (self.ev, self.fname);
+        let raw_state = st.map_or("queued", |s| s.state.as_str());
+        let (stage, badge) = stage_of(ev, fname, n, raw_state);
+        let (title, labels) = self.title_labels(n);
+        let epic = crate::epic::parent_of(ev, &ev.states, fname, n);
+        let lane_name = st.and_then(|s| s.lane.clone()).filter(|_| stage != "merged");
+        let lane_state = lane_name
+            .as_ref()
+            .and_then(|ln| self.lanes.iter().find(|l| l.name == *ln))
+            .map(|l| l.state.clone());
+        let t = st
+            .map(|s| s.last_ts)
+            .filter(|&ts| ts > 0)
+            .unwrap_or_else(|| crate::queue::queued_at(ev, fname, n));
+        DeskItem {
+            fleet: fname.clone(),
+            issue: n,
+            title,
+            stage: stage.to_string(),
+            state: raw_state.to_string(),
+            badge: badge.map(String::from),
+            lane: lane_name,
+            lane_state,
+            epic,
+            epic_title: self.epic_title(epic),
+            labels,
+            blockers: self.blockers(n),
+            pos,
+            t,
+        }
+    }
+}
+
+pub(in crate::serve) fn collect(ctx: &Ctx, cfg: &Config, ev: &Log, lanes: &[Lane]) -> Vec<DeskItem> {
+    let closed_ext = closed_refs(ev);
+    let (meta_by_fleet, local_closed) = metas(ctx, cfg);
     let mut out = vec![];
     for fname in cfg.fleet.keys() {
         let replayed = crate::queue::replay(ev, fname);
-        let qmap: BTreeMap<u64, &crate::queue::Item> = replayed.iter().map(|i| (i.issue, i)).collect();
-        let view = crate::queue::view(ev, &ev.states, fname);
-        let mut seen = BTreeSet::new();
         let epics = crate::epic::open(ctx, ev, &ev.states, fname);
-        let epic_titles: BTreeMap<u64, String> = epics.into_iter().map(|e| (e.parent, e.title)).collect();
-        let meta = meta_by_fleet.get(fname);
-
-        let build = |n: u64, pos: Option<usize>, st: Option<&IssueState>| -> DeskItem {
-            let raw_state = st.map_or("queued", |s| s.state.as_str());
-            let (stage, badge) = stage_of(ev, fname, n, raw_state);
-            let m = meta.and_then(|m| m.get(&n));
-            let title = m
-                .map(|x| x.title.clone())
-                .filter(|t| !t.is_empty())
-                .or_else(|| gh::cached_title(ctx, fname, n))
-                .unwrap_or_default();
-            let labels = m
-                .map(|x| x.labels.clone())
-                .filter(|l| !l.is_empty())
-                .unwrap_or_else(|| {
-                    gh::cached_spec(ctx, fname, n)
-                        .map(|s| parse_labels(s.at("labels")))
-                        .unwrap_or_default()
-                });
-            let blockers = qmap
-                .get(&n)
-                .map(|qi| {
-                    item_blockers(cfg, ev, &closed_ext, &local_closed, fname, qi)
-                        .into_iter()
-                        .filter(|b| b.open)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let epic = crate::epic::parent_of(ev, &ev.states, fname, n);
-            let epic_title = epic.map(|p| {
-                epic_titles
-                    .get(&p)
-                    .cloned()
-                    .filter(|t| !t.is_empty())
-                    .or_else(|| issue_title(ctx, cfg, fname, p).into())
-                    .unwrap_or_default()
-            });
-            let lane_name = st.and_then(|s| s.lane.clone()).filter(|_| stage != "merged");
-            let lane_state = lane_name
-                .as_ref()
-                .and_then(|ln| lanes.iter().find(|l| l.name == *ln))
-                .map(|l| l.state.clone());
-            let t = st
-                .map(|s| s.last_ts)
-                .filter(|&ts| ts > 0)
-                .unwrap_or_else(|| crate::queue::queued_at(ev, fname, n));
-            DeskItem {
-                fleet: fname.clone(),
-                issue: n,
-                title,
-                stage: stage.to_string(),
-                state: raw_state.to_string(),
-                badge: badge.map(String::from),
-                lane: lane_name,
-                lane_state,
-                epic,
-                epic_title,
-                labels,
-                blockers,
-                pos,
-                t,
-            }
+        let b = ItemBuild {
+            ctx,
+            cfg,
+            ev,
+            lanes,
+            closed_ext: &closed_ext,
+            local_closed: &local_closed,
+            fname,
+            qmap: replayed.iter().map(|i| (i.issue, i)).collect(),
+            epic_titles: epics.into_iter().map(|e| (e.parent, e.title)).collect(),
+            meta: meta_by_fleet.get(fname),
         };
-
-        for (idx, qi) in view.iter().enumerate() {
-            seen.insert(qi.issue);
-            let st = ev.states.get(&(fname.clone(), qi.issue));
-            out.push(build(qi.issue, Some(idx + 1), st));
-        }
-
-        let mut extra: Vec<&IssueState> = ev
-            .states
-            .values()
-            .filter(|s| s.fleet == *fname && !seen.contains(&s.issue) && s.state != "closed")
-            .filter(|s| s.state != "merged" || ctx.now.saturating_sub(s.last_ts) <= MERGED_SECS)
-            .filter(|s| !gh::cached_spec(ctx, fname, s.issue).is_some_and(|v| gh::is_pr(&v)))
-            .collect();
-        extra.sort_by(|a, b| b.last_ts.cmp(&a.last_ts).then(a.issue.cmp(&b.issue)));
-        for s in extra {
-            seen.insert(s.issue);
-            out.push(build(s.issue, None, Some(s)));
-        }
+        fleet_items(&b, &mut out);
     }
     out
+}
+
+fn fleet_items(b: &ItemBuild<'_>, out: &mut Vec<DeskItem>) {
+    let (ctx, ev, fname) = (b.ctx, b.ev, b.fname);
+    let view = crate::queue::view(ev, &ev.states, fname);
+    let mut seen = BTreeSet::new();
+    for (idx, qi) in view.iter().enumerate() {
+        seen.insert(qi.issue);
+        let st = ev.states.get(&(fname.clone(), qi.issue));
+        out.push(b.item(qi.issue, Some(idx + 1), st));
+    }
+
+    let mut extra: Vec<&IssueState> = ev
+        .states
+        .values()
+        .filter(|s| s.fleet == *fname && !seen.contains(&s.issue) && s.state != "closed")
+        .filter(|s| s.state != "merged" || ctx.now.saturating_sub(s.last_ts) <= MERGED_SECS)
+        .filter(|s| !gh::cached_spec(ctx, fname, s.issue).is_some_and(|v| gh::is_pr(&v)))
+        .collect();
+    extra.sort_by(|a, b| b.last_ts.cmp(&a.last_ts).then(a.issue.cmp(&b.issue)));
+    for s in extra {
+        seen.insert(s.issue);
+        out.push(b.item(s.issue, None, Some(s)));
+    }
 }
 
 pub(in crate::serve) fn matches(item: &DeskItem, f: &Filter) -> bool {
@@ -851,92 +898,9 @@ pub(in crate::serve) fn backlog_items(items: &[DeskItem], f: &Filter) -> Vec<Des
 
 pub(in crate::serve) fn group_items(items: &[DeskItem], group: &str) -> Vec<BacklogGroup> {
     match group {
-        "epic" => {
-            type EpicBucket = (Option<(String, u64)>, String, Vec<DeskItem>);
-            let mut order: Vec<EpicBucket> = vec![];
-            let mut none = vec![];
-            for it in items {
-                if let Some(p) = it.epic {
-                    let key = Some((it.fleet.clone(), p));
-                    if let Some(g) = order.iter_mut().find(|g| g.0 == key) {
-                        g.2.push(it.clone());
-                    } else {
-                        let title = it.epic_title.as_deref().unwrap_or_default().trim();
-                        let label = if title.is_empty() {
-                            format!("#{p}")
-                        } else {
-                            format!("#{p} {title}")
-                        };
-                        order.push((key, label, vec![it.clone()]));
-                    }
-                } else {
-                    none.push(it.clone());
-                }
-            }
-            let mut groups: Vec<BacklogGroup> = order
-                .into_iter()
-                .map(|(k, label, list)| {
-                    let id = match k {
-                        Some((fl, p)) => format!("g-epic-{fl}-{p}"),
-                        None => "g-epic-none".into(),
-                    };
-                    let count = list.len();
-                    BacklogGroup {
-                        id,
-                        label,
-                        count,
-                        items: list,
-                    }
-                })
-                .collect();
-            if !none.is_empty() {
-                let count = none.len();
-                groups.push(BacklogGroup {
-                    id: "g-epic-none".into(),
-                    label: "No epic".into(),
-                    count,
-                    items: none,
-                });
-            }
-            groups
-        }
-        "stage" => STAGES
-            .iter()
-            .filter_map(|&st| {
-                let list: Vec<DeskItem> = items.iter().filter(|i| i.stage == st).cloned().collect();
-                (!list.is_empty()).then(|| {
-                    let count = list.len();
-                    BacklogGroup {
-                        id: format!("g-stage-{st}"),
-                        label: st.to_string(),
-                        count,
-                        items: list,
-                    }
-                })
-            })
-            .collect(),
-        "fleet" => {
-            let mut order: Vec<(String, Vec<DeskItem>)> = vec![];
-            for it in items {
-                if let Some(g) = order.iter_mut().find(|g| g.0 == it.fleet) {
-                    g.1.push(it.clone());
-                } else {
-                    order.push((it.fleet.clone(), vec![it.clone()]));
-                }
-            }
-            order
-                .into_iter()
-                .map(|(fl, list)| {
-                    let count = list.len();
-                    BacklogGroup {
-                        id: format!("g-fleet-{fl}"),
-                        label: fl,
-                        count,
-                        items: list,
-                    }
-                })
-                .collect()
-        }
+        "epic" => by_epic(items),
+        "stage" => by_stage(items),
+        "fleet" => by_fleet(items),
         _ => vec![BacklogGroup {
             id: "g-all".into(),
             label: "Backlog".into(),
@@ -944,6 +908,97 @@ pub(in crate::serve) fn group_items(items: &[DeskItem], group: &str) -> Vec<Back
             items: items.to_vec(),
         }],
     }
+}
+
+fn by_epic(items: &[DeskItem]) -> Vec<BacklogGroup> {
+    type EpicBucket = (Option<(String, u64)>, String, Vec<DeskItem>);
+    let mut order: Vec<EpicBucket> = vec![];
+    let mut none = vec![];
+    for it in items {
+        if let Some(p) = it.epic {
+            let key = Some((it.fleet.clone(), p));
+            if let Some(g) = order.iter_mut().find(|g| g.0 == key) {
+                g.2.push(it.clone());
+            } else {
+                let title = it.epic_title.as_deref().unwrap_or_default().trim();
+                let label = if title.is_empty() {
+                    format!("#{p}")
+                } else {
+                    format!("#{p} {title}")
+                };
+                order.push((key, label, vec![it.clone()]));
+            }
+        } else {
+            none.push(it.clone());
+        }
+    }
+    let mut groups: Vec<BacklogGroup> = order
+        .into_iter()
+        .map(|(k, label, list)| {
+            let id = match k {
+                Some((fl, p)) => format!("g-epic-{fl}-{p}"),
+                None => "g-epic-none".into(),
+            };
+            let count = list.len();
+            BacklogGroup {
+                id,
+                label,
+                count,
+                items: list,
+            }
+        })
+        .collect();
+    if !none.is_empty() {
+        let count = none.len();
+        groups.push(BacklogGroup {
+            id: "g-epic-none".into(),
+            label: "No epic".into(),
+            count,
+            items: none,
+        });
+    }
+    groups
+}
+
+fn by_stage(items: &[DeskItem]) -> Vec<BacklogGroup> {
+    STAGES
+        .iter()
+        .filter_map(|&st| {
+            let list: Vec<DeskItem> = items.iter().filter(|i| i.stage == st).cloned().collect();
+            (!list.is_empty()).then(|| {
+                let count = list.len();
+                BacklogGroup {
+                    id: format!("g-stage-{st}"),
+                    label: st.to_string(),
+                    count,
+                    items: list,
+                }
+            })
+        })
+        .collect()
+}
+
+fn by_fleet(items: &[DeskItem]) -> Vec<BacklogGroup> {
+    let mut order: Vec<(String, Vec<DeskItem>)> = vec![];
+    for it in items {
+        if let Some(g) = order.iter_mut().find(|g| g.0 == it.fleet) {
+            g.1.push(it.clone());
+        } else {
+            order.push((it.fleet.clone(), vec![it.clone()]));
+        }
+    }
+    order
+        .into_iter()
+        .map(|(fl, list)| {
+            let count = list.len();
+            BacklogGroup {
+                id: format!("g-fleet-{fl}"),
+                label: fl,
+                count,
+                items: list,
+            }
+        })
+        .collect()
 }
 
 pub(in crate::serve) fn backlog_api(items: &[DeskItem], f: &Filter) -> BacklogApi {

@@ -156,8 +156,7 @@ pub fn restart_cmd(ctx: &Ctx, label: &str) -> String {
     named(ctx, label, false).map_or_else(|e| format!("{e:#}"), |j| pure(ctx, j).commands().restart)
 }
 
-/// The command that loads job `label`.
-pub fn load_cmd(ctx: &Ctx, label: &str) -> String {
+pub(crate) fn load_cmd(ctx: &Ctx, label: &str) -> String {
     named(ctx, label, false).map_or_else(|e| format!("{e:#}"), |j| pure(ctx, j).commands().load)
 }
 

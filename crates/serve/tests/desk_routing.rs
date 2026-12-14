@@ -373,6 +373,52 @@ fn stuck_routes_to_desk_through_r3_owner_at_r4_no_park_on_desk_and_30_min_timeou
     assert!(needs_r4["issues"].as_array().unwrap().iter().any(|i| i["issue"] == 44));
 }
 
+fn desk_run(c: &drover::Ctx, sh: &FakeShed, (fleet, t): (&str, &str), args: &[&str]) -> (i32, String) {
+    as_orchestrator(fleet, t);
+    let out = run(c, &sh.cli(&host()), args);
+    as_owner();
+    out
+}
+
+fn assert_routed_to_t1(
+    c: &drover::Ctx,
+    cfg: &drover::config::Config,
+    on: &dyn drover::runner::Runner,
+    issue: u64,
+    data: Value,
+) {
+    let code = data["code"].as_str().unwrap().to_string();
+    drover::thread::route::needs_human(c, cfg, on, "sendmeter", issue, data).unwrap();
+    let nh = kinds(c, "needs-human").pop().unwrap();
+    assert_eq!((nh.str("code"), nh.str("routed")), (Some(code.as_str()), Some("t1")));
+    assert_eq!(pushes(c), 0);
+}
+
+fn desk_extend_51(c: &drover::Ctx, sh: &FakeShed, gate: &str) {
+    let args = ["extend", "sendmeter", "51", "--no-spawn", "--gate", gate];
+    let (code, out) = desk_run(c, sh, ("sendmeter", "t1"), &args);
+    assert_eq!(code, 0, "{out}");
+}
+
+fn desk_escalates_52_to_owner(c: &drover::Ctx, sh: &FakeShed) {
+    let args = ["ask", "sendmeter", "--escalate", "#52", "--gate-yes", "1"];
+    let (code, out) = desk_run(c, sh, ("sendmeter", "t1"), &args);
+    assert_eq!(code, 0, "{out}");
+    let up = kinds(c, "needs-human-owner");
+    assert_eq!(up.len(), 1);
+    assert_eq!(up[0].issue, Some(52));
+    assert!(up[0].str("why").unwrap().contains("Owner Gate 1 yes"));
+    assert_eq!(pushes(c), 1);
+    let needs = get_json(c, sh, NOW + 10, "/api/v1/needs");
+    let card52 = needs["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["issue"] == 52)
+        .unwrap();
+    assert!(card52["why"].as_str().unwrap().contains("Owner Gate 1 yes"), "{card52}");
+}
+
 #[test]
 fn no_verdict_and_lane_ends_route_to_desk_support_extend_escalate_and_triage_cap() {
     let _env = env();
@@ -382,67 +428,18 @@ fn no_verdict_and_lane_ends_route_to_desk_support_extend_escalate_and_triage_cap
     let on = sh.on(&f);
 
     let nv = json!({"code": "NO_VERDICT", "reason": "reviewer exited without verdict.md"});
-    drover::thread::route::needs_human(&c, &cfg, &on, "sendmeter", 51, nv).unwrap();
-    let nh51 = kinds(&c, "needs-human").pop().unwrap();
-    assert_eq!((nh51.str("code"), nh51.str("routed")), (Some("NO_VERDICT"), Some("t1")));
-    assert_eq!(pushes(&c), 0);
-
-    as_orchestrator("sendmeter", "t1");
-    let (code, out) = run(
-        &c,
-        &sh.cli(&host()),
-        &[
-            "extend",
-            "sendmeter",
-            "51",
-            "--no-spawn",
-            "--gate",
-            "transient reviewer kill",
-        ],
-    );
-    as_owner();
-    assert_eq!(code, 0, "{out}");
+    assert_routed_to_t1(&c, &cfg, &on, 51, nv);
+    desk_extend_51(&c, &sh, "transient reviewer kill");
     assert_eq!(kinds(&c, "round-extended").len(), 1);
     assert_eq!(pushes(&c), 0, "autonomous desk extend never pages owner");
 
     let le = json!({"code": "LANE_ENDS", "reason": "lane keeps ending without a push"});
-    drover::thread::route::needs_human(&c, &cfg, &on, "sendmeter", 52, le).unwrap();
-    let nh52 = kinds(&c, "needs-human").pop().unwrap();
-    assert_eq!((nh52.str("code"), nh52.str("routed")), (Some("LANE_ENDS"), Some("t1")));
-    assert_eq!(pushes(&c), 0);
-
-    as_orchestrator("sendmeter", "t1");
-    let (code, out) = run(
-        &c,
-        &sh.cli(&host()),
-        &["ask", "sendmeter", "--escalate", "#52", "--gate-yes", "1"],
-    );
-    as_owner();
-    assert_eq!(code, 0, "{out}");
-    let up = kinds(&c, "needs-human-owner");
-    assert_eq!(up.len(), 1);
-    assert_eq!(up[0].issue, Some(52));
-    assert!(up[0].str("why").unwrap().contains("Owner Gate 1 yes"));
-    assert_eq!(pushes(&c), 1);
-    let needs = get_json(&c, &sh, NOW + 10, "/api/v1/needs");
-    let card52 = needs["issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["issue"] == 52)
-        .unwrap();
-    assert!(card52["why"].as_str().unwrap().contains("Owner Gate 1 yes"), "{card52}");
+    assert_routed_to_t1(&c, &cfg, &on, 52, le);
+    desk_escalates_52_to_owner(&c, &sh);
 
     let nv2 = json!({"code": "NO_VERDICT", "reason": "second no verdict"});
     drover::thread::route::needs_human(&c, &cfg, &on, "sendmeter", 51, nv2).unwrap();
-    as_orchestrator("sendmeter", "t1");
-    let (code, out) = run(
-        &c,
-        &sh.cli(&host()),
-        &["extend", "sendmeter", "51", "--no-spawn", "--gate", "second flaky kill"],
-    );
-    as_owner();
-    assert_eq!(code, 0, "{out}");
+    desk_extend_51(&c, &sh, "second flaky kill");
 
     let nv3 = json!({"code": "NO_VERDICT", "reason": "third no verdict hits cap"});
     drover::thread::route::needs_human(&c, &cfg, &on, "sendmeter", 51, nv3).unwrap();
@@ -455,228 +452,143 @@ fn no_verdict_and_lane_ends_route_to_desk_support_extend_escalate_and_triage_cap
     assert_eq!(pushes(&c), 2);
 }
 
-#[test]
-fn cross_repo_filed_or_queued_issue_routes_to_target_repo_desk_not_filing_thread() {
-    let _env = env();
-    let extra = "\n[fleet.blocks]\nrepo = \"jirathip-dev/blocks\"\nlocal = \"/tmp/does-not-matter/blocks\"\nmerge_label = \"off\"\nintegration = \"staging\"\n[fleet.blocks.role.orchestrator]\nharness = \"claude\"\n[fleet.shed]\nrepo = \"jirathip-dev/shed\"\nlocal = \"/tmp/does-not-matter/shed\"\nmerge_label = \"off\"\nintegration = \"staging\"\n[fleet.shed.role.rev]\nharness = \"claude\"\nprofile = \"fleet-rev\"\n";
-    let (c, sh) = setup("desk-route-cross-repo", extra);
-    let cfg = drover::config::Config::load(&c.config).unwrap();
+const CROSS_REPO: &str = "\n[fleet.blocks]\nrepo = \"jirathip-dev/blocks\"\nlocal = \"/tmp/does-not-matter/blocks\"\nmerge_label = \"off\"\nintegration = \"staging\"\n[fleet.blocks.role.orchestrator]\nharness = \"claude\"\n[fleet.shed]\nrepo = \"jirathip-dev/shed\"\nlocal = \"/tmp/does-not-matter/shed\"\nmerge_label = \"off\"\nintegration = \"staging\"\n[fleet.shed.role.rev]\nharness = \"claude\"\nprofile = \"fleet-rev\"\n";
 
-    let (code, out) = run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Drover desk"]);
+fn log(c: &drover::Ctx, at: u64, (fleet, issue): (&str, u64), kind: &str, data: Value) {
+    append(&c.state, &Event::new(at, fleet, Some(issue), kind, data)).unwrap();
+}
+
+fn spawned(c: &drover::Ctx, sh: &FakeShed, at: u64, (fleet, issue): (&str, u64)) {
+    let agent = format!("{fleet}-impl-{issue}");
+    sh.lane(&agent, "idle", "/x");
+    let data = json!({"role": "impl", "agent": agent, "pane": agent});
+    log(c, at, (fleet, issue), "spawn", data);
+}
+
+fn new_thread(c: &drover::Ctx, fleet: &str, title: &str, id: &str) {
+    let (code, out) = run(c, &Fake::default(), &["thread", "new", fleet, title]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("t1"), "{out}");
+    assert!(out.contains(id), "{out}");
+}
 
+fn queue_from_sendmeter_desk(c: &drover::Ctx) {
+    new_thread(c, "sendmeter", "Drover desk", "t1");
     as_orchestrator("sendmeter", "t1");
-    let (code, out) = run(&c, &Fake::default(), &["queue", "blocks", "add", "835"]);
-    assert_eq!(code, 0, "{out}");
-    let (code, out) = run(&c, &Fake::default(), &["queue", "blocks", "add", "837"]);
-    assert_eq!(code, 0, "{out}");
-    let (code, out) = run(&c, &Fake::default(), &["queue", "shed", "add", "9"]);
-    assert_eq!(code, 0, "{out}");
-    let (code, out) = run(&c, &Fake::default(), &["queue", "shed", "add", "10"]);
-    assert_eq!(code, 0, "{out}");
+    for (fleet, n) in [("blocks", "835"), ("blocks", "837"), ("shed", "9"), ("shed", "10")] {
+        let (code, out) = run(c, &Fake::default(), &["queue", fleet, "add", n]);
+        assert_eq!(code, 0, "{out}");
+    }
     as_owner();
+}
 
-    append(
-        &c.state,
-        &Event::new(NOW - 55, "blocks", Some(836), "issue-filed", json!({"filed_in": "t1"})),
-    )
-    .unwrap();
-    sh.lane("blocks-impl-835", "idle", "/x");
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 50,
-            "blocks",
-            Some(835),
-            "spawn",
-            json!({"role": "impl", "agent": "blocks-impl-835", "pane": "blocks-impl-835"}),
-        ),
-    )
-    .unwrap();
-
-    let resolved = drover::thread::route::resolve(&c, &cfg, "blocks", Some(835)).unwrap();
-    assert_eq!(resolved.as_deref(), Some("t2"));
-    let t2 = kinds(&c, "thread-new")
+fn last_routed(c: &drover::Ctx, kind: &str, (fleet, issue): (&str, u64)) -> Event {
+    kinds(c, kind)
         .into_iter()
-        .find(|e| e.str("thread") == Some("t2"))
-        .unwrap();
-    assert_eq!(t2.fleet, "blocks");
+        .rfind(|e| e.fleet == fleet && e.issue == Some(issue))
+        .unwrap()
+}
 
-    let qid = lane_ask(&c, &sh, "blocks", 835, "Add a new dependency in blocks?");
-    let ask = kinds(&c, "needs-decision").pop().unwrap();
+fn thread_fleet(c: &drover::Ctx, t: &str) -> String {
+    kinds(c, "thread-new")
+        .into_iter()
+        .find(|e| e.str("thread") == Some(t))
+        .unwrap()
+        .fleet
+}
+
+fn blocked_lane_escalates(
+    c: &drover::Ctx,
+    sh: &FakeShed,
+    at: u64,
+    (fleet, issue): (&str, u64),
+    (reason, want): (&str, &str),
+) {
+    let agent = format!("{fleet}-impl-{issue}");
+    let spawn = json!({"role": "impl", "agent": agent, "pane": agent, "branch": format!("issue-{issue}")});
+    log(c, at, (fleet, issue), "spawn", spawn);
+    let blocked = json!({"code": "LANE_BLOCKED", "reason": reason});
+    log(c, at + 1, (fleet, issue), "needs-human", blocked);
+    let drive_fake = host().pressure("1").reply("which shed", "/opt/shed/bin/shed\n");
+    let (code, out) = run(c, &sh.cli(&drive_fake), &["drive", fleet]);
+    assert_eq!(code, 0, "{out}");
+    let esc = last_routed(c, "needs-decision", (fleet, issue));
+    assert_eq!(esc.str("routed"), Some(want));
+    assert!(esc.str("row").is_some(), "{esc:?}");
+}
+
+fn blocks_lane_ask_goes_to_its_own_desk(c: &drover::Ctx, sh: &FakeShed, cfg: &drover::config::Config) {
+    log(c, NOW - 55, ("blocks", 836), "issue-filed", json!({"filed_in": "t1"}));
+    spawned(c, sh, NOW - 50, ("blocks", 835));
+    let resolved = drover::thread::route::resolve(c, cfg, "blocks", Some(835)).unwrap();
+    assert_eq!(resolved.as_deref(), Some("t2"));
+    assert_eq!(thread_fleet(c, "t2"), "blocks");
+    let qid = lane_ask(c, sh, "blocks", 835, "Add a new dependency in blocks?");
+    let ask = kinds(c, "needs-decision").pop().unwrap();
     assert_eq!(ask.str("routed"), Some("t2"));
-
-    as_orchestrator("sendmeter", "t1");
-    let (code, out) = run(
-        &c,
-        &sh.cli(&host()),
-        &["answer", "blocks", &qid, "1", "--gate", "wrong repo"],
-    );
-    as_owner();
+    let wrong = ["answer", "blocks", &qid, "1", "--gate", "wrong repo"];
+    let (code, out) = desk_run(c, sh, ("sendmeter", "t1"), &wrong);
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("OWNER_ASK") && out.contains("no lane ask on t1's repo"),
         "{out}"
     );
-
-    as_orchestrator("blocks", "t2");
-    let (code, out) = run(
-        &c,
-        &sh.cli(&host()),
-        &["answer", "blocks", &qid, "1", "--gate", "matches blocks spec"],
-    );
-    as_owner();
+    let right = ["answer", "blocks", &qid, "1", "--gate", "matches blocks spec"];
+    let (code, out) = desk_run(c, sh, ("blocks", "t2"), &right);
     assert_eq!(code, 0, "{out}");
+}
 
-    let f = host();
-    let on = sh.on(&f);
-    let nv = json!({"code": "NO_VERDICT", "reason": "reviewer exited without verdict.md"});
-    drover::thread::route::needs_human(&c, &cfg, &on, "blocks", 836, nv).unwrap();
-    let nh836 = kinds(&c, "needs-human")
-        .into_iter()
-        .rfind(|e| e.fleet == "blocks" && e.issue == Some(836))
-        .unwrap();
-    assert_eq!(nh836.str("routed"), Some("t2"));
-
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 45,
-            "blocks",
-            Some(837),
-            "spawn",
-            json!({"role": "impl", "agent": "blocks-impl-837", "pane": "blocks-impl-837", "branch": "issue-837"}),
-        ),
-    )
-    .unwrap();
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 44,
-            "blocks",
-            Some(837),
-            "needs-human",
-            json!({"code": "LANE_BLOCKED", "reason": "spec missing"}),
-        ),
-    )
-    .unwrap();
-    let drive_fake = host().pressure("1").reply("which shed", "/opt/shed/bin/shed\n");
-    let (code, out) = run(&c, &sh.cli(&drive_fake), &["drive", "blocks"]);
-    assert_eq!(code, 0, "{out}");
-    let esc_blocks = kinds(&c, "needs-decision")
-        .into_iter()
-        .rfind(|e| e.fleet == "blocks" && e.issue == Some(837))
-        .unwrap();
-    assert_eq!(esc_blocks.str("routed"), Some("t2"));
-    assert!(esc_blocks.str("row").is_some(), "{esc_blocks:?}");
-
-    sh.lane("shed-impl-9", "idle", "/x");
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 40,
-            "shed",
-            Some(9),
-            "spawn",
-            json!({"role": "impl", "agent": "shed-impl-9", "pane": "shed-impl-9"}),
-        ),
-    )
-    .unwrap();
-    let q_shed = lane_ask(&c, &sh, "shed", 9, "Add a new dependency in shed?");
-    let ask_shed = kinds(&c, "needs-decision").pop().unwrap();
+fn shed_routes_to_the_all_desk(
+    c: &drover::Ctx,
+    sh: &FakeShed,
+    cfg: &drover::config::Config,
+    on: &dyn drover::runner::Runner,
+) {
+    spawned(c, sh, NOW - 40, ("shed", 9));
+    let q_shed = lane_ask(c, sh, "shed", 9, "Add a new dependency in shed?");
+    let ask_shed = kinds(c, "needs-decision").pop().unwrap();
     assert_eq!(ask_shed.str("routed"), Some("t3"));
-    let t3 = kinds(&c, "thread-new")
-        .into_iter()
-        .find(|e| e.str("thread") == Some("t3"))
-        .unwrap();
-    assert_eq!(t3.fleet, "all");
-
-    as_orchestrator("all", "t3");
-    let (code, out) = run(
-        &c,
-        &sh.cli(&host()),
-        &["answer", "shed", &q_shed, "1", "--gate", "covered by all desk"],
-    );
-    as_owner();
+    assert_eq!(thread_fleet(c, "t3"), "all");
+    let args = ["answer", "shed", &q_shed, "1", "--gate", "covered by all desk"];
+    let (code, out) = desk_run(c, sh, ("all", "t3"), &args);
     assert_eq!(code, 0, "{out}");
+    let nv = json!({"code": "NO_VERDICT", "reason": "no verdict"});
+    drover::thread::route::needs_human(c, cfg, on, "shed", 9, nv).unwrap();
+    assert_eq!(last_routed(c, "needs-human", ("shed", 9)).str("routed"), Some("t3"));
+    blocked_lane_escalates(c, sh, NOW - 35, ("shed", 10), ("shed spec missing", "t3"));
+}
 
-    drover::thread::route::needs_human(
-        &c,
-        &cfg,
-        &on,
-        "shed",
-        9,
-        json!({"code": "NO_VERDICT", "reason": "no verdict"}),
-    )
-    .unwrap();
-    let nh_shed = kinds(&c, "needs-human")
-        .into_iter()
-        .rfind(|e| e.fleet == "shed" && e.issue == Some(9))
-        .unwrap();
-    assert_eq!(nh_shed.str("routed"), Some("t3"));
-
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 35,
-            "shed",
-            Some(10),
-            "spawn",
-            json!({"role": "impl", "agent": "shed-impl-10", "pane": "shed-impl-10", "branch": "issue-10"}),
-        ),
-    )
-    .unwrap();
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 34,
-            "shed",
-            Some(10),
-            "needs-human",
-            json!({"code": "LANE_BLOCKED", "reason": "shed spec missing"}),
-        ),
-    )
-    .unwrap();
-    let (code, out) = run(&c, &sh.cli(&drive_fake), &["drive", "shed"]);
-    assert_eq!(code, 0, "{out}");
-    let esc_shed = kinds(&c, "needs-decision")
-        .into_iter()
-        .rfind(|e| e.fleet == "shed" && e.issue == Some(10))
-        .unwrap();
-    assert_eq!(esc_shed.str("routed"), Some("t3"));
-    assert!(esc_shed.str("row").is_some(), "{esc_shed:?}");
-
-    let (code, out) = run(&c, &Fake::default(), &["thread", "new", "blocks", "Feature"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("t4"), "{out}");
-    let (code, out) = run(&c, &Fake::default(), &["thread", "new", "blocks", "Newer"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("t5"), "{out}");
-    append(
-        &c.state,
-        &Event::new(NOW - 20, "blocks", Some(900), "issue-filed", json!({"filed_in": "t4"})),
-    )
-    .unwrap();
-    sh.lane("blocks-impl-900", "idle", "/x");
-    append(
-        &c.state,
-        &Event::new(
-            NOW - 19,
-            "blocks",
-            Some(900),
-            "spawn",
-            json!({"role": "impl", "agent": "blocks-impl-900", "pane": "blocks-impl-900"}),
-        ),
-    )
-    .unwrap();
+fn filed_issue_routes_to_its_filing_desk(c: &drover::Ctx, sh: &FakeShed, cfg: &drover::config::Config) {
+    new_thread(c, "blocks", "Feature", "t4");
+    new_thread(c, "blocks", "Newer", "t5");
+    log(c, NOW - 20, ("blocks", 900), "issue-filed", json!({"filed_in": "t4"}));
+    spawned(c, sh, NOW - 19, ("blocks", 900));
     assert_eq!(
-        drover::thread::route::resolve(&c, &cfg, "blocks", Some(900))
+        drover::thread::route::resolve(c, cfg, "blocks", Some(900))
             .unwrap()
             .as_deref(),
         Some("t4")
     );
-    lane_ask(&c, &sh, "blocks", 900, "Add a new dependency in blocks?");
-    let ask_same = kinds(&c, "needs-decision").pop().unwrap();
+    lane_ask(c, sh, "blocks", 900, "Add a new dependency in blocks?");
+    let ask_same = kinds(c, "needs-decision").pop().unwrap();
     assert_eq!(ask_same.str("routed"), Some("t4"));
+}
+
+#[test]
+fn cross_repo_filed_or_queued_issue_routes_to_target_repo_desk_not_filing_thread() {
+    let _env = env();
+    let (c, sh) = setup("desk-route-cross-repo", CROSS_REPO);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    queue_from_sendmeter_desk(&c);
+    blocks_lane_ask_goes_to_its_own_desk(&c, &sh, &cfg);
+    let f = host();
+    let on = sh.on(&f);
+    let nv = json!({"code": "NO_VERDICT", "reason": "reviewer exited without verdict.md"});
+    drover::thread::route::needs_human(&c, &cfg, &on, "blocks", 836, nv).unwrap();
+    assert_eq!(
+        last_routed(&c, "needs-human", ("blocks", 836)).str("routed"),
+        Some("t2")
+    );
+    blocked_lane_escalates(&c, &sh, NOW - 45, ("blocks", 837), ("spec missing", "t2"));
+    shed_routes_to_the_all_desk(&c, &sh, &cfg, &on);
+    filed_issue_routes_to_its_filing_desk(&c, &sh, &cfg);
 }

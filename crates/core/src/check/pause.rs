@@ -148,65 +148,14 @@ pub(super) fn run(
         if !seen.insert(agent.to_string()) {
             continue;
         }
-        let Ok(sp) = spawned(&events, agent, None) else {
+        let Some((sp, key)) = pause_target(&events, &due, agent) else {
             continue;
         };
-        let Some(&pause) = sp
-            .here()
-            .then(|| due.get(sp.fleet.as_str()))
-            .flatten()
-            .filter(|_| !crate::lanes::closed(&events, sp))
-        else {
-            continue;
-        };
-        let key = format!("pause:{}:{}:{agent}", pause.seq, pause.ts);
-        if events.iter().any(|e| {
-            e.kind == "wip-blocked" && e.fleet == sp.fleet && e.issue == sp.issue && e.str("key") == Some(&key)
-        }) {
-            continue;
+        let (k, c) = pause_kill((ctx, cfg, r), out, &events, (sp, agent), &key)?;
+        if k {
+            killed.insert(agent.to_string());
         }
-        let (_, _, wip) = match planned_wip(ctx, cfg, r, sp, agent) {
-            Ok(p) => p,
-            Err(err) => {
-                writeln!(out, "{agent}: pause kill skipped: {err:#}")?;
-                continue;
-            }
-        };
-        match snapshot_and_close((ctx, cfg, r), out, (sp, agent), wip.as_deref(), "pause") {
-            Ok(wip) => {
-                let d = json!({
-                    "agent": agent,
-                    "role": sp.str("role").unwrap_or_default(),
-                    "pane": sp.str("pane"),
-                    "host": sp.str("host"),
-                    "wip": wip,
-                });
-                emit(
-                    &ctx.state,
-                    cfg,
-                    Event::new(ctx.now, &sp.fleet, sp.issue, "pause-killed", d).passive(),
-                )?;
-                writeln!(
-                    out,
-                    "pause-killed {agent}{}",
-                    wip.map_or(String::new(), |w| format!(": work pushed to {w}"))
-                )?;
-                killed.insert(agent.to_string());
-                changed = true;
-            }
-            Err(err) => {
-                let refused = err
-                    .downcast_ref::<crate::gate::Refusal>()
-                    .filter(|rf| matches!(rf.code, "SECRET_IN_WIP" | crate::hygiene::CODE));
-                if let Some(rf) = refused {
-                    let d = json!({"key": key, "agent": agent, "code": rf.code, "reason": rf.msg});
-                    fire(ctx, cfg, out, &events, (&sp.fleet, sp.issue), "wip-blocked", d)?;
-                    changed = true;
-                } else {
-                    writeln!(out, "{agent}: pause kill skipped: {err:#}")?;
-                }
-            }
-        }
+        changed |= c;
     }
     if !killed.is_empty() {
         agents.retain(|a| !killed.contains(&a.name));
@@ -215,5 +164,73 @@ pub(super) fn run(
         working(&ctx.state)
     } else {
         Ok(events)
+    }
+}
+
+fn pause_target<'a>(events: &'a [Event], due: &BTreeMap<&str, &Event>, agent: &str) -> Option<(&'a Event, String)> {
+    let sp = spawned(events, agent, None).ok()?;
+    let &pause = sp
+        .here()
+        .then(|| due.get(sp.fleet.as_str()))
+        .flatten()
+        .filter(|_| !crate::lanes::closed(events, sp))?;
+    let key = format!("pause:{}:{}:{agent}", pause.seq, pause.ts);
+    if events
+        .iter()
+        .any(|e| e.kind == "wip-blocked" && e.fleet == sp.fleet && e.issue == sp.issue && e.str("key") == Some(&key))
+    {
+        return None;
+    }
+    Some((sp, key))
+}
+
+fn pause_kill(
+    (ctx, cfg, r): (&Ctx, &Config, &dyn Runner),
+    out: &mut dyn Write,
+    events: &[Event],
+    (sp, agent): (&Event, &str),
+    key: &str,
+) -> Result<(bool, bool)> {
+    let (_, _, wip) = match planned_wip(ctx, cfg, r, sp, agent) {
+        Ok(p) => p,
+        Err(err) => {
+            writeln!(out, "{agent}: pause kill skipped: {err:#}")?;
+            return Ok((false, false));
+        }
+    };
+    match snapshot_and_close((ctx, cfg, r), out, (sp, agent), wip.as_deref(), "pause") {
+        Ok(wip) => {
+            let d = json!({
+                "agent": agent,
+                "role": sp.str("role").unwrap_or_default(),
+                "pane": sp.str("pane"),
+                "host": sp.str("host"),
+                "wip": wip,
+            });
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, &sp.fleet, sp.issue, "pause-killed", d).passive(),
+            )?;
+            writeln!(
+                out,
+                "pause-killed {agent}{}",
+                wip.map_or(String::new(), |w| format!(": work pushed to {w}"))
+            )?;
+            Ok((true, true))
+        }
+        Err(err) => {
+            let refused = err
+                .downcast_ref::<crate::gate::Refusal>()
+                .filter(|rf| matches!(rf.code, "SECRET_IN_WIP" | crate::hygiene::CODE));
+            if let Some(rf) = refused {
+                let d = json!({"key": key, "agent": agent, "code": rf.code, "reason": rf.msg});
+                fire(ctx, cfg, out, events, (&sp.fleet, sp.issue), "wip-blocked", d)?;
+                Ok((false, true))
+            } else {
+                writeln!(out, "{agent}: pause kill skipped: {err:#}")?;
+                Ok((false, false))
+            }
+        }
     }
 }

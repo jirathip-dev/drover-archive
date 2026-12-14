@@ -221,7 +221,14 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
         "{res}"
     );
 
-    let msgs: Vec<Event> = kinds(&c, "thread-msg")
+    assert_nhc_desk_message(&c);
+    assert_nhc_upload_and_event(&c, &sh);
+    assert_link_then_resend_after_reply(&s, &c, &tap, &ck);
+    assert_tui_sends_ask(&c, &on, &sh);
+}
+
+fn assert_nhc_desk_message(c: &drover::Ctx) {
+    let msgs: Vec<Event> = kinds(c, "thread-msg")
         .into_iter()
         .filter(|e| e.str("card") == Some("nhc-sendmeter-5"))
         .collect();
@@ -251,20 +258,26 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
                 .canonicalize()
                 .unwrap()
         ),
-        "saved under t1/uploads: {saved:?}"
+        "saved under t1/uploads: {}",
+        saved.display()
     );
     assert_eq!(std::fs::read(&saved).unwrap(), PNG, "saved bytes match");
+}
+
+fn assert_nhc_upload_and_event(c: &drover::Ctx, sh: &FakeShed) {
     let uploads: Vec<Vec<u8>> = sh.lock().uploads.values().cloned().collect();
     assert_eq!(uploads, [PNG.to_vec()], "real PNG uploaded to the desk through shed");
-    assert!(!kinds(&c, "orchestrator-start").is_empty(), "desk orchestrator woken");
-    let sent_ev = kinds(&c, "card-sent-to-desk");
+    assert!(!kinds(c, "orchestrator-start").is_empty(), "desk orchestrator woken");
+    let sent_ev = kinds(c, "card-sent-to-desk");
     assert_eq!(sent_ev.len(), 1);
     assert_eq!(
         (sent_ev[0].str("card"), sent_ev[0].str("thread"), sent_ev[0].str("via")),
         (Some("nhc-sendmeter-5"), Some("t1"), Some("web"))
     );
+}
 
-    let (_, cards_after) = req(&s, NOW + 120, "GET", "/screens/cards", "", &ck);
+fn assert_link_then_resend_after_reply(s: &Server, c: &drover::Ctx, tap: &Value, ck: &str) {
+    let (_, cards_after) = req(s, NOW + 120, "GET", "/screens/cards", "", ck);
     let nh_after = find_card(&cards_after, "nhc-sendmeter-5");
     assert!(
         !has_desk_form(nh_after, "nhc-sendmeter-5"),
@@ -279,7 +292,7 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
     assert_eq!(link["label"], "sent to desk t1 · 2m");
     assert_eq!(link["tap"]["thread"], "t1");
 
-    let (st2, res2) = req(&s, NOW + 125, "POST", "/action", &tap.to_string(), &ck);
+    let (st2, res2) = req(s, NOW + 125, "POST", "/action", &tap.to_string(), ck);
     assert!(st2.starts_with("409"), "duplicate tap refused: {st2} {res2}");
     assert!(res2.to_string().contains("ALREADY_SENT"), "{res2}");
 
@@ -290,14 +303,16 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
     )
     .unwrap();
 
-    let (_, cards_replied) = req(&s, NOW + 185, "GET", "/screens/cards", "", &ck);
+    let (_, cards_replied) = req(s, NOW + 185, "GET", "/screens/cards", "", ck);
     let nh_replied = find_card(&cards_replied, "nhc-sendmeter-5");
     assert!(
         has_desk_form(nh_replied, "nhc-sendmeter-5"),
         "form returns once desk replies"
     );
+}
 
-    let local = Local::new(&c, &on);
+fn assert_tui_sends_ask(c: &drover::Ctx, on: &drover::shed::With<'_>, sh: &FakeShed) {
+    let local = Local::new(c, on);
     let tui_tap = json!({
         "screen": "cards",
         "block": "ask-q7-desk",
@@ -306,7 +321,7 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
     });
     let done = local.act(NOW + 190, &tui_tap).unwrap();
     assert!(done.toast.contains("sent ask-q7 to desk t1"), "{:?}", done.toast);
-    let q7_msg = kinds(&c, "thread-msg")
+    let q7_msg = kinds(c, "thread-msg")
         .into_iter()
         .find(|e| e.str("card") == Some("ask-q7"))
         .unwrap();

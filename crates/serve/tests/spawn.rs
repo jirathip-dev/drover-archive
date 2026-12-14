@@ -612,20 +612,7 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
     let sh = on_shed(&c);
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();
-    let prof = c.config.parent().unwrap().join("claude/fleet-impl");
-    std::fs::remove_dir_all(&prof).unwrap();
-    let (code, out) = run(&c, &shed_fake(), &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 3, "{out}");
-    assert!(out.contains("REFUSED ACP_UNGUARDED"), "{out}");
-    assert!(!sh.has(LANE));
-    let (code, _) = run(&c, &Fake::default(), &["profiles", "sync"]);
-    assert_eq!(code, 0);
-    let settings = std::fs::read_to_string(c.config.parent().unwrap().join("claude/fleet-impl/settings.json")).unwrap();
-    let s: Value = serde_json::from_str(&settings).unwrap();
-    assert_eq!(
-        s["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
-        "'/opt/drover/bin/drover' hook --role impl"
-    );
+    refused_until_profiles_sync(&c, &sh);
     let r = shed_fake()
         .reply(&format!("git -C {} rev-list", wt.display()), "0\n")
         .reply("gh issue view 12", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
@@ -663,6 +650,32 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
         Some(drover::devices::sha256(b"AC: it works")),
         "the spec body it was briefed from, for the lane view's changed mark"
     );
+    assert_first_token(&ev);
+    assert!(
+        !sh.methods().contains(&"wait".to_string()),
+        "no pane read: {:?}",
+        sh.methods()
+    );
+}
+
+fn refused_until_profiles_sync(c: &drover::Ctx, sh: &FakeShed) {
+    let prof = c.config.parent().unwrap().join("claude/fleet-impl");
+    std::fs::remove_dir_all(&prof).unwrap();
+    let (code, out) = run(c, &shed_fake(), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED ACP_UNGUARDED"), "{out}");
+    assert!(!sh.has(LANE));
+    let (code, _) = run(c, &Fake::default(), &["profiles", "sync"]);
+    assert_eq!(code, 0);
+    let settings = std::fs::read_to_string(c.config.parent().unwrap().join("claude/fleet-impl/settings.json")).unwrap();
+    let s: Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(
+        s["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "'/opt/drover/bin/drover' hook --role impl"
+    );
+}
+
+fn assert_first_token(ev: &Event) {
     assert_eq!(
         (ev.val("confirmed"), ev.val("phase")),
         (&json!(true), &json!("first_token"))
@@ -671,11 +684,6 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
         .val("first_token_ms")
         .as_u64()
         .is_some_and(|ms| ms >= ev.val("at_ms").as_u64().unwrap()));
-    assert!(
-        !sh.methods().contains(&"wait".to_string()),
-        "no pane read: {:?}",
-        sh.methods()
-    );
 }
 
 #[test]

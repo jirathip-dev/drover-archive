@@ -150,8 +150,7 @@ fn plain(text: &str) -> String {
     out
 }
 
-/// The string at JSON pointer `ptr` (a number as its digits), else empty.
-pub fn str_at(v: &Value, ptr: &str) -> String {
+pub(crate) fn str_at(v: &Value, ptr: &str) -> String {
     match v.pointer(ptr) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -159,8 +158,7 @@ pub fn str_at(v: &Value, ptr: &str) -> String {
     }
 }
 
-/// The number at JSON pointer `ptr` (or its digits as a string), else 0.
-pub fn u64_at(v: &Value, ptr: &str) -> u64 {
+pub(crate) fn u64_at(v: &Value, ptr: &str) -> u64 {
     str_at(v, ptr).parse().unwrap_or_default()
 }
 

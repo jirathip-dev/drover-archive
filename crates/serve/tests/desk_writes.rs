@@ -337,30 +337,26 @@ fn the_new_issue_screen_keeps_its_draft_and_files_it_on_the_button() {
     assert!(!s.to_string().contains("Dark mode tokens"), "filed: the draft is gone");
 }
 
-#[test]
-fn edit_gives_the_issue_issue_edit_gives_and_warns_while_its_pr_is_open() {
-    let (a, b) = (
-        Board::new("dw-edit-cli", &local_config(), Fake::default()),
-        Board::new("dw-edit-web", &local_config(), Fake::default()),
-    );
-    for x in [&a, &b] {
-        let f = body_file(x, "Old body.");
-        let (exit, out) = x.cli(&[
-            "issue",
-            "new",
-            "sendmeter",
-            "--title",
-            "Old",
-            "--body-file",
-            &f,
-            "--label",
-            "ui",
-            "--label",
-            "a11y",
-        ]);
-        assert_eq!(exit, 0, "{out}");
-    }
-    let f = body_file(&a, "New body.");
+fn file_old_issue(x: &Board) {
+    let f = body_file(x, "Old body.");
+    let (exit, out) = x.cli(&[
+        "issue",
+        "new",
+        "sendmeter",
+        "--title",
+        "Old",
+        "--body-file",
+        &f,
+        "--label",
+        "ui",
+        "--label",
+        "a11y",
+    ]);
+    assert_eq!(exit, 0, "{out}");
+}
+
+fn edit_on_both(a: &Board, b: &Board) {
+    let f = body_file(a, "New body.");
     let args = [
         "issue",
         "edit",
@@ -381,10 +377,13 @@ fn edit_gives_the_issue_issue_edit_gives_and_warns_while_its_pr_is_open() {
         &json!({"fleet": "sendmeter", "issue": 100, "title": "New", "body": "New body.", "labels": ["ui", "bug"]}),
     );
     assert_eq!(status, 200, "{v}");
-    let (mut ia, mut ib) = (issue(&a, 100), issue(&b, 100));
+    let (mut ia, mut ib) = (issue(a, 100), issue(b, 100));
     ia.2.sort();
     ib.2.sort();
     assert_eq!(ia, ib, "the same issue as `drover issue edit`");
+}
+
+fn assert_edit_warns_while_pr_open(a: &Board, b: &Board) {
     let page = "/screens/issues/sendmeter/100";
     let plain = a.screen(page);
     assert!(
@@ -401,6 +400,19 @@ fn edit_gives_the_issue_issue_edit_gives_and_warns_while_its_pr_is_open() {
     let s = b.screen(page);
     let card = by_id(&s, "amend").unwrap_or_else(|| panic!("{s}"));
     assert!(card["title"].as_str().unwrap().contains("PR #61 is open"), "{card}");
+}
+
+#[test]
+fn edit_gives_the_issue_issue_edit_gives_and_warns_while_its_pr_is_open() {
+    let (a, b) = (
+        Board::new("dw-edit-cli", &local_config(), Fake::default()),
+        Board::new("dw-edit-web", &local_config(), Fake::default()),
+    );
+    for x in [&a, &b] {
+        file_old_issue(x);
+    }
+    edit_on_both(&a, &b);
+    assert_edit_warns_while_pr_open(&a, &b);
 }
 
 #[test]

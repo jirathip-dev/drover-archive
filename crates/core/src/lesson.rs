@@ -100,7 +100,8 @@ pub fn digest(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, days: u64) -
 }
 
 const RULES: &str = ".drover/rules.md";
-pub const PROSE_ONLY: &str = "- blocking [lesson] .drover/rules.md:1: this lesson PR adds or changes no enforcer \
+pub(crate) const PROSE_ONLY: &str =
+    "- blocking [lesson] .drover/rules.md:1: this lesson PR adds or changes no enforcer \
 (a CI step, a test, a type, a lint rule, a lesson check) and retires no rules line\n  Proof: spec\n  > A PR that only \
 edits prose is a FAIL in rev, unless it retires lines.\n  roles/lesson.md:3 says each class is fixed by a check";
 
@@ -110,8 +111,7 @@ pub fn is_lesson(ctx: &Ctx, st: Option<&crate::events::IssueState>, (fleet, n): 
         || crate::events::working(&ctx.state).is_ok_and(|e| crate::jobs::of(&e, fleet, n) == Some("lesson"))
 }
 
-/// Whether a PR's unified `diff` only edits prose: every file Markdown, no `.drover/rules.md` line removed or changed (a retirement or promotion), no lesson check added.
-pub fn prose_only(diff: &str) -> bool {
+pub(crate) fn prose_only(diff: &str) -> bool {
     let (mut file, mut added) = ("", String::new());
     for l in diff.lines() {
         if let Some(p) = l.strip_prefix("diff --git a/") {

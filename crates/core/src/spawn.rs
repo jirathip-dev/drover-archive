@@ -766,19 +766,6 @@ pub fn own_file(path: &str) -> Option<&'static str> {
 /// Screenshot folders a lane leaves behind; `clean` removes them with `OWN_FILES`.
 pub const SHOT_DIRS: &[&str] = &["ui-390/", "ui-1440/", "shots/"];
 
-pub fn clone_sh(url: &str, branch: &str, dir: &str) -> String {
-    let all = "'+refs/heads/*:refs/remotes/origin/*'";
-    let url = if url.starts_with("https://github.com/") {
-        url.to_string()
-    } else {
-        format!("'{}'", url.replace('\'', "'\\''"))
-    };
-    format!(
-        "git clone --single-branch --branch '{branch}' {url} '{dir}' && git -C '{dir}' config \
-         remote.origin.fetch {all} && git -C '{dir}' config --add remote.origin.fetch '^refs/heads/wip/*'"
-    )
-}
-
 /// `git status --porcelain` lines that are not lane scratch or generated (screenshots, packages).
 pub fn changes(st: &str) -> usize {
     let own = |l: &&str| {
@@ -1039,11 +1026,21 @@ fn integration_view(
         return Ok((RepoDocs(own(), None, skills), None));
     }
     let wt = p.worktree.to_string_lossy();
+    let changed = changed_note(r, &wt, int);
+    let sec = security_note(r, f, p, &wt, int);
+    let note = match (changed, sec) {
+        (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+        (a, b) => a.or(b),
+    };
+    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), note))
+}
+
+fn changed_note(r: &dyn Runner, wt: &str, int: &str) -> Option<String> {
     let diff = ok(
         r,
         "git",
         &[
-            &["-C", &wt, "diff", &format!("origin/{int}...HEAD"), "--"][..],
+            &["-C", wt, "diff", &format!("origin/{int}...HEAD"), "--"][..],
             &OWN_REPO,
         ]
         .concat(),
@@ -1052,18 +1049,21 @@ fn integration_view(
     let names: Vec<String> = (d.lines())
         .filter_map(|l| Some(format!("`{}`", l.strip_prefix("diff --git a/")?.split(" b/").next()?)))
         .collect();
-    let changed = (!names.is_empty()).then(|| {
+    (!names.is_empty()).then(|| {
         format!(
             "This PR changes {}: you are briefed with the integration branch's copy; the change itself is under review.\n\n~~~diff\n{d}~~~",
             names.join(", ")
         )
-    });
-    let sec = (!f.sensitive_paths.is_empty() && p.stage != "verify" && p.role != "verify")
+    })
+}
+
+fn security_note(r: &dyn Runner, f: &crate::config::Fleet, p: &Plan, wt: &str, int: &str) -> Option<String> {
+    (!f.sensitive_paths.is_empty() && p.stage != "verify" && p.role != "verify")
         .then(|| {
             let out = ok(
                 r,
                 "git",
-                &["-C", &wt, "diff", "--name-only", &format!("origin/{int}...HEAD")],
+                &["-C", wt, "diff", "--name-only", &format!("origin/{int}...HEAD")],
             )
             .unwrap_or_default();
             let files: Vec<String> = out
@@ -1074,12 +1074,7 @@ fn integration_view(
                 .collect();
             crate::security::section(&f.sensitive_paths, &files)
         })
-        .flatten();
-    let note = match (changed, sec) {
-        (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
-        (a, b) => a.or(b),
-    };
-    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), note))
+        .flatten()
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {

@@ -76,10 +76,8 @@ fn main_and_master_are_main() {
     }
 }
 
-#[test]
-fn each_refusal_in_order() {
-    let a = sha('a');
-    let table: [(&str, Result<MayMerge, Refused>); 17] = [
+fn reviewed_refusals() -> [(&'static str, Result<MayMerge, Refused>); 12] {
+    [
         ("base main", on(b"main", b"main")),
         ("integration master", on(b"staging", b"master")),
         ("base main, integration staging", on(b"main", b"staging")),
@@ -107,6 +105,11 @@ fn each_refusal_in_order() {
             "both stages PASS",
             reviewed(&[], &[v('a', 0, false), v('a', 0, true), v('a', 1, true)], true),
         ),
+    ]
+}
+
+fn revert_refusals() -> [(&'static str, Result<MayMerge, Refused>); 5] {
+    [
         ("revert not ours", revert(false, true)),
         ("revert not ours nor green", revert(false, false)),
         ("revert not green", revert(true, false)),
@@ -116,14 +119,20 @@ fn each_refusal_in_order() {
             grant(&Facts {
                 base: b"main",
                 integration: b"main",
-                head: a,
+                head: sha('a'),
                 evidence: Evidence::Revert {
                     ours: true,
                     fast_green: true,
                 },
             }),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn each_refusal_in_order() {
+    let a = sha('a');
+    let table = reviewed_refusals().into_iter().chain(revert_refusals());
     let want = [
         Err(Refused::MainTarget),
         Err(Refused::MainTarget),
@@ -143,15 +152,16 @@ fn each_refusal_in_order() {
         Ok(MayMerge { head: a }),
         Err(Refused::MainTarget),
     ];
-    for ((name, got), want) in table.into_iter().zip(want) {
+    for ((name, got), want) in table.zip(want) {
         assert_eq!(got, want, "{name}");
     }
 }
 
-#[test]
-fn a_pure_update_carries_each_stages_nearest_verdict() {
+type Carried = (&'static str, vec::Vec<Sha>, vec::Vec<Verdict>, Result<(), Refused>);
+
+fn carried_or_stale() -> [Carried; 4] {
     let (b, c) = (sha('b'), sha('c'));
-    let table = [
+    [
         (
             "both stages PASS at the update",
             vec![b],
@@ -176,6 +186,12 @@ fn a_pure_update_carries_each_stages_nearest_verdict() {
             vec![v('b', 0, true)],
             Err(Refused::StaleVerdict { stage: Some(1) }),
         ),
+    ]
+}
+
+fn carried_fails_or_uncarried() -> [Carried; 5] {
+    let (b, c) = (sha('b'), sha('c'));
+    [
         (
             "the nearest wins over an older PASS",
             vec![b, c],
@@ -206,7 +222,12 @@ fn a_pure_update_carries_each_stages_nearest_verdict() {
             vec![v('b', 7, true)],
             Err(Refused::StaleVerdict { stage: None }),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn a_pure_update_carries_each_stages_nearest_verdict() {
+    let table = carried_or_stale().into_iter().chain(carried_fails_or_uncarried());
     for (name, updates, verdicts, want) in table {
         let got = reviewed(&updates, &verdicts, true).map(|m| assert_eq!(m.head(), sha('a'), "{name}"));
         assert_eq!(got, want, "{name}");

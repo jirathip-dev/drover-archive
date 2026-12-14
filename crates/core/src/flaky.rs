@@ -8,16 +8,11 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
-/// Log line separating the initial failed run from the flaky rerun of its failed tests.
-pub const MARKER: &str = "# drover flaky-rerun:";
-/// Comma-separated failing test names passed to a flaky rerun.
-pub const ONLY_ENV: &str = "DROVER_ONLY_TESTS";
-/// Nextest filterset matching only the failing tests on a flaky rerun.
-pub const NEXTEST_ONLY_ENV: &str = "DROVER_NEXTEST_ONLY";
-/// Comma-separated quarantined test names skipped by test gates.
-pub const SKIP_ENV: &str = "DROVER_SKIP_TESTS";
-/// Nextest filterset matching quarantined tests to exclude from test gates.
-pub const NEXTEST_SKIP_ENV: &str = "DROVER_NEXTEST_SKIP";
+pub(crate) const MARKER: &str = "# drover flaky-rerun:";
+pub(crate) const ONLY_ENV: &str = "DROVER_ONLY_TESTS";
+pub(crate) const NEXTEST_ONLY_ENV: &str = "DROVER_NEXTEST_ONLY";
+pub(crate) const SKIP_ENV: &str = "DROVER_SKIP_TESTS";
+pub(crate) const NEXTEST_SKIP_ENV: &str = "DROVER_NEXTEST_SKIP";
 
 const QUARANTINE_HITS: usize = 3;
 const WINDOW_SECS: u64 = 7 * 86_400;
@@ -177,8 +172,7 @@ pub(crate) fn with_failures(full: &str, tail: String) -> String {
     }
 }
 
-/// A cargo-nextest filterset matching every test name in `tests`.
-pub fn nextest_filter(tests: &[String]) -> String {
+pub(crate) fn nextest_filter(tests: &[String]) -> String {
     let one = |t: &String| match t.split_once(' ') {
         Some((bin_id, name)) => match bin_id.split_once("::") {
             Some((pkg, bin)) => {

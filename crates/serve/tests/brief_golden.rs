@@ -20,6 +20,72 @@ fn fake_spec(issue: &str) -> Fake {
         .reply("which shed", "/opt/shed/bin/shed\n")
 }
 
+fn seed_brief_state(c: &drover::Ctx, name: &str, issue: &str, fail: bool) {
+    std::fs::write(c.config.with_file_name("policy.md"), "OWNER-POLICY-LINE\n").unwrap();
+    if fail {
+        let body = "FAIL\n\n1. **blocking**: src/x.rs:3 off by {one}.";
+        let data = json!({"verdict": "FAIL", "sha": "a".repeat(40), "body": body});
+        append(&c.state, &Event::new(10, "api", Some(12), "verdict", data)).unwrap();
+    }
+    if name.ends_with("-design") {
+        let data = json!({"role": "design", "design_folder": "12-meter", "design_sha": "b".repeat(40)});
+        append(&c.state, &Event::new(9, "api", Some(12), "design-approved", data)).unwrap();
+    }
+    if name.ends_with("repro") {
+        assert_eq!(run(c, &fake(), &["queue", "api", "add", issue, "--repro"]).0, 0);
+    }
+}
+
+fn write_skills(wt: &Path) {
+    let skill = |n: &str, text: &str| {
+        std::fs::create_dir_all(wt.join(".agents/skills").join(n)).unwrap();
+        std::fs::write(wt.join(".agents/skills").join(n).join("SKILL.md"), text).unwrap();
+    };
+    skill(
+        "ship-it",
+        "---\nname: ship-it\ndescription: Cut a release.\n---\nSecret body steps.\n",
+    );
+    skill("broken", "no front matter here\n");
+    skill(
+        "wordy",
+        &format!("---\nname: wordy\ndescription: {}\n---\n", "x".repeat(1025)),
+    );
+}
+
+fn brief_runner(c: &drover::Ctx, name: &str, role: &str, diff_files: Option<&str>) -> Fake {
+    let mut r = if name.ends_with("-ac") {
+        fake_spec(&json!({"title": "Fix the meter", "body": AC_SPEC}).to_string())
+    } else {
+        fake()
+    };
+    if let Some(files) = diff_files {
+        let wt = c.worktrees.join(format!("api/{role}-12-r1"));
+        r = r.once(&format!("git -C {} diff --name-only", wt.display()), 0, files);
+    }
+    if name.ends_with("recipes") {
+        let wt = c.worktrees.join("api/issue-12");
+        std::fs::create_dir_all(wt.join(".drover")).unwrap();
+        std::fs::write(wt.join(".drover/recipes.md"), "### A new verb\n\n- Edit: cli.rs\n").unwrap();
+        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
+    }
+    if name.ends_with("skills") {
+        let wt = c.worktrees.join("api/issue-12");
+        write_skills(&wt);
+        std::fs::write(wt.join("AGENTS.md"), "Run just check.\n").unwrap();
+        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
+    }
+    r
+}
+
+fn brief_path(c: &drover::Ctx, role: &str) -> std::path::PathBuf {
+    match role {
+        "rev" => c.worktrees.join("api/rev-12-r1/.brief.md"),
+        "verify" => c.worktrees.join("api/verify-12-r1/.brief.md"),
+        "design" => c.worktrees.join("api/design-12/.brief.md"),
+        _ => c.worktrees.join("api/issue-12/.brief.md"),
+    }
+}
+
 fn brief_with(
     name: &str,
     issue: &str,
@@ -39,62 +105,12 @@ fn brief_with(
     let c = ctx(&d, &(base + DESIGN));
     let sh = FakeShed::new();
     sh.attach(&c);
-    std::fs::write(c.config.with_file_name("policy.md"), "OWNER-POLICY-LINE\n").unwrap();
-    if fail {
-        let body = "FAIL\n\n1. **blocking**: src/x.rs:3 off by {one}.";
-        let data = json!({"verdict": "FAIL", "sha": "a".repeat(40), "body": body});
-        append(&c.state, &Event::new(10, "api", Some(12), "verdict", data)).unwrap();
-    }
-    if name.ends_with("-design") {
-        let data = json!({"role": "design", "design_folder": "12-meter", "design_sha": "b".repeat(40)});
-        append(&c.state, &Event::new(9, "api", Some(12), "design-approved", data)).unwrap();
-    }
-    if name.ends_with("repro") {
-        assert_eq!(run(&c, &fake(), &["queue", "api", "add", issue, "--repro"]).0, 0);
-    }
-    let mut r = if name.ends_with("-ac") {
-        fake_spec(&json!({"title": "Fix the meter", "body": AC_SPEC}).to_string())
-    } else {
-        fake()
-    };
-    if let Some(files) = diff_files {
-        let wt = c.worktrees.join(format!("api/{role}-12-r1"));
-        r = r.once(&format!("git -C {} diff --name-only", wt.display()), 0, files);
-    }
-    if name.ends_with("recipes") {
-        let wt = c.worktrees.join("api/issue-12");
-        std::fs::create_dir_all(wt.join(".drover")).unwrap();
-        std::fs::write(wt.join(".drover/recipes.md"), "### A new verb\n\n- Edit: cli.rs\n").unwrap();
-        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
-    }
-    if name.ends_with("skills") {
-        let wt = c.worktrees.join("api/issue-12");
-        let skill = |n: &str, text: &str| {
-            std::fs::create_dir_all(wt.join(".agents/skills").join(n)).unwrap();
-            std::fs::write(wt.join(".agents/skills").join(n).join("SKILL.md"), text).unwrap();
-        };
-        skill(
-            "ship-it",
-            "---\nname: ship-it\ndescription: Cut a release.\n---\nSecret body steps.\n",
-        );
-        skill("broken", "no front matter here\n");
-        skill(
-            "wordy",
-            &format!("---\nname: wordy\ndescription: {}\n---\n", "x".repeat(1025)),
-        );
-        std::fs::write(wt.join("AGENTS.md"), "Run just check.\n").unwrap();
-        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
-    }
+    seed_brief_state(&c, name, issue, fail);
+    let r = brief_runner(&c, name, role, diff_files);
     let args = ["spawn", "api", issue, role, "--update"];
     let (code, out) = run(&c, &r, &args[..4 + usize::from(update)]);
     assert!(code == 0 || code == 4, "{name}: {code} {out}");
-    let path = match role {
-        "rev" => c.worktrees.join("api/rev-12-r1/.brief.md"),
-        "verify" => c.worktrees.join("api/verify-12-r1/.brief.md"),
-        "design" => c.worktrees.join("api/design-12/.brief.md"),
-        _ => c.worktrees.join("api/issue-12/.brief.md"),
-    };
-    std::fs::read_to_string(path)
+    std::fs::read_to_string(brief_path(&c, role))
         .unwrap()
         .replace(d.to_str().unwrap(), "<TMP>")
 }

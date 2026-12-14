@@ -34,7 +34,7 @@ mod kit;
 mod rows;
 mod screens;
 pub use screens::local::{Done, Local, Place};
-pub use screens::page_places;
+use screens::page_places;
 mod devstream;
 mod slo;
 mod sse;

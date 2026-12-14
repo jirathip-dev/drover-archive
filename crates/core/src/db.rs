@@ -223,8 +223,7 @@ impl Default for Tuning {
 }
 
 impl Tuning {
-    /// `wal_max_mb` in bytes: state.db's `journal_size_limit` and the size past which housekeeping truncates the WAL.
-    pub fn wal_bytes(&self) -> u64 {
+    pub(crate) fn wal_bytes(&self) -> u64 {
         self.wal_max_mb.saturating_mul(1 << 20)
     }
 }
@@ -238,8 +237,7 @@ pub fn tune(state: &Path, l: &crate::config::Limits) {
     t.insert(state.to_path_buf(), l.db);
 }
 
-/// The state.db keys `state` opens under.
-pub fn tuned(state: &Path) -> Tuning {
+pub(crate) fn tuned(state: &Path) -> Tuning {
     let t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     t.get(state).copied().unwrap_or(crate::config::Limits::fallback().db)
 }
@@ -736,16 +734,14 @@ pub fn issues(state: &Path) -> Result<events::States> {
     since(state, i64::MAX.unsigned_abs(), true, None).map(|t| t.1)
 }
 
-/// Whether `fleet` has any open (`done = 0`) issue in `states`.
-pub fn fleet_has_open(state: &Path, fleet: &str) -> Result<bool> {
+pub(crate) fn fleet_has_open(state: &Path, fleet: &str) -> Result<bool> {
     let q = "SELECT EXISTS(SELECT 1 FROM states WHERE fleet = ?1 AND done = 0)";
     with(state, false, false, |c| {
         Ok(c.prepare_cached(q)?.query_row([fleet], |r| r.get::<_, i64>(0))? != 0)
     })
 }
 
-/// Open (`done = 0`) issue states for `fleet` only.
-pub fn fleet_open_states(state: &Path, fleet: &str) -> Result<Vec<events::IssueState>> {
+pub(crate) fn fleet_open_states(state: &Path, fleet: &str) -> Result<Vec<events::IssueState>> {
     let q = "SELECT json FROM states WHERE fleet = ?1 AND done = 0";
     with(state, false, vec![], |c| {
         let mut q = c.prepare_cached(q)?;
@@ -754,8 +750,7 @@ pub fn fleet_open_states(state: &Path, fleet: &str) -> Result<Vec<events::IssueS
     })
 }
 
-/// Whether `fleet` #`issue` is marked done (`done > 0`) in `states`.
-pub fn state_done(state: &Path, fleet: &str, issue: u64) -> Result<bool> {
+pub(crate) fn state_done(state: &Path, fleet: &str, issue: u64) -> Result<bool> {
     let q = "SELECT done FROM states WHERE fleet = ?1 AND issue = ?2";
     with(state, false, false, |c| {
         let d: Option<u8> = c
@@ -766,8 +761,7 @@ pub fn state_done(state: &Path, fleet: &str, issue: u64) -> Result<bool> {
     })
 }
 
-/// Whether any agent in `agents` has a recorded lane belonging to `fleet` (indexed by `lanes_agent`).
-pub fn fleet_has_lane(state: &Path, fleet: &str, agents: &[&str]) -> Result<bool> {
+pub(crate) fn fleet_has_lane(state: &Path, fleet: &str, agents: &[&str]) -> Result<bool> {
     if agents.is_empty() {
         return Ok(false);
     }

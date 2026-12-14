@@ -56,8 +56,7 @@ fn handoff_failed(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, s: &IssueState, 
     )
 }
 
-/// `waits on:` for a row's `what`: a design hand-off, a fast merge's tier, else the heavy slot or `line`.
-pub fn waits_on(what: &str, line: String) -> String {
+pub(crate) fn waits_on(what: &str, line: String) -> String {
     if what.contains(HANDOFF) {
         return format!("waits on: {HANDOFF}");
     }

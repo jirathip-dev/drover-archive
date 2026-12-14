@@ -6,4 +6,4 @@ when = "nightly"
 setup = ["rust", "node"]
 needs = ["quiet-host"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/phone_timings.rs", "crates/serve/tests/ui/timings.mjs", "crates/serve/tests/common/large.rs"]
-run = "scripts/webkit.sh cargo test --locked --test phone_timings -- --nocapture"
+run = "scripts/webkit.sh cargo test --locked --test suite phone_timings:: -- --nocapture"

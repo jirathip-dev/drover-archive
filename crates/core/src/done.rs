@@ -191,19 +191,9 @@ fn static_gates(
         Err(why) => return crate::gate::refused(CODE, format!("{why}: retry `drover turn done`")),
     };
     let (mut failures, mut infra) = (Vec::new(), Vec::new());
-    let mut run = |gate: &crate::gatekeeper::Gate, limit: std::time::Duration| match crate::gatekeeper::run_gate(
-        r,
-        wt,
-        gate,
-        (base, head, body),
-        &f.private_names,
-        limit,
-    ) {
-        Ok(o) if o.code == 0 => {}
-        Ok(o) if o.code == 124 => infra.push(format!("- {} timed out after {}s", gate.id, limit.as_secs())),
-        Ok(o) if matches!(o.code, 126 | 127) => infra.push(format!("- {} cannot start (exit {})", gate.id, o.code)),
-        Ok(o) => failures.push(format_gate_failure(&gate.id, &o)),
-        Err(e) => infra.push(format!("- {} cannot start: {e:#}", gate.id)),
+    let mut run = |gate: &crate::gatekeeper::Gate, limit: std::time::Duration| {
+        let out = crate::gatekeeper::run_gate(r, wt, gate, (base, head, body), &f.private_names, limit);
+        sort_gate_outcome(&gate.id, limit, out, (&mut failures, &mut infra));
     };
     for gate in &gates.cheap {
         run(gate, crate::gatekeeper::cheap_gate_timeout(gate, &cfg.limits));
@@ -218,6 +208,25 @@ fn static_gates(
             named.join(", ")
         ));
     }
+    static_gates_verdict(failures, infra)
+}
+
+fn sort_gate_outcome(
+    id: &str,
+    limit: std::time::Duration,
+    out: Result<Out>,
+    (failures, infra): (&mut Vec<String>, &mut Vec<String>),
+) {
+    match out {
+        Ok(o) if o.code == 0 => {}
+        Ok(o) if o.code == 124 => infra.push(format!("- {id} timed out after {}s", limit.as_secs())),
+        Ok(o) if matches!(o.code, 126 | 127) => infra.push(format!("- {id} cannot start (exit {})", o.code)),
+        Ok(o) => failures.push(format_gate_failure(id, &o)),
+        Err(e) => infra.push(format!("- {id} cannot start: {e:#}")),
+    }
+}
+
+fn static_gates_verdict(mut failures: Vec<String>, infra: Vec<String>) -> Result<Option<String>> {
     if !failures.is_empty() {
         failures.extend(infra);
         return Ok(Some(format!(
@@ -308,8 +317,7 @@ fn named(hits: &[crate::forge::git::Touched]) -> Option<String> {
 
 type ShaLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// Why `text` fails `PR_BODY` for `fleet#n` at `head`: `body`'s rule, then the issue's `## AC check`; None when it holds.
-pub fn body_refusal(
+pub(crate) fn body_refusal(
     ctx: &Ctx,
     r: &dyn Runner,
     f: &Fleet,

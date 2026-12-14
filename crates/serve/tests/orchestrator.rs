@@ -518,11 +518,7 @@ fn a_fleet_with_no_orchestrator_role_preserves_its_impl_acp_agent_model_and_acco
     assert_eq!(role.mcp.as_deref(), Some(&[][..]));
     assert!(role.default);
     b.lock().accounts = vec![common::fake_shed::account("antigravity-acp", "work-syn", "signed_in")];
-    let agents = json!([
-        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
-        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["env"]}
-    ]);
-    let f = Fake::default().reply("shed agents --json", &agents.to_string());
+    let f = acp_agents();
     let (code, out) = run(&c, &Fake::default(), &["profiles", "sync"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(
@@ -549,6 +545,30 @@ fn a_fleet_with_no_orchestrator_role_preserves_its_impl_acp_agent_model_and_acco
     );
 }
 
+fn acp_agents() -> Fake {
+    let agents = json!([
+        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
+        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["env"]}
+    ]);
+    Fake::default().reply("shed agents --json", &agents.to_string())
+}
+
+fn assert_acp_start(c: &drover::Ctx, account: &str) {
+    let start = &kinds(c, "orchestrator-start")[0];
+    assert_eq!(start.str("harness"), Some(""));
+    assert_eq!(start.str("acp"), Some("antigravity-acp"));
+    assert_eq!(start.str("vendor"), Some("antigravity-acp"));
+    assert_eq!(start.str("account"), Some(account));
+}
+
+fn vendor_accounts(b: &FakeShed, work: &str) {
+    b.lock().accounts = vec![
+        common::fake_shed::account("claude", "work", "signed_out"),
+        common::fake_shed::account("antigravity-acp", "work", work),
+        common::fake_shed::account("antigravity-acp", "work-2", "signed_in"),
+    ];
+}
+
 #[test]
 fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_claude() {
     let b = FakeShed::new();
@@ -561,16 +581,8 @@ fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_
     let mut c = ctx(&d, &cfg);
     c.exe = crate::common::drover_bin().into();
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    b.lock().accounts = vec![
-        common::fake_shed::account("claude", "work", "signed_out"),
-        common::fake_shed::account("antigravity-acp", "work", "signed_in"),
-        common::fake_shed::account("antigravity-acp", "work-2", "signed_in"),
-    ];
-    let agents = json!([
-        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
-        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["env"]}
-    ]);
-    let f = Fake::default().reply("shed agents --json", &agents.to_string());
+    vendor_accounts(&b, "signed_in");
+    let f = acp_agents();
     let cli = b.cli(&f);
     let (code, out) = run(
         &c,
@@ -588,11 +600,7 @@ fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_
     let (code, out) = run(&c, &cli, &["thread", "say", "t1", "hello"]);
     assert_eq!(code, 0, "{out}");
     b.set("orchestrator-t1", |t| t["account"] = json!("work"));
-    let start = &kinds(&c, "orchestrator-start")[0];
-    assert_eq!(start.str("harness"), Some(""));
-    assert_eq!(start.str("acp"), Some("antigravity-acp"));
-    assert_eq!(start.str("vendor"), Some("antigravity-acp"));
-    assert_eq!(start.str("account"), Some("work"));
+    assert_acp_start(&c, "work");
     let (code, out) = run(&at(&c, NOW + 60), &cli, &["check"]);
     assert_eq!(code, 0, "{out}");
     assert!(
@@ -602,11 +610,7 @@ fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_
     );
     assert!(kinds(&c, "orchestrator-sleep").is_empty());
     assert!(system_rows(&c).is_empty(), "{:?}", system_rows(&c));
-    b.lock().accounts = vec![
-        common::fake_shed::account("claude", "work", "signed_out"),
-        common::fake_shed::account("antigravity-acp", "work", "signed_out"),
-        common::fake_shed::account("antigravity-acp", "work-2", "signed_in"),
-    ];
+    vendor_accounts(&b, "signed_out");
     let (code, out) = run(&at(&c, NOW + 120), &cli, &["check"]);
     assert_eq!(code, 0, "{out}");
     assert!(b.called("kill", "orchestrator-t1"), "{:?}", b.methods());
@@ -693,6 +697,24 @@ fn a_running_acp_orchestrator_in_done_reuses_its_session_on_follow_up() {
     assert_eq!(starts[2].str("replaced"), Some("done"));
 }
 
+fn quiet_check(c: &drover::Ctx, b: &FakeShed, f: &Fake, now: u64, what: &str) {
+    let mark = b.mark();
+    let (code, out) = run(&at(c, now), &b.cli(f), &["check"]);
+    assert_eq!(code, 0, "{what}: {out}");
+    assert!(shed_calls(b, mark).is_empty(), "{what}: {:?}", shed_calls(b, mark));
+}
+
+fn say_then(c: &drover::Ctx, b: &FakeShed, f: &Fake, minute: u64, via: &dyn drover::runner::Runner, act: &[&str]) {
+    let text = format!("message {minute}?");
+    assert_eq!(
+        run(&at(c, NOW + minute * 60), &b.cli(f), &["thread", "say", "t1", &text]).0,
+        0
+    );
+    let (code, out) = run(&at(c, NOW + minute * 60 + 5), via, act);
+    assert_eq!(code, 0, "{act:?}: {out}");
+    quiet_check(c, b, f, NOW + (minute + 1) * 60, act[0]);
+}
+
 #[test]
 fn a_silent_turn_end_nudges_once_and_keeps_no_reply_yet_fallback() {
     let b = FakeShed::new();
@@ -706,10 +728,7 @@ fn a_silent_turn_end_nudges_once_and_keeps_no_reply_yet_fallback() {
             t["resources"] = json!({"cpu_pct": 10, "rss_mb": 42});
         });
         look(&at(&c, NOW + 30), &b.on(&b.cli(&f)));
-        let mark = b.mark();
-        let (code, out) = run(&at(&c, NOW + 30), &b.cli(&f), &["check"]);
-        assert_eq!(code, 0, "{busy}: {out}");
-        assert!(shed_calls(&b, mark).is_empty(), "{busy}: {:?}", shed_calls(&b, mark));
+        quiet_check(&c, &b, &f, NOW + 30, busy);
         assert!(kinds(&c, "thread-nudge").is_empty(), "{busy}");
     }
 
@@ -731,111 +750,53 @@ fn a_silent_turn_end_nudges_once_and_keeps_no_reply_yet_fallback() {
     );
     assert_eq!(kinds(&c, "thread-nudge").len(), 1);
 
-    let mark = b.mark();
-    let (code, out) = run(&at(&c, NOW + 120), &b.cli(&f), &["check"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(shed_calls(&b, mark).is_empty(), "{:?}", shed_calls(&b, mark));
+    quiet_check(&c, &b, &f, NOW + 120, "second check");
+    assert_eq!(kinds(&c, "thread-nudge").len(), 1);
+    quiet_check(&c, &b, &f, NOW + 11 * 60, "fallback");
+    assert_eq!(system_rows(&c), ["no reply yet: the orchestrator is done: end_turn"]);
+}
+
+#[test]
+fn a_reply_ask_card_or_handoff_answers_the_turn_and_only_a_silent_one_is_nudged_again() {
+    let b = FakeShed::new();
+    let c = acp_setup("orchestrator-silent-answered", &b);
+    let f = acp(&["echo"]);
+    assert_eq!(run(&c, &b.cli(&f), &["thread", "say", "t1", "status?"]).0, 0);
+    b.set("orchestrator-t1", |t| {
+        t["reported"] = json!({"state": "done", "note": "end_turn"});
+        t["resources"] = json!({"cpu_pct": 0, "rss_mb": 42});
+    });
+    look(&at(&c, NOW + 60), &b.on(&b.cli(&f)));
+    assert_eq!(run(&at(&c, NOW + 60), &b.cli(&f), &["check"]).0, 0);
     assert_eq!(kinds(&c, "thread-nudge").len(), 1);
 
-    let mark = b.mark();
-    let (code, out) = run(&at(&c, NOW + 11 * 60), &b.cli(&f), &["check"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(shed_calls(&b, mark).is_empty(), "{:?}", shed_calls(&b, mark));
-    assert_eq!(system_rows(&c), ["no reply yet: the orchestrator is done: end_turn"]);
-
-    assert_eq!(
-        run(&at(&c, NOW + 12 * 60), &b.cli(&f), &["thread", "say", "t1", "second?"]).0,
-        0
-    );
-    assert_eq!(
-        run(
-            &at(&c, NOW + 12 * 60 + 5),
-            &Fake::default(),
-            &["thread", "reply", "t1", "all green"]
-        )
-        .0,
-        0
-    );
-    let mark = b.mark();
-    assert_eq!(run(&at(&c, NOW + 13 * 60), &b.cli(&f), &["check"]).0, 0);
-    assert!(
-        shed_calls(&b, mark).is_empty(),
-        "after reply: {:?}",
-        shed_calls(&b, mark)
-    );
-
-    assert_eq!(
-        run(&at(&c, NOW + 14 * 60), &b.cli(&f), &["thread", "say", "t1", "third?"]).0,
-        0
-    );
-    assert_eq!(
-        run(
-            &at(&c, NOW + 14 * 60 + 5),
-            &Fake::default(),
-            &[
-                "ask",
-                "sendmeter",
-                "-",
-                "Pick?",
-                "--option",
-                "a",
-                "--option",
-                "b",
-                "--thread",
-                "t1"
-            ],
-        )
-        .0,
-        0
-    );
-    let mark = b.mark();
-    assert_eq!(run(&at(&c, NOW + 15 * 60), &b.cli(&f), &["check"]).0, 0);
-    assert!(shed_calls(&b, mark).is_empty(), "after ask: {:?}", shed_calls(&b, mark));
-
-    assert_eq!(
-        run(&at(&c, NOW + 16 * 60), &b.cli(&f), &["thread", "say", "t1", "fourth?"]).0,
-        0
-    );
-    assert_eq!(
-        run(
-            &at(&c, NOW + 16 * 60 + 5),
-            &Fake::default(),
-            &["card", "post", "t1", "--cmd", "echo ok", "--why", "check", "--blast", "none", "--dir", "/tmp"],
-        )
-        .0,
-        0
-    );
-    let mark = b.mark();
-    assert_eq!(run(&at(&c, NOW + 17 * 60), &b.cli(&f), &["check"]).0, 0);
-    assert!(
-        shed_calls(&b, mark).is_empty(),
-        "after card: {:?}",
-        shed_calls(&b, mark)
-    );
-
-    assert_eq!(
-        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Target"]).1,
-        "t2\n"
-    );
-    assert_eq!(
-        run(&at(&c, NOW + 18 * 60), &b.cli(&f), &["thread", "say", "t1", "fifth?"]).0,
-        0
-    );
-    assert_eq!(
-        run(
-            &at(&c, NOW + 18 * 60 + 5),
-            &b.cli(&f),
-            &["thread", "handoff", "t1", "t2", "Move", "take this"]
-        )
-        .0,
-        0
-    );
-    let mark = b.mark();
-    assert_eq!(run(&at(&c, NOW + 19 * 60), &b.cli(&f), &["check"]).0, 0);
-    assert!(
-        shed_calls(&b, mark).is_empty(),
-        "after handoff: {:?}",
-        shed_calls(&b, mark)
+    let none = Fake::default();
+    say_then(&c, &b, &f, 12, &none, &["thread", "reply", "t1", "all green"]);
+    let ask = [
+        "ask",
+        "sendmeter",
+        "-",
+        "Pick?",
+        "--option",
+        "a",
+        "--option",
+        "b",
+        "--thread",
+        "t1",
+    ];
+    say_then(&c, &b, &f, 14, &none, &ask);
+    let card = [
+        "card", "post", "t1", "--cmd", "echo ok", "--why", "check", "--blast", "none", "--dir", "/tmp",
+    ];
+    say_then(&c, &b, &f, 16, &none, &card);
+    assert_eq!(run(&c, &none, &["thread", "new", "sendmeter", "Target"]).1, "t2\n");
+    say_then(
+        &c,
+        &b,
+        &f,
+        18,
+        &b.cli(&f),
+        &["thread", "handoff", "t1", "t2", "Move", "take this"],
     );
 
     assert_eq!(

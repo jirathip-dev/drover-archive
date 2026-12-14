@@ -557,13 +557,61 @@ fn clean_removes_merged_worktrees_holding_only_lane_artifacts_and_unlogged_rev_t
     assert_eq!(kinds(&c, "clean"), 3);
 }
 
+fn seed_legacy_lanes(c: &drover::Ctx, legacy: &std::path::Path, open: &std::path::Path) {
+    let at = legacy.join("sendmeter/rev-41-r3");
+    ev(
+        c,
+        10,
+        41,
+        "spawn",
+        json!({"role": "rev", "agent": "sendmeter-rev-41-r3", "worktree": at}),
+    );
+    ev(
+        c,
+        10,
+        43,
+        "spawn",
+        json!({"role": "impl", "agent": "sendmeter-impl-43", "worktree": open}),
+    );
+    for n in [40, 41] {
+        ev(
+            c,
+            50,
+            n,
+            "merged",
+            json!({"pr": "1", "merge_sha": "m", "into": "staging"}),
+        );
+    }
+}
+
+fn assert_dry_run_lists_done_lanes_and_orphans(
+    c: &drover::Ctx,
+    dry: &str,
+    [merged, closed, open, scratch]: [&std::path::PathBuf; 4],
+) {
+    let would: Vec<&str> = dry.lines().filter(|l| l.starts_with("would remove ")).collect();
+    assert_eq!(would.len(), 3, "each done lane's folder once: {dry}");
+    for p in [merged, closed] {
+        assert!(dry.contains(&format!("would remove {} ", p.display())), "{dry}");
+    }
+    assert!(dry.contains("rev-41-r3"), "{dry}");
+    assert!(
+        !dry.contains(&open.display().to_string()),
+        "an open issue's folder stays: {dry}"
+    );
+    let orphans: Vec<&str> = dry.lines().filter(|l| l.starts_with("orphan ")).collect();
+    assert_eq!(orphans.len(), 2, "{dry}");
+    assert!(dry.contains(&format!("orphan {} ", scratch.display())), "{dry}");
+    assert!(
+        dry.contains(&format!("orphan {} ", c.worktrees.join("skiff").display())),
+        "{dry}"
+    );
+}
+
 #[test]
 fn clean_finds_every_done_lanes_folder_once_through_the_legacy_symlink_and_lists_the_rest_as_orphans() {
     let d = tmpdir("clean-every");
-    let (origin, local) = (d.join("origin.git"), d.join("local"));
-    git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
-    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
-    git(&local, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let (_, local) = cloned(&d);
     git(&local, &["push", "-q", "origin", "HEAD"]);
     let c = ctx(
         &d,
@@ -583,53 +631,14 @@ fn clean_finds_every_done_lanes_folder_once_through_the_legacy_symlink_and_lists
     for p in [&scratch, &skiff] {
         std::fs::create_dir_all(p).unwrap();
     }
-    let at = legacy.join("sendmeter/rev-41-r3");
-    ev(
-        &c,
-        10,
-        41,
-        "spawn",
-        json!({"role": "rev", "agent": "sendmeter-rev-41-r3", "worktree": at}),
-    );
-    ev(
-        &c,
-        10,
-        43,
-        "spawn",
-        json!({"role": "impl", "agent": "sendmeter-impl-43", "worktree": open}),
-    );
-    for n in [40, 41] {
-        ev(
-            &c,
-            50,
-            n,
-            "merged",
-            json!({"pr": "1", "merge_sha": "m", "into": "staging"}),
-        );
-    }
+    seed_legacy_lanes(&c, &legacy, &open);
     let _sh = shed(&c, &[]);
     let states = r#"{"data": {"repository": {"i42": {"state": "CLOSED"}, "i43": {"state": "OPEN"}}}}"#;
     let tracker = "gh api graphql -f owner=jirathip-dev -f name=sendmeter -f query=";
     let r = || RealGit(Fake::default().reply(tracker, states));
     let (code, dry) = run(&c, &r(), &["clean"]);
     assert_eq!(code, 0, "{dry}");
-    let would: Vec<&str> = dry.lines().filter(|l| l.starts_with("would remove ")).collect();
-    assert_eq!(would.len(), 3, "each done lane's folder once: {dry}");
-    for p in [&merged, &closed] {
-        assert!(dry.contains(&format!("would remove {} ", p.display())), "{dry}");
-    }
-    assert!(dry.contains("rev-41-r3"), "{dry}");
-    assert!(
-        !dry.contains(&open.display().to_string()),
-        "an open issue's folder stays: {dry}"
-    );
-    let orphans: Vec<&str> = dry.lines().filter(|l| l.starts_with("orphan ")).collect();
-    assert_eq!(orphans.len(), 2, "{dry}");
-    assert!(dry.contains(&format!("orphan {} ", scratch.display())), "{dry}");
-    assert!(
-        dry.contains(&format!("orphan {} ", c.worktrees.join("skiff").display())),
-        "{dry}"
-    );
+    assert_dry_run_lists_done_lanes_and_orphans(&c, &dry, [&merged, &closed, &open, &scratch]);
 
     let (code, done) = run(&c, &r(), &["clean", "--yes", "--orphans"]);
     assert_eq!(code, 0, "{done}");

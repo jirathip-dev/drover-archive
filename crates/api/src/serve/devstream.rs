@@ -98,10 +98,6 @@ impl Server<'_> {
     }
 
     fn device_loop(&self, s: &mut TcpStream, head: &str, dev: &Dev, mut msg: String) -> std::io::Result<()> {
-        let ctx = || Ctx {
-            now: crate::now(),
-            ..self.ctx.clone()
-        };
         let mut z = sse::Stream::new(head);
         let (mut ping, mut missed) = (crate::clock::instant(), 0);
         loop {
@@ -111,12 +107,7 @@ impl Server<'_> {
             }
             msg.clear();
             while msg.is_empty() {
-                let bye = if self.hub.closed() {
-                    Some("handover")
-                } else {
-                    dev.evicted.load(Relaxed).then_some("evicted")
-                };
-                if let Some(why) = bye {
+                if let Some(why) = self.device_bye(dev) {
                     msg = data(Some("bye"), &json!({"why": why}).to_string());
                     break;
                 }
@@ -124,35 +115,7 @@ impl Server<'_> {
                     return Ok(());
                 }
                 let beat = super::heartbeat();
-                let (frames, lag) = dev.q.take(beat.min(Duration::from_millis(500)));
-                let mut keys = lock(&dev.keys);
-                let mut stale = vec![];
-                for (from, rev, ops, _, w) in &frames {
-                    let Some(o) = keys.get_mut(&**w) else { continue };
-                    if *rev <= o.have {
-                        continue;
-                    }
-                    if lag || *from != o.have {
-                        stale.push(w.to_string());
-                        continue;
-                    }
-                    msg += &data(
-                        None,
-                        &format!("{{\"k\":{},\"from\":{from},\"rev\":{rev},\"ops\":{ops}}}", json!(o.k)),
-                    );
-                    o.have = *rev;
-                }
-                if lag {
-                    stale = keys.keys().cloned().collect();
-                }
-                for w in stale {
-                    let Some(o) = keys.get_mut(&w) else { continue };
-                    if let Some((rev, _, j)) = self.hub.read(self, &ctx(), &o.key, 0).filter(|r| r.0 != o.have) {
-                        msg += &data(None, &whole(&o.k, rev, &j));
-                        o.have = rev;
-                    }
-                }
-                drop(keys);
+                msg = self.device_frames(dev, beat);
                 if msg.is_empty() && ping.elapsed() >= beat {
                     missed = if drover_sys::unsent(s) > 0 { missed + 1 } else { 0 };
                     if missed >= 2 {
@@ -162,6 +125,51 @@ impl Server<'_> {
                 }
             }
         }
+    }
+
+    fn device_bye(&self, dev: &Dev) -> Option<&'static str> {
+        if self.hub.closed() {
+            Some("handover")
+        } else {
+            dev.evicted.load(Relaxed).then_some("evicted")
+        }
+    }
+
+    fn device_frames(&self, dev: &Dev, beat: Duration) -> String {
+        let ctx = || Ctx {
+            now: crate::now(),
+            ..self.ctx.clone()
+        };
+        let mut msg = String::new();
+        let (frames, lag) = dev.q.take(beat.min(Duration::from_millis(500)));
+        let mut keys = lock(&dev.keys);
+        let mut stale = vec![];
+        for (from, rev, ops, _, w) in &frames {
+            let Some(o) = keys.get_mut(&**w) else { continue };
+            if *rev <= o.have {
+                continue;
+            }
+            if lag || *from != o.have {
+                stale.push(w.to_string());
+                continue;
+            }
+            msg += &data(
+                None,
+                &format!("{{\"k\":{},\"from\":{from},\"rev\":{rev},\"ops\":{ops}}}", json!(o.k)),
+            );
+            o.have = *rev;
+        }
+        if lag {
+            stale = keys.keys().cloned().collect();
+        }
+        for w in stale {
+            let Some(o) = keys.get_mut(&w) else { continue };
+            if let Some((rev, _, j)) = self.hub.read(self, &ctx(), &o.key, 0).filter(|r| r.0 != o.have) {
+                msg += &data(None, &whole(&o.k, rev, &j));
+                o.have = rev;
+            }
+        }
+        msg
     }
 
     pub(super) fn stream_sync(&self, ctx: &Ctx, head: &str, sid: &str, body: &str) -> Res {

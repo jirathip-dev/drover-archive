@@ -248,8 +248,7 @@ pub fn awake(ctx: &crate::Ctx, r: &dyn Runner, agent: &str) -> Result<()> {
     }
 }
 
-/// `prompt` once `awake` lets drover's prompt through.
-pub fn tell(ctx: &crate::Ctx, r: &dyn Runner, agent: &str, text: &str) -> Result<()> {
+pub(crate) fn tell(ctx: &crate::Ctx, r: &dyn Runner, agent: &str, text: &str) -> Result<()> {
     awake(ctx, r, agent)?;
     prompt(r, agent, text).map(drop)
 }

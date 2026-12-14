@@ -484,8 +484,7 @@ pub fn pending<'a>(ev: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     (t.str("state") == Some("done") && pushed && !handed).then_some(t)
 }
 
-/// A design or architect lane's pushed `turn done` that drive hands off: no agent waits on it.
-pub const HANDOFF: &str = "design hand-off";
+pub(crate) const HANDOFF: &str = "design hand-off";
 
 /// A `drover waiting` row of `s` from its who, what, since and next command.
 pub type Row<'a> = dyn Fn(&'static str, &str, u64, Option<String>) -> crate::waiting::Waiting + 'a;

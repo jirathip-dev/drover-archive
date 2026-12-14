@@ -1,4 +1,5 @@
 use crate::common::*;
+use crate::promote::{clear_lane, env_lock, events_of, local_config, setup_bare_mirror, write_file};
 use drover::config::Config;
 use drover::events::{read, Event};
 use drover::runner::Real;
@@ -6,31 +7,12 @@ use drover::Ctx;
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-
-fn env_lock() -> MutexGuard<'static, ()> {
-    static ENV: Mutex<()> = Mutex::new(());
-    ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn clear_lane() {
-    std::env::remove_var("DROVER_LANE");
-    std::env::remove_var("FLEET_LANE");
-}
 
 struct Repo {
     dir: PathBuf,
     forge: PathBuf,
     work: PathBuf,
     main_sha: String,
-}
-
-fn write_file(root: &Path, rel: &str, text: &str) {
-    let p = root.join(rel);
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(&p, text).unwrap();
 }
 
 fn setup_repo(name: &str, files: &[(&str, &str)], tag: Option<&str>) -> Repo {
@@ -68,38 +50,6 @@ fn setup_repo(name: &str, files: &[(&str, &str)], tag: Option<&str>) -> Repo {
     }
 }
 
-fn setup_bare_mirror(dir: &Path, name: &str, seed_from: &Path) -> PathBuf {
-    let m = dir.join(format!("{name}.git"));
-    std::fs::create_dir_all(&m).unwrap();
-    g(&m, &["init", "--bare", "-q"]);
-    g(
-        seed_from,
-        &["push", "-q", &m.to_string_lossy(), "refs/heads/main:refs/heads/main"],
-    );
-    m
-}
-
-fn local_config(forge: &Path, work: &Path, extra_fleet: &str, extra_toml: &str) -> String {
-    format!(
-        "{}\n{extra_toml}",
-        CONFIG
-            .replacen(
-                "repo = \"jirathip-dev/sendmeter\"",
-                &format!(
-                    "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
-                     forge_path = \"{}\"\nlocal_check = \"./check.sh\"\n{extra_fleet}",
-                    forge.display()
-                ),
-                1,
-            )
-            .replacen(
-                "local = \"/tmp/does-not-matter/sendmeter\"",
-                &format!("local = \"{}\"", work.display()),
-                1,
-            )
-    )
-}
-
 fn install_pre_receive_recorder(forge: &Path, log: &Path, require_force_for_main: bool) {
     let hook = forge.join("hooks/pre-receive");
     let guard = if require_force_for_main {
@@ -124,15 +74,6 @@ fn install_pre_receive_recorder(forge: &Path, log: &Path, require_force_for_main
     );
     std::fs::write(&hook, script).unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-fn events_of(c: &Ctx, kind: &str) -> Vec<Event> {
-    read(&c.state)
-        .unwrap()
-        .to_vec()
-        .into_iter()
-        .filter(|e| e.kind == kind)
-        .collect()
 }
 
 fn pass_ci_and_verdict(c: &Ctx, issue: u64, head: &str) {
@@ -215,10 +156,78 @@ fn show_file(forge: &Path, rev: &str, path: &str) -> String {
     g(forge, &["show", &format!("{rev}:{path}")])
 }
 
-#[test]
-fn full_release_patch_bumps_all_targets_lands_through_gates_promotes_and_tags() {
-    let _g = env_lock();
-    clear_lane();
+fn assert_every_target_bumped_on_main(forge: &Path) {
+    let root_cargo = show_file(forge, "main", "Cargo.toml");
+    assert!(root_cargo.contains("# workspace manifest"), "{root_cargo}");
+    assert!(root_cargo.contains("version = \"0.2.5\""), "{root_cargo}");
+    assert!(
+        root_cargo.contains("foo-a = { path = \"crates/a\", version = \"^0.2.5\" }"),
+        "{root_cargo}"
+    );
+    let b_cargo = show_file(forge, "main", "crates/b/Cargo.toml");
+    assert!(b_cargo.contains("version = \"0.2.5\""), "{b_cargo}");
+    assert!(
+        b_cargo.contains("foo-a = { path = \"../a\", version = \"=0.2.5\" }"),
+        "{b_cargo}"
+    );
+    let lock = show_file(forge, "main", "Cargo.lock");
+    assert!(lock.contains("version = \"0.2.5\""), "{lock}");
+    assert!(!lock.contains("version = \"0.2.4\""), "{lock}");
+    let web_pkg = show_file(forge, "main", "web/package.json");
+    assert!(web_pkg.contains("\"version\": \"0.2.5\""), "{web_pkg}");
+    assert!(web_pkg.contains("\"@web/ui\": \"^0.2.5\""), "{web_pkg}");
+    assert!(web_pkg.contains("\"local-link\": \"workspace:*\""), "{web_pkg}");
+    let ui_pkg = show_file(forge, "main", "web/packages/ui/package.json");
+    assert!(ui_pkg.contains("\"version\": \"0.2.5\""), "{ui_pkg}");
+    let plist = show_file(forge, "main", "App/Info.plist");
+    assert!(plist.contains("<string>0.2.5</string>"), "{plist}");
+    let xcconfig = show_file(forge, "main", "Config/Version.xcconfig");
+    assert!(xcconfig.contains("MARKETING_VERSION = 0.2.5"), "{xcconfig}");
+    let ver_txt = show_file(forge, "main", "VERSION.txt");
+    assert!(ver_txt.contains("VERSION = 0.2.5"), "{ver_txt}");
+    let changelog = show_file(forge, "main", "CHANGELOG.md");
+    assert!(changelog.contains("## [0.2.5] - "), "{changelog}");
+    assert!(changelog.contains("Added unified release verb"), "{changelog}");
+}
+
+fn assert_cut_events_name_the_promotion(c: &Ctx, from: &str, to: &str) {
+    let started = events_of(c, "cut-started");
+    let cut_prom = events_of(c, "cut-promoted");
+    let tagged = events_of(c, "cut-tagged");
+    let done = events_of(c, "cut-done");
+    assert_eq!(started.len(), 1);
+    assert_eq!(cut_prom.len(), 1);
+    assert_eq!(tagged.len(), 1);
+    assert_eq!(done.len(), 1);
+    let plain_started = drover::events::plain(&started[0]);
+    assert!(
+        plain_started.contains("v0.2.5") && plain_started.contains("0.2.4 -> 0.2.5"),
+        "{plain_started}"
+    );
+    assert!(!plain_started.contains('?'), "{plain_started}");
+    let plain_prom = drover::events::plain(&cut_prom[0]);
+    assert!(
+        plain_prom.contains("v0.2.5") && plain_prom.contains(&from[..7]) && plain_prom.contains(&to[..7]),
+        "{plain_prom}"
+    );
+    assert!(!plain_prom.contains('?'), "{plain_prom}");
+    let plain_tag = drover::events::plain(&tagged[0]);
+    assert!(
+        plain_tag.contains("v0.2.5") && plain_tag.contains(&to[..7]),
+        "{plain_tag}"
+    );
+    let promoted = events_of(c, "promoted");
+    assert_eq!(promoted.len(), 1);
+    assert_eq!(promoted[0].str("from"), Some(from));
+    assert_eq!(promoted[0].str("to"), Some(to));
+    assert_eq!(promoted[0].str("branch"), Some("staging"));
+    assert_eq!(promoted[0].val("forced"), false);
+    assert!(events_of(c, "release-failed").is_empty());
+    assert!(events_of(c, "release-tagged").is_empty());
+    assert!(events_of(c, "spawn").is_empty());
+}
+
+fn full_fixture() -> (Repo, PathBuf, PathBuf, Ctx) {
     let repo = setup_repo("rel-full", &full_fixture_files(), Some("v0.2.4"));
     g(&repo.work, &["tag", "build-1234567", &repo.main_sha]);
     g(&repo.work, &["tag", "v9.9.9-rc.1", &repo.main_sha]);
@@ -245,19 +254,22 @@ fn full_release_patch_bumps_all_targets_lands_through_gates_promotes_and_tags() 
         ),
     );
     let c = ctx(&repo.dir, &conf);
+    (repo, hook_log, mirror, c)
+}
 
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
+fn dry_run_then_start_patch(c: &Ctx, forge: &Path) -> (u64, String) {
+    let (code, out) = run(c, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
     assert_eq!(code, 0, "out={out}");
     assert!(out.contains("0.2.4 -> 0.2.5"), "out={out}");
     assert!(out.contains("Cargo.toml"), "out={out}");
     assert!(out.contains("web/package.json"), "out={out}");
-    assert!(events_of(&c, "cut-started").is_empty());
+    assert!(events_of(c, "cut-started").is_empty());
 
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
+    let (code, out) = run(c, &Real, &["release", "sendmeter", "patch"]);
     assert_eq!(code, 0, "out={out}");
     assert!(out.contains("v0.2.5"), "out={out}");
 
-    let (code, status_json) = run(&c, &Real, &["release", "sendmeter", "status", "--json"]);
+    let (code, status_json) = run(c, &Real, &["release", "sendmeter", "status", "--json"]);
     assert_eq!(code, 0, "out={status_json}");
     let v: Value = serde_json::from_str(&status_json).unwrap();
     assert_eq!(v["phase"], "bump-pr");
@@ -265,8 +277,18 @@ fn full_release_patch_bumps_all_targets_lands_through_gates_promotes_and_tags() 
     assert_eq!(v["prev"], "0.2.4");
     assert_eq!(v["next"], "0.2.5");
     let issue = v["issue"].as_u64().unwrap();
-    let head = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
+    let head = g(forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
     assert_eq!(v["head_sha"].as_str(), Some(head.as_str()));
+    (issue, head)
+}
+
+#[test]
+fn full_release_patch_bumps_all_targets_lands_through_gates_promotes_and_tags() {
+    let _g = env_lock();
+    clear_lane();
+    let (repo, hook_log, mirror, c) = full_fixture();
+
+    let (issue, head) = dry_run_then_start_patch(&c, &repo.forge);
 
     let (code, out) = run(&c, &Real, &["spawn", "sendmeter", &issue.to_string(), "impl"]);
     assert_eq!(code, 3, "out={out}");
@@ -294,74 +316,8 @@ fn full_release_patch_bumps_all_targets_lands_through_gates_promotes_and_tags() 
     assert!(pushed_refs.contains("refs/heads/main"), "refs={pushed_refs}");
     assert!(pushed_refs.contains("refs/tags/v0.2.5"), "refs={pushed_refs}");
 
-    let root_cargo = show_file(&repo.forge, "main", "Cargo.toml");
-    assert!(root_cargo.contains("# workspace manifest"), "{root_cargo}");
-    assert!(root_cargo.contains("version = \"0.2.5\""), "{root_cargo}");
-    assert!(
-        root_cargo.contains("foo-a = { path = \"crates/a\", version = \"^0.2.5\" }"),
-        "{root_cargo}"
-    );
-    let b_cargo = show_file(&repo.forge, "main", "crates/b/Cargo.toml");
-    assert!(b_cargo.contains("version = \"0.2.5\""), "{b_cargo}");
-    assert!(
-        b_cargo.contains("foo-a = { path = \"../a\", version = \"=0.2.5\" }"),
-        "{b_cargo}"
-    );
-    let lock = show_file(&repo.forge, "main", "Cargo.lock");
-    assert!(lock.contains("version = \"0.2.5\""), "{lock}");
-    assert!(!lock.contains("version = \"0.2.4\""), "{lock}");
-    let web_pkg = show_file(&repo.forge, "main", "web/package.json");
-    assert!(web_pkg.contains("\"version\": \"0.2.5\""), "{web_pkg}");
-    assert!(web_pkg.contains("\"@web/ui\": \"^0.2.5\""), "{web_pkg}");
-    assert!(web_pkg.contains("\"local-link\": \"workspace:*\""), "{web_pkg}");
-    let ui_pkg = show_file(&repo.forge, "main", "web/packages/ui/package.json");
-    assert!(ui_pkg.contains("\"version\": \"0.2.5\""), "{ui_pkg}");
-    let plist = show_file(&repo.forge, "main", "App/Info.plist");
-    assert!(plist.contains("<string>0.2.5</string>"), "{plist}");
-    let xcconfig = show_file(&repo.forge, "main", "Config/Version.xcconfig");
-    assert!(xcconfig.contains("MARKETING_VERSION = 0.2.5"), "{xcconfig}");
-    let ver_txt = show_file(&repo.forge, "main", "VERSION.txt");
-    assert!(ver_txt.contains("VERSION = 0.2.5"), "{ver_txt}");
-    let changelog = show_file(&repo.forge, "main", "CHANGELOG.md");
-    assert!(changelog.contains("## [0.2.5] - "), "{changelog}");
-    assert!(changelog.contains("Added unified release verb"), "{changelog}");
-
-    let started = events_of(&c, "cut-started");
-    let cut_prom = events_of(&c, "cut-promoted");
-    let tagged = events_of(&c, "cut-tagged");
-    let done = events_of(&c, "cut-done");
-    assert_eq!(started.len(), 1);
-    assert_eq!(cut_prom.len(), 1);
-    assert_eq!(tagged.len(), 1);
-    assert_eq!(done.len(), 1);
-    let plain_started = drover::events::plain(&started[0]);
-    assert!(
-        plain_started.contains("v0.2.5") && plain_started.contains("0.2.4 -> 0.2.5"),
-        "{plain_started}"
-    );
-    assert!(!plain_started.contains('?'), "{plain_started}");
-    let plain_prom = drover::events::plain(&cut_prom[0]);
-    assert!(
-        plain_prom.contains("v0.2.5")
-            && plain_prom.contains(&repo.main_sha[..7])
-            && plain_prom.contains(&main_sha[..7]),
-        "{plain_prom}"
-    );
-    assert!(!plain_prom.contains('?'), "{plain_prom}");
-    let plain_tag = drover::events::plain(&tagged[0]);
-    assert!(
-        plain_tag.contains("v0.2.5") && plain_tag.contains(&main_sha[..7]),
-        "{plain_tag}"
-    );
-    let promoted = events_of(&c, "promoted");
-    assert_eq!(promoted.len(), 1);
-    assert_eq!(promoted[0].str("from"), Some(repo.main_sha.as_str()));
-    assert_eq!(promoted[0].str("to"), Some(main_sha.as_str()));
-    assert_eq!(promoted[0].str("branch"), Some("staging"));
-    assert_eq!(promoted[0].val("forced"), false);
-    assert!(events_of(&c, "release-failed").is_empty());
-    assert!(events_of(&c, "release-tagged").is_empty());
-    assert!(events_of(&c, "spawn").is_empty());
+    assert_every_target_bumped_on_main(&repo.forge);
+    assert_cut_events_name_the_promotion(&c, &repo.main_sha, &main_sha);
 
     let (code, status_out) = run(&c, &Real, &["release", "sendmeter", "status"]);
     assert_eq!(code, 0, "out={status_out}");
@@ -412,58 +368,82 @@ fn defaults_auto_detect_cargo_and_npm_without_config_and_refuse_empty_repo() {
     assert!(out.contains("REFUSED NO_RELEASE_CONFIG"), "out={out}");
 }
 
-#[test]
-fn red_verdict_halts_without_tag_refuses_extend_and_resumes_cleanly() {
-    let _g = env_lock();
-    clear_lane();
-    let repo = setup_repo(
-        "rel-red-resume",
+fn solo_repo(name: &str) -> Repo {
+    setup_repo(
+        name,
         &[(
             "Cargo.toml",
             "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
         )],
         Some("v0.2.4"),
-    );
-    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    )
+}
 
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
+fn start_patch(c: &Ctx, forge: &Path) -> (u64, String) {
+    let (code, out) = run(c, &Real, &["release", "sendmeter", "patch"]);
     assert_eq!(code, 0, "out={out}");
-    let head = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
-    let issue = events_of(&c, "cut-started")[0].issue.unwrap();
+    let head = g(forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
+    (events_of(c, "cut-started")[0].issue.unwrap(), head)
+}
 
-    let note = repo.dir.join("verdict.md");
-    std::fs::write(&note, "FAIL\n\nNeeds fix.\n").unwrap();
-    let (code, out) = run(
-        &c,
-        &Real,
-        &[
-            "verdict",
-            "sendmeter",
-            &issue.to_string(),
-            "FAIL",
-            "--sha",
-            &head,
-            "--file",
-            &note.to_string_lossy(),
-        ],
-    );
-    assert_eq!(code, 0, "out={out}");
+fn refused(c: &Ctx, args: &[&str], code: &str) {
+    let (exit, out) = run(c, &Real, args);
+    assert_eq!(exit, 3, "out={out}");
+    assert!(out.contains(&format!("REFUSED {code}")), "out={out}");
+}
 
-    let failed = events_of(&c, "cut-failed");
+fn record_fail(c: &Ctx, dir: &Path, issue: u64, head: &str, text: &str) {
+    let note = dir.join("verdict.md");
+    std::fs::write(&note, text).unwrap();
+    let issue = issue.to_string();
+    let note = note.to_string_lossy();
+    let args = ["verdict", "sendmeter", &issue, "FAIL", "--sha", head, "--file", &note];
+    let (code, out) = run(c, &Real, &args);
+    assert_eq!(code, 0, "verdict FAIL out={out}");
+}
+
+fn assert_cut_failed(c: &Ctx, step: &str, code: &str) {
+    let failed = events_of(c, "cut-failed");
     assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].str("step"), Some("bump-pr"));
-    assert_eq!(failed[0].str("code"), Some("REV_FAIL"));
-    let plain_fail = drover::events::plain(&failed[0]);
-    assert!(plain_fail.contains("v0.2.5"), "{plain_fail}");
-    assert!(plain_fail.contains("bump-pr"), "{plain_fail}");
-    assert!(plain_fail.contains("REV_FAIL"), "{plain_fail}");
-    assert!(plain_fail.contains("drover release sendmeter resume"), "{plain_fail}");
-    assert!(!plain_fail.contains('?'), "{plain_fail}");
+    assert_eq!(failed[0].str("step"), Some(step));
+    assert_eq!(failed[0].str("code"), Some(code));
+    let plain = drover::events::plain(&failed[0]);
+    for want in ["v0.2.5", step, code, "drover release sendmeter resume"] {
+        assert!(plain.contains(want), "{plain}");
+    }
+    assert!(!plain.contains('?'), "{plain}");
+}
+
+fn commit_push(work: &Path, branch: &str, (rel, text): (&str, &str), msg: &str) {
+    write_file(work, rel, text);
+    g(work, &["add", "."]);
+    g(work, &["commit", "-qm", msg]);
+    g(work, &["push", "-q", "origin", branch]);
+}
+
+fn bump_conflict(c: &Ctx, issue: u64, why: &str) {
+    let cfg = Config::load(&c.config).unwrap();
+    let mut sink = Vec::new();
+    drover::cut::promote::on_bump_fail(c, &cfg, &Real, &mut sink, "sendmeter", issue, "CONFLICT", why).unwrap();
+}
+
+fn release_hook(dir: &Path, lane: &str, cmd: &str) -> String {
+    hook_in(dir, lane, "Bash", &json!({ "command": cmd }))
+}
+
+#[test]
+fn red_verdict_halts_without_tag_refuses_extend_and_resumes_cleanly() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = solo_repo("rel-red-resume");
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    let (issue, head) = start_patch(&c, &repo.forge);
+
+    record_fail(&c, &repo.dir, issue, &head, "FAIL\n\nNeeds fix.\n");
+    assert_cut_failed(&c, "bump-pr", "REV_FAIL");
     assert_eq!(g(&repo.forge, &["tag", "-l", "v0.2.5"]), "");
 
-    let (code, out) = run(&c, &Real, &["extend", "sendmeter", &issue.to_string()]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED RELEASE_USE_RESUME"), "out={out}");
+    refused(&c, &["extend", "sendmeter", &issue.to_string()], "RELEASE_USE_RESUME");
 
     let (code, status) = run(&c, &Real, &["release", "sendmeter", "status"]);
     assert_eq!(code, 0, "out={status}");
@@ -491,42 +471,14 @@ fn red_verdict_halts_without_tag_refuses_extend_and_resumes_cleanly() {
 fn pure_bump_conflict_auto_merges_while_manual_commit_refuses_manual_conflict() {
     let _g = env_lock();
     clear_lane();
-    let repo = setup_repo(
-        "rel-conflict-auto",
-        &[(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
-        )],
-        Some("v0.2.4"),
-    );
+    let repo = solo_repo("rel-conflict-auto");
     let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 0, "out={out}");
-    let issue = events_of(&c, "cut-started")[0].issue.unwrap();
+    let (issue, _) = start_patch(&c, &repo.forge);
 
     g(&repo.work, &["checkout", "-q", "staging"]);
-    write_file(
-        &repo.work,
-        "Cargo.toml",
-        "[package]\nname = \"solo\"\nversion = \"0.2.4\"\ndescription = \"new\"\nedition = \"2021\"\n",
-    );
-    g(&repo.work, &["add", "."]);
-    g(&repo.work, &["commit", "-qm", "staging cargo edit"]);
-    g(&repo.work, &["push", "-q", "origin", "staging"]);
-
-    let cfg = Config::load(&c.config).unwrap();
-    let mut sink = Vec::new();
-    drover::cut::promote::on_bump_fail(
-        &c,
-        &cfg,
-        &Real,
-        &mut sink,
-        "sendmeter",
-        issue,
-        "CONFLICT",
-        "merge conflict with staging",
-    )
-    .unwrap();
+    let edited = "[package]\nname = \"solo\"\nversion = \"0.2.4\"\ndescription = \"new\"\nedition = \"2021\"\n";
+    commit_push(&repo.work, "staging", ("Cargo.toml", edited), "staging cargo edit");
+    bump_conflict(&c, issue, "merge conflict with staging");
 
     let (code, out) = run(&c, &Real, &["release", "sendmeter", "resume"]);
     assert_eq!(code, 0, "out={out}");
@@ -541,6 +493,7 @@ fn pure_bump_conflict_auto_merges_while_manual_commit_refuses_manual_conflict() 
     assert!(bumped.contains("version = \"0.2.5\""), "{bumped}");
     assert!(bumped.contains("description = \"new\""), "{bumped}");
 
+    let cfg = Config::load(&c.config).unwrap();
     let f = cfg.fleet("sendmeter").unwrap();
     let pr = f.forge(&c, &Real).pr_view("release/v0.2.5", "body").unwrap();
     let pr_body = pr["body"].as_str().unwrap_or_default();
@@ -549,49 +502,20 @@ fn pure_bump_conflict_auto_merges_while_manual_commit_refuses_manual_conflict() 
     drover::done::body(pr_body, &new_head, "staging", &subj, &par)
         .expect("resumed bump PR body must pass done::body at the new merge head");
 
-    let repo2 = setup_repo(
-        "rel-conflict-manual",
-        &[(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
-        )],
-        Some("v0.2.4"),
-    );
+    let repo2 = solo_repo("rel-conflict-manual");
     let c2 = ctx(&repo2.dir, &local_config(&repo2.forge, &repo2.work, "", ""));
-    let (code, out) = run(&c2, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 0, "out={out}");
-    let issue2 = events_of(&c2, "cut-started")[0].issue.unwrap();
+    let (issue2, _) = start_patch(&c2, &repo2.forge);
 
     g(&repo2.work, &["fetch", "-q", "origin", "release/v0.2.5"]);
     g(&repo2.work, &["checkout", "-q", "-B", "release/v0.2.5", "FETCH_HEAD"]);
-    write_file(&repo2.work, "manual.txt", "hand edit\n");
-    g(&repo2.work, &["add", "."]);
-    g(&repo2.work, &["commit", "-qm", "manual fix on release branch"]);
-    g(&repo2.work, &["push", "-q", "origin", "release/v0.2.5"]);
-
+    let manual = ("manual.txt", "hand edit\n");
+    commit_push(&repo2.work, "release/v0.2.5", manual, "manual fix on release branch");
     g(&repo2.work, &["checkout", "-q", "staging"]);
-    write_file(&repo2.work, "manual.txt", "conflicting staging edit\n");
-    g(&repo2.work, &["add", "."]);
-    g(&repo2.work, &["commit", "-qm", "staging manual conflict"]);
-    g(&repo2.work, &["push", "-q", "origin", "staging"]);
+    let clash = ("manual.txt", "conflicting staging edit\n");
+    commit_push(&repo2.work, "staging", clash, "staging manual conflict");
+    bump_conflict(&c2, issue2, "conflict");
 
-    let cfg2 = Config::load(&c2.config).unwrap();
-    let mut sink2 = Vec::new();
-    drover::cut::promote::on_bump_fail(
-        &c2,
-        &cfg2,
-        &Real,
-        &mut sink2,
-        "sendmeter",
-        issue2,
-        "CONFLICT",
-        "conflict",
-    )
-    .unwrap();
-
-    let (code, out) = run(&c2, &Real, &["release", "sendmeter", "resume"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED MANUAL_CONFLICT"), "out={out}");
+    refused(&c2, &["release", "sendmeter", "resume"], "MANUAL_CONFLICT");
     assert_eq!(g(&repo2.forge, &["tag", "-l", "v0.2.5"]), "");
 }
 
@@ -613,11 +537,7 @@ fn guarded_promote_refusal_leaves_no_tag_and_owner_resume_force_succeeds() {
     let hook_log = repo.dir.join("guard.log");
     install_pre_receive_recorder(&repo.forge, &hook_log, true);
     let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
-
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 0, "out={out}");
-    let head = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
-    let issue = events_of(&c, "cut-started")[0].issue.unwrap();
+    let (issue, head) = start_patch(&c, &repo.forge);
 
     pass_ci_and_verdict(&c, issue, &head);
     let (code, out) = run(&c, &Real, &["merge", "sendmeter", &issue.to_string()]);
@@ -625,36 +545,18 @@ fn guarded_promote_refusal_leaves_no_tag_and_owner_resume_force_succeeds() {
 
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.main_sha);
     assert_eq!(g(&repo.forge, &["tag", "-l", "v0.2.5"]), "");
-    let failed = events_of(&c, "cut-failed");
-    assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].str("step"), Some("promote"));
-    assert_eq!(failed[0].str("code"), Some("PROMOTE_BLOCKED"));
-    let plain_fail = drover::events::plain(&failed[0]);
-    assert!(
-        plain_fail.contains("v0.2.5")
-            && plain_fail.contains("promote")
-            && plain_fail.contains("PROMOTE_BLOCKED")
-            && plain_fail.contains("drover release sendmeter resume"),
-        "{plain_fail}"
-    );
-    assert!(!plain_fail.contains('?'), "{plain_fail}");
+    assert_cut_failed(&c, "promote", "PROMOTE_BLOCKED");
+    refused(&c, &["release", "sendmeter", "abort"], "ALREADY_MERGED");
 
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "abort"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED ALREADY_MERGED"), "out={out}");
-
-    let (code, out) = run(
-        &c,
-        &Real,
-        &[
-            "release",
-            "sendmeter",
-            "resume",
-            "--force",
-            "--reason",
-            "emergency patch",
-        ],
-    );
+    let force = [
+        "release",
+        "sendmeter",
+        "resume",
+        "--force",
+        "--reason",
+        "emergency patch",
+    ];
+    let (code, out) = run(&c, &Real, &force);
     assert_eq!(code, 0, "out={out}");
     let staging_sha = g(&repo.forge, &["rev-parse", "refs/heads/staging"]);
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), staging_sha);
@@ -742,73 +644,43 @@ fn tag_exists_and_abort_before_merge_clean_up_branch_and_pr() {
 fn permissions_enforce_release_by_owner_orchestrator_and_hooks() {
     let _g = env_lock();
     clear_lane();
-    let repo = setup_repo(
-        "rel-perms",
-        &[(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
-        )],
-        Some("v0.2.4"),
-    );
+    let repo = solo_repo("rel-perms");
     let conf_owner = local_config(&repo.forge, &repo.work, "", "");
     let c_owner = ctx(&repo.dir, &conf_owner);
+    let patch = ["release", "sendmeter", "patch"];
 
     set_env("DROVER_LANE", "sendmeter:42:impl");
-    let (code, out) = run(&c_owner, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
-    let (code, out) = run(&c_owner, &Real, &["release", "sendmeter", "status"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
-    let (code, out) = run(&c_owner, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
+    refused(&c_owner, &patch, "OWNER_ONLY");
+    refused(&c_owner, &["release", "sendmeter", "status"], "OWNER_ONLY");
+    refused(&c_owner, &["release", "sendmeter", "patch", "--dry-run"], "OWNER_ONLY");
 
     set_env("DROVER_LANE", "sendmeter:-:orchestrator");
     let (code, out) = run(&c_owner, &Real, &["release", "sendmeter", "status"]);
     assert_eq!(code, 0, "orchestrator status always allowed: out={out}");
     let (code, out) = run(&c_owner, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
     assert_eq!(code, 0, "orchestrator dry-run always allowed: out={out}");
-    let (code, out) = run(&c_owner, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
+    refused(&c_owner, &patch, "OWNER_ONLY");
 
     std::fs::write(repo.dir.join("fleet.toml"), &conf_owner).unwrap();
-    let out = hook_in(
-        &repo.dir,
-        "sendmeter:42:impl",
-        "Bash",
-        &json!({"command": "drover release sendmeter patch"}),
-    );
+    let out = release_hook(&repo.dir, "sendmeter:42:impl", "drover release sendmeter patch");
     assert!(out.contains("OWNER_ONLY"), "impl hook must refuse release: {out}");
-    let out = hook_in(
-        &repo.dir,
-        "sendmeter:-:orchestrator",
-        "Bash",
-        &json!({"command": "drover release sendmeter patch"}),
-    );
+    let out = release_hook(&repo.dir, "sendmeter:-:orchestrator", "drover release sendmeter patch");
     assert!(
         out.contains("OWNER_ONLY"),
         "orchestrator hook must refuse release when release_by=owner: {out}"
     );
 
+    let orch = repo.dir.join("orch");
     let conf_orch = local_config(&repo.forge, &repo.work, "release_by = \"orchestrator\"\n", "");
-    let c_orch = ctx(&repo.dir.join("orch"), &conf_orch);
-    std::fs::write(repo.dir.join("orch/fleet.toml"), &conf_orch).unwrap();
+    let c_orch = ctx(&orch, &conf_orch);
+    std::fs::write(orch.join("fleet.toml"), &conf_orch).unwrap();
 
     set_env("DROVER_LANE", "sendmeter:-:orchestrator");
-    let (code, out) = run(&c_orch, &Real, &["release", "sendmeter", "major"]);
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
-    let (code, out) = run(
-        &c_orch,
-        &Real,
-        &["release", "sendmeter", "resume", "--force", "--reason", "bypass"],
-    );
-    assert_eq!(code, 3, "out={out}");
-    assert!(out.contains("REFUSED OWNER_ONLY"), "out={out}");
+    refused(&c_orch, &["release", "sendmeter", "major"], "OWNER_ONLY");
+    let force = ["release", "sendmeter", "resume", "--force", "--reason", "bypass"];
+    refused(&c_orch, &force, "OWNER_ONLY");
 
-    let (code, out) = run(&c_orch, &Real, &["release", "sendmeter", "patch"]);
+    let (code, out) = run(&c_orch, &Real, &patch);
     assert_eq!(
         code, 0,
         "orchestrator patch allowed with release_by=orchestrator: out={out}"
@@ -820,26 +692,12 @@ fn permissions_enforce_release_by_owner_orchestrator_and_hooks() {
     );
     clear_lane();
 
-    let out = hook_in(
-        &repo.dir.join("orch"),
-        "sendmeter:-:orchestrator",
-        "Bash",
-        &json!({"command": "drover release sendmeter patch"}),
-    );
+    let lane = "sendmeter:-:orchestrator";
+    let out = release_hook(&orch, lane, "drover release sendmeter patch");
     assert!(!out.contains("deny"), "orchestrator hook must allow patch: {out}");
-    let out = hook_in(
-        &repo.dir.join("orch"),
-        "sendmeter:-:orchestrator",
-        "Bash",
-        &json!({"command": "drover release sendmeter major"}),
-    );
+    let out = release_hook(&orch, lane, "drover release sendmeter major");
     assert!(out.contains("OWNER_ONLY"), "orchestrator hook must refuse major: {out}");
-    let out = hook_in(
-        &repo.dir.join("orch"),
-        "sendmeter:-:orchestrator",
-        "Bash",
-        &json!({"command": "drover release sendmeter resume --force --reason urgent"}),
-    );
+    let out = release_hook(&orch, lane, "drover release sendmeter resume --force --reason urgent");
     assert!(
         out.contains("CARD_FORBIDDEN"),
         "orchestrator hook must refuse force resume: {out}"
@@ -856,29 +714,24 @@ fn mark_ci(c: &Ctx, head: &str, state: &str) {
     assert!(db.execute(q, rusqlite::params![state, head]).unwrap() >= 1);
 }
 
+fn state_of(c: &Ctx, issue: u64) -> String {
+    drover::events::fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), issue)]
+        .state
+        .clone()
+}
+
 #[test]
-fn drive_exercises_bump_flow_table_green_rev_fail_resume_recheck_and_red_ci_without_impl() {
+fn drive_exercises_bump_flow_table_green_rev_fail_and_resume_recheck_without_impl() {
     let _g = env_lock();
     clear_lane();
-    let repo = setup_repo(
-        "rel-drive-bump",
-        &[(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
-        )],
-        Some("v0.2.4"),
-    );
+    let repo = solo_repo("rel-drive-bump");
     let conf = local_config(&repo.forge, &repo.work, "", "");
     let c = ctx(&repo.dir, &conf);
     let _sh = FakeShed::attached(&c);
 
-    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 0, "out={out}");
-    let head = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
-    let issue = events_of(&c, "cut-started")[0].issue.unwrap();
+    let (issue, head) = start_patch(&c, &repo.forge);
 
-    let folded = drover::events::fold(&read(&c.state).unwrap());
-    assert_eq!(folded[&("sendmeter".to_string(), issue)].state, "bump");
+    assert_eq!(state_of(&c, issue), "bump");
 
     mark_ci(&c, &head, "success");
     let (code, out) = run(&c, &Real, &["drive", "sendmeter"]);
@@ -888,34 +741,15 @@ fn drive_exercises_bump_flow_table_green_rev_fail_resume_recheck_and_red_ci_with
     assert_eq!(spawns.len(), 1, "expected 1 rev spawn: {spawns:?}");
     assert_eq!(spawns[0].str("role"), Some("rev"));
     assert!(spawns.iter().all(|e| e.str("role") != Some("impl")));
-    let folded = drover::events::fold(&read(&c.state).unwrap());
-    assert_eq!(folded[&("sendmeter".to_string(), issue)].state, "review(1)");
+    assert_eq!(state_of(&c, issue), "review(1)");
 
-    let note = repo.dir.join("verdict.md");
-    std::fs::write(&note, "FAIL\n\nNeeds recheck.\n").unwrap();
-    let (code, out) = run(
-        &c,
-        &Real,
-        &[
-            "verdict",
-            "sendmeter",
-            &issue.to_string(),
-            "FAIL",
-            "--sha",
-            &head,
-            "--file",
-            &note.to_string_lossy(),
-        ],
-    );
-    assert_eq!(code, 0, "verdict FAIL out={out}");
-    let folded = drover::events::fold(&read(&c.state).unwrap());
-    assert_eq!(folded[&("sendmeter".to_string(), issue)].state, "needs-human");
+    record_fail(&c, &repo.dir, issue, &head, "FAIL\n\nNeeds recheck.\n");
+    assert_eq!(state_of(&c, issue), "needs-human");
     assert_eq!(events_of(&c, "cut-failed").len(), 1);
 
     let (code, out) = run(&c, &Real, &["release", "sendmeter", "resume"]);
     assert_eq!(code, 0, "resume same-head out={out}");
-    let folded = drover::events::fold(&read(&c.state).unwrap());
-    assert_eq!(folded[&("sendmeter".to_string(), issue)].state, "bump");
+    assert_eq!(state_of(&c, issue), "bump");
 
     let (code, out) = run(&c, &Real, &["drive", "sendmeter"]);
     assert_eq!(code, 0, "drive resumed bump out={out}");
@@ -923,23 +757,18 @@ fn drive_exercises_bump_flow_table_green_rev_fail_resume_recheck_and_red_ci_with
     assert_eq!(spawns.len(), 2, "expected respawn-check rev round 2: {spawns:?}");
     assert_eq!(spawns[1].str("role"), Some("rev"));
     assert!(spawns.iter().all(|e| e.str("role") != Some("impl")));
+}
 
-    let repo_red = setup_repo(
-        "rel-drive-red",
-        &[(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
-        )],
-        Some("v0.2.4"),
-    );
+#[test]
+fn drive_halts_a_red_bump_ci_with_cut_failed_and_spawns_no_lane() {
+    let _g = env_lock();
+    clear_lane();
+    let repo_red = solo_repo("rel-drive-red");
     let conf_red = local_config(&repo_red.forge, &repo_red.work, "ci_flaky_retries = 0\n", "");
     let c_red = ctx(&repo_red.dir, &conf_red);
     let _sh_red = FakeShed::attached(&c_red);
 
-    let (code, out) = run(&c_red, &Real, &["release", "sendmeter", "patch"]);
-    assert_eq!(code, 0, "out={out}");
-    let head_red = g(&repo_red.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
-    let issue_red = events_of(&c_red, "cut-started")[0].issue.unwrap();
+    let (issue_red, head_red) = start_patch(&c_red, &repo_red.forge);
 
     mark_ci(&c_red, &head_red, "failure");
     let (code, out) = run(&c_red, &Real, &["drive", "sendmeter"]);
@@ -954,47 +783,48 @@ fn drive_exercises_bump_flow_table_green_rev_fail_resume_recheck_and_red_ci_with
     assert_eq!(failed[0].str("step"), Some("bump-pr"));
     assert_eq!(failed[0].str("code"), Some("CI_RED"));
     assert_eq!(failed[0].str("tag"), Some("v0.2.5"));
-    let folded = drover::events::fold(&read(&c_red.state).unwrap());
-    assert_eq!(folded[&("sendmeter".to_string(), issue_red)].state, "needs-human");
+    assert_eq!(state_of(&c_red, issue_red), "needs-human");
+}
+
+fn documented_release_toml() -> &'static str {
+    let docs = include_str!("../../../docs/releases.md");
+    let section = docs
+        .split("### `.drover/release.toml`")
+        .nth(1)
+        .expect("docs/releases.md missing release.toml section");
+    section
+        .split("```toml\n")
+        .nth(1)
+        .and_then(|s| s.split("\n```").next())
+        .expect("docs/releases.md missing toml code block")
+}
+
+fn docs_fixture_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (".drover/release.toml", documented_release_toml()),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
+        ),
+        ("web/package.json", "{\n  \"name\": \"web\",\n  \"version\": \"0.2.4\"\n}\n"),
+        (
+            "App/Info.plist",
+            "<?xml version=\"1.0\"?>\n<plist><dict>\n  <key>CFBundleShortVersionString</key>\n  <string>0.2.4</string>\n</dict></plist>\n",
+        ),
+        ("Config/Version.xcconfig", "MARKETING_VERSION = 0.2.4\n"),
+        ("src/version.txt", "VERSION = 0.2.4\n"),
+        (
+            "CHANGELOG.md",
+            "# Changelog\n\n## [Unreleased]\n\n- Docs example verified\n\n## [0.2.4] - 2026-01-01\n\n- Initial\n",
+        ),
+    ]
 }
 
 #[test]
 fn docs_release_toml_example_parses_unknown_field_exits_3_and_lock_refuses_concurrent_start() {
     let _g = env_lock();
     clear_lane();
-    let docs = include_str!("../../../docs/releases.md");
-    let section = docs
-        .split("### `.drover/release.toml`")
-        .nth(1)
-        .expect("docs/releases.md missing release.toml section");
-    let toml_block = section
-        .split("```toml\n")
-        .nth(1)
-        .and_then(|s| s.split("\n```").next())
-        .expect("docs/releases.md missing toml code block");
-
-    let repo = setup_repo(
-        "rel-docs-schema",
-        &[
-            (".drover/release.toml", toml_block),
-            (
-                "Cargo.toml",
-                "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
-            ),
-            ("web/package.json", "{\n  \"name\": \"web\",\n  \"version\": \"0.2.4\"\n}\n"),
-            (
-                "App/Info.plist",
-                "<?xml version=\"1.0\"?>\n<plist><dict>\n  <key>CFBundleShortVersionString</key>\n  <string>0.2.4</string>\n</dict></plist>\n",
-            ),
-            ("Config/Version.xcconfig", "MARKETING_VERSION = 0.2.4\n"),
-            ("src/version.txt", "VERSION = 0.2.4\n"),
-            (
-                "CHANGELOG.md",
-                "# Changelog\n\n## [Unreleased]\n\n- Docs example verified\n\n## [0.2.4] - 2026-01-01\n\n- Initial\n",
-            ),
-        ],
-        Some("v0.2.4"),
-    );
+    let repo = setup_repo("rel-docs-schema", &docs_fixture_files(), Some("v0.2.4"));
     let conf = local_config(&repo.forge, &repo.work, "", "");
     let c = ctx(&repo.dir, &conf);
 
@@ -1143,10 +973,17 @@ impl drover::runner::Runner for GhStubRealGit {
     }
 }
 
-#[test]
-fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() {
-    let _g = env_lock();
-    clear_lane();
+fn fail_and_resume(c: &Ctx, runner: &GhStubRealGit, issue: u64, (code, why): (&str, &str), mut pr: Value) {
+    let cfg = Config::load(&c.config).unwrap();
+    let mut sink = Vec::new();
+    drover::cut::promote::on_bump_fail(c, &cfg, runner, &mut sink, "sendmeter", issue, code, why).unwrap();
+    pr["number"] = json!(101);
+    *runner.state.borrow_mut() = pr;
+    let (rc, out) = run(c, runner, &["release", "sendmeter", "resume"]);
+    assert_eq!(rc, 0, "github-forge resume after {code} failed: out={out}");
+}
+
+fn github_forge_fixture() -> (Repo, PathBuf, Ctx) {
     let repo = setup_repo(
         "rel-github-forge",
         &[
@@ -1191,7 +1028,14 @@ fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() 
             1,
         );
     let c = ctx(&repo.dir, &conf);
-    let cfg = Config::load(&c.config).unwrap();
+    (repo, clone, c)
+}
+
+#[test]
+fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() {
+    let _g = env_lock();
+    clear_lane();
+    let (repo, clone, c) = github_forge_fixture();
     let runner = GhStubRealGit::new();
 
     let (code, out) = run(&c, &runner, &["release", "sendmeter", "patch"]);
@@ -1209,18 +1053,8 @@ fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() 
     );
 
     let issue = events_of(&c, "cut-started")[0].issue.unwrap();
-    let mut sink = Vec::new();
-    drover::cut::promote::on_bump_fail(&c, &cfg, &runner, &mut sink, "sendmeter", issue, "CI_RED", "ci failed")
-        .unwrap();
-    *runner.state.borrow_mut() = json!({
-        "state": "OPEN",
-        "headRefOid": head1,
-        "mergeable": "MERGEABLE",
-        "mergeCommit": null,
-        "number": 101
-    });
-    let (code, out) = run(&c, &runner, &["release", "sendmeter", "resume"]);
-    assert_eq!(code, 0, "github-forge bump-pr resume failed: out={out}");
+    let pr = json!({"state": "OPEN", "headRefOid": head1, "mergeable": "MERGEABLE", "mergeCommit": null});
+    fail_and_resume(&c, &runner, issue, ("CI_RED", "ci failed"), pr);
     assert_eq!(events_of(&c, "cut-resumed").len(), 1);
     assert_eq!(events_of(&c, "cut-resumed")[0].str("sha"), Some(head1.as_str()));
 
@@ -1230,26 +1064,8 @@ fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() 
     g(&repo.work, &["push", "-q", "origin", "staging"]);
     let new_staging = g(&repo.forge, &["rev-parse", "refs/heads/staging"]);
 
-    drover::cut::promote::on_bump_fail(
-        &c,
-        &cfg,
-        &runner,
-        &mut sink,
-        "sendmeter",
-        issue,
-        "CONFLICT",
-        "bump PR conflicts with staging",
-    )
-    .unwrap();
-    *runner.state.borrow_mut() = json!({
-        "state": "OPEN",
-        "headRefOid": head1,
-        "mergeable": "CONFLICTING",
-        "mergeCommit": null,
-        "number": 101
-    });
-    let (code, out) = run(&c, &runner, &["release", "sendmeter", "resume"]);
-    assert_eq!(code, 0, "github-forge conflict resume failed: out={out}");
+    let pr = json!({"state": "OPEN", "headRefOid": head1, "mergeable": "CONFLICTING", "mergeCommit": null});
+    fail_and_resume(&c, &runner, issue, ("CONFLICT", "bump PR conflicts with staging"), pr);
 
     let head2 = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
     assert_ne!(head2, head1);
@@ -1267,26 +1083,8 @@ fn github_forge_start_resume_and_conflict_work_with_remote_tracking_refs_only() 
     );
 
     g(&repo.forge, &["update-ref", "refs/heads/staging", &head2]);
-    drover::cut::promote::on_bump_fail(
-        &c,
-        &cfg,
-        &runner,
-        &mut sink,
-        "sendmeter",
-        issue,
-        "VERDICT_FAIL",
-        "awaiting merge",
-    )
-    .unwrap();
-    *runner.state.borrow_mut() = json!({
-        "state": "MERGED",
-        "headRefOid": head2,
-        "mergeable": "UNKNOWN",
-        "mergeCommit": {"oid": head2},
-        "number": 101
-    });
-    let (code, out) = run(&c, &runner, &["release", "sendmeter", "resume"]);
-    assert_eq!(code, 0, "github-forge merged resume -> promote/tag failed: out={out}");
+    let pr = json!({"state": "MERGED", "headRefOid": head2, "mergeable": "UNKNOWN", "mergeCommit": {"oid": head2}});
+    fail_and_resume(&c, &runner, issue, ("VERDICT_FAIL", "awaiting merge"), pr);
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), head2);
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/tags/v0.2.5^{commit}"]), head2);
     assert_eq!(events_of(&c, "cut-done").len(), 1);

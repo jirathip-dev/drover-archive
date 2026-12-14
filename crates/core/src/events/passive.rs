@@ -1,5 +1,4 @@
-/// Frozen: the passive kinds logged before `Event::passive`; a new kind sets the flag where it is emitted.
-pub const LEGACY: &[&str] = &[
+pub(crate) const LEGACY: &[&str] = &[
     "pending-action",
     "job",
     "lane-state",

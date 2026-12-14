@@ -148,11 +148,6 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
         return None;
     }
     let cfg = Config::kept(ctx).ok()?;
-    let queue = || {
-        let ev = working(&ctx.state).unwrap_or_default();
-        let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
-        (s.queue_tab(ctx), lanes, ev)
-    };
     let owner = r.q.get("by").map(String::as_str);
     let b = match r.path {
         "/screens/desk/side" => side(s, ctx),
@@ -164,30 +159,63 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
         "/screens/gates" => gates::draw(&gates(ctx, &Q::new()), &cfg, r.q),
         ops::PATH => ops::draw(s, ctx, &cfg, r.q, r.paired),
         ops::SEARCH => ops::search(ctx, &cfg, r.q),
+        "/screens/desk/backlog"
+        | "/screens/desk/backlog/board"
+        | "/screens/desk/board"
+        | "/screens/desk/backlog/graph"
+        | "/screens/desk/graph"
+        | "/screens/desk/projects"
+        | "/screens/desk/backlog/unqueued"
+        | "/screens/desk/backlog/move" => backlog_screen(s, ctx, &cfg, r, owner)?,
+        views::NEW => views::new_sheet(r.q),
+        p => prefixed_screen(s, ctx, &cfg, r, owner, p)?,
+    };
+    Some(Built::Block(b))
+}
+
+fn backlog_screen(s: &Server<'_>, ctx: &Ctx, cfg: &Config, r: &Req<'_>, owner: Option<&str>) -> Option<k::Block> {
+    let queue = || {
+        let ev = working(&ctx.state).unwrap_or_default();
+        let lanes = s.lane_list(ctx, cfg, &ev, &ev.states);
+        (s.queue_tab(ctx), lanes, ev)
+    };
+    Some(match r.path {
         "/screens/desk/backlog" => {
             let (tab, lanes, ev) = queue();
-            backlog::backlog(ctx, &cfg, &ev, (&tab, &lanes), r.q, owner)
+            backlog::backlog(ctx, cfg, &ev, (&tab, &lanes), r.q, owner)
         }
         "/screens/desk/backlog/board" | "/screens/desk/board" => {
             let ev = working(&ctx.state).unwrap_or_default();
-            let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
-            layouts::board_screen(ctx, &cfg, &ev, &lanes, r.q, owner)
+            let lanes = s.lane_list(ctx, cfg, &ev, &ev.states);
+            layouts::board_screen(ctx, cfg, &ev, &lanes, r.q, owner)
         }
         "/screens/desk/backlog/graph" | "/screens/desk/graph" => {
             let ev = working(&ctx.state).unwrap_or_default();
-            let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
-            layouts::graph_screen(ctx, &cfg, &ev, &lanes, r.q, owner)
+            let lanes = s.lane_list(ctx, cfg, &ev, &ev.states);
+            layouts::graph_screen(ctx, cfg, &ev, &lanes, r.q, owner)
         }
         "/screens/desk/projects" => {
             let (tab, lanes, ev) = queue();
-            backlog::projects(ctx, &cfg, &ev, (&tab, &lanes), r.q)
+            backlog::projects(ctx, cfg, &ev, (&tab, &lanes), r.q)
         }
         "/screens/desk/backlog/unqueued" => backlog::unqueued(backlog::picked(&s.queue_tab(ctx), r.q)?, r.q),
         "/screens/desk/backlog/move" => {
             let n = r.q.get("issue")?.parse().ok()?;
             backlog::move_sheet(backlog::picked(&s.queue_tab(ctx), r.q)?, n)?
         }
-        views::NEW => views::new_sheet(r.q),
+        _ => return None,
+    })
+}
+
+fn prefixed_screen(
+    s: &Server<'_>,
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &Req<'_>,
+    owner: Option<&str>,
+    p: &str,
+) -> Option<k::Block> {
+    Some(match p {
         p if p.starts_with(views::PATH) => {
             let id = p.strip_prefix(views::PATH)?;
             let do_op = r.q.get("do").map_or("rename", String::as_str);
@@ -196,8 +224,8 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
         p if p.starts_with("/screens/ops/") => {
             let (f, rest) = p.strip_prefix("/screens/ops/")?.split_once('/')?;
             match rest.strip_prefix("run/") {
-                Some(id) => ops::run_sheet(s, ctx, &cfg, f, id.parse().ok()?)?,
-                None if rest == "runs" => ops::runs_sheet(s, ctx, &cfg, f, r.q)?,
+                Some(id) => ops::run_sheet(s, ctx, cfg, f, id.parse().ok()?)?,
+                None if rest == "runs" => ops::runs_sheet(s, ctx, cfg, f, r.q)?,
                 None => return None,
             }
         }
@@ -209,8 +237,7 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
             let (f, sha) = p.strip_prefix("/screens/desk/commit/")?.split_once('/')?;
             issues::commit_sheet(&crate::serve::diff::commit(ctx, &s.r, cfg.fleet.get(f)?, sha)?)
         }
-    };
-    Some(Built::Block(b))
+    })
 }
 
 fn mine(screen: &str) -> Option<&'static str> {
@@ -422,57 +449,38 @@ fn badge((count, tone): (u64, Option<k::Tone>)) -> Option<k::NavBadge> {
     (count > 0).then_some(k::NavBadge { count, tone })
 }
 
-fn side(s: &Server<'_>, ctx: &Ctx) -> k::Block {
-    let item = |label: &str, href: &str| k::NavItem {
+fn nav_item(label: &str, href: &str) -> k::NavItem {
+    k::NavItem {
         label: label.into(),
         href: Some(href.into()),
         ..k::NavItem::default()
-    };
-    let views = TODAY
-        .iter()
-        .map(|(label, href, what)| k::NavItem {
-            badge: badge(count(s, ctx, what)),
-            ..item(label, href)
-        })
-        .collect();
+    }
+}
+
+fn saved_links(ctx: &Ctx) -> Vec<k::NavItem> {
     let saved = (crate::events::working(&ctx.state).ok().zip(Config::kept(ctx).ok()))
         .map(|(log, cfg)| issues::counts(ctx, &log, &cfg))
         .unwrap_or_default();
-    let saved = issues::SAVED.iter().map(|(v, name)| k::NavItem {
-        badge: (saved.get(*v).copied().unwrap_or_default().try_into().ok())
-            .filter(|n| *n > 0)
-            .map(|count| k::NavBadge { count, tone: None }),
-        ..item(
-            name,
-            &if *v == "flight" {
-                "#issues".into()
-            } else {
-                format!("#issues?view={v}")
-            },
-        )
-    });
-    let groups = vec![
-        k::NavGroup {
-            title: None,
-            links: views,
-        },
-        k::NavGroup {
-            title: Some("Issues".into()),
-            links: saved.collect(),
-        },
-        k::NavGroup {
-            title: Some("Code".into()),
-            links: Config::kept(ctx)
-                .map(|c| super::code::side_links(&c))
-                .unwrap_or_default(),
-        },
-        k::NavGroup {
-            title: Some("Channels".into()),
-            links: vec![item("Threads", "#threads")],
-        },
-    ];
-    let footer: Vec<k::NavLink> = MENU
+    issues::SAVED
         .iter()
+        .map(|(v, name)| k::NavItem {
+            badge: (saved.get(*v).copied().unwrap_or_default().try_into().ok())
+                .filter(|n| *n > 0)
+                .map(|count| k::NavBadge { count, tone: None }),
+            ..nav_item(
+                name,
+                &if *v == "flight" {
+                    "#issues".into()
+                } else {
+                    format!("#issues?view={v}")
+                },
+            )
+        })
+        .collect()
+}
+
+fn side_footer(s: &Server<'_>, ctx: &Ctx) -> Vec<k::NavLink> {
+    MENU.iter()
         .map(|(label, href)| k::NavLink {
             label: (*label).into(),
             href: (*href).into(),
@@ -483,8 +491,41 @@ fn side(s: &Server<'_>, ctx: &Ctx) -> k::Block {
             },
             ..k::NavLink::default()
         })
+        .collect()
+}
+
+fn side(s: &Server<'_>, ctx: &Ctx) -> k::Block {
+    let views = TODAY
+        .iter()
+        .map(|(label, href, what)| k::NavItem {
+            badge: badge(count(s, ctx, what)),
+            ..nav_item(label, href)
+        })
         .collect();
-    let nav = k::Nav::new("drover", groups).id("side-nav").footer(footer).pinned(true);
+    let groups = vec![
+        k::NavGroup {
+            title: None,
+            links: views,
+        },
+        k::NavGroup {
+            title: Some("Issues".into()),
+            links: saved_links(ctx),
+        },
+        k::NavGroup {
+            title: Some("Code".into()),
+            links: Config::kept(ctx)
+                .map(|c| super::code::side_links(&c))
+                .unwrap_or_default(),
+        },
+        k::NavGroup {
+            title: Some("Channels".into()),
+            links: vec![nav_item("Threads", "#threads")],
+        },
+    ];
+    let nav = k::Nav::new("drover", groups)
+        .id("side-nav")
+        .footer(side_footer(s, ctx))
+        .pinned(true);
     k::Screen::new()
         .id("side")
         .title("drover")

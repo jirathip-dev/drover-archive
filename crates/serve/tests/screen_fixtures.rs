@@ -77,20 +77,16 @@ fn name(path: &str) -> String {
     format!("{p}.{SEED}.json")
 }
 
-fn built() -> BTreeMap<String, String> {
-    let d = tmpdir("screen-fixtures");
-    let c = demo_ctx(&d);
-    let r = Fake::default();
-    drover_serve::export(&c, &r, &d.join("site"), true).unwrap();
+fn exported_screens(site: &Path) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
-    let mut dirs = vec![d.join("site/screens")];
+    let mut dirs = vec![site.join("screens")];
     while let Some(dir) = dirs.pop() {
         for e in std::fs::read_dir(&dir).unwrap() {
             let p = e.unwrap().path();
             if p.is_dir() {
                 dirs.push(p);
             } else if p.file_name().is_some_and(|f| f == "index.html") {
-                let rel = p.parent().unwrap().strip_prefix(d.join("site")).unwrap();
+                let rel = p.parent().unwrap().strip_prefix(site).unwrap();
                 if ["screens/desk", "screens/gates"].iter().any(|v| rel.starts_with(v)) {
                     continue;
                 }
@@ -99,6 +95,23 @@ fn built() -> BTreeMap<String, String> {
             }
         }
     }
+    out
+}
+
+fn get_json(s: &Server<'_>, path: &str, now: u64) -> Value {
+    let res =
+        String::from_utf8_lossy(&s.respond(&format!("GET {path} HTTP/1.1\r\nHost: demo\r\n\r\n"), now)).into_owned();
+    let (head, body) = res.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{path}: {res}");
+    serde_json::from_str(body).unwrap()
+}
+
+fn built() -> BTreeMap<String, String> {
+    let d = tmpdir("screen-fixtures");
+    let c = demo_ctx(&d);
+    let r = Fake::default();
+    drover_serve::export(&c, &r, &d.join("site"), true).unwrap();
+    let mut out = exported_screens(&d.join("site"));
     let now = std::fs::read_to_string(&c.state)
         .unwrap()
         .lines()
@@ -113,11 +126,7 @@ fn built() -> BTreeMap<String, String> {
     drover::gh::backlog(&c, &gh, cfg.fleet("acme-web").unwrap(), "acme-web").unwrap();
     let s = Server::new(&c, &r, Some("demo".into()));
     for path in SHEETS {
-        let res = String::from_utf8_lossy(&s.respond(&format!("GET {path} HTTP/1.1\r\nHost: demo\r\n\r\n"), now))
-            .into_owned();
-        let (head, body) = res.split_once("\r\n\r\n").unwrap();
-        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {res}");
-        out.insert(path.to_string(), serde_json::from_str(body).unwrap());
+        out.insert(path.to_string(), get_json(&s, path, now));
     }
     let mut files: BTreeMap<String, String> = out
         .into_iter()
@@ -125,14 +134,10 @@ fn built() -> BTreeMap<String, String> {
         .map(|(p, v)| (name(&p), serde_json::to_string_pretty(&v).unwrap() + "\n"))
         .collect();
     for path in desk_views() {
-        let res = String::from_utf8_lossy(&s.respond(&format!("GET {path} HTTP/1.1\r\nHost: demo\r\n\r\n"), now))
-            .into_owned();
-        let (head, body) = res.split_once("\r\n\r\n").unwrap();
-        assert!(head.starts_with("HTTP/1.1 200"), "/desk view {path}: {res}");
-        let v: Value = serde_json::from_str(body).unwrap();
+        let v = get_json(&s, &path, now);
         assert!(
             matches!(v["type"].as_str(), Some("screen" | "sheet")),
-            "/desk view {path} is no screen: {body}"
+            "/desk view {path} is no screen: {v}"
         );
         files.insert(
             format!("{DESK}/{DESK}-{}", name(&path)),

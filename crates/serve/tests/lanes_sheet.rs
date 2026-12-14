@@ -551,42 +551,34 @@ fn vector_horses_keep_a_coat_per_name() {
     );
 }
 
-#[test]
-fn older_pages_back_200_events_out_of_the_kept_tail() {
-    let (c, r) = fixture("older");
-    tall(&r, 450);
-    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
-    let cookie = paired(&s, &c);
-    req(&s, "GET", "/screens/lanes", "", &cookie, T);
+fn warm_transcript(s: &Server, cookie: &str) -> serde_json::Value {
+    req(s, "GET", "/screens/lanes", "", cookie, T);
     s.refresh(T);
-    req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T);
+    req(s, "GET", "/screens/lanes/sendmeter-impl-12", "", cookie, T);
     s.refresh(T + 1);
-    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 1));
-    let t = sheet["blocks"]
+    let sheet = json_of(&req(s, "GET", "/screens/lanes/sendmeter-impl-12", "", cookie, T + 1));
+    sheet["blocks"]
         .as_array()
         .unwrap()
         .iter()
         .find(|b| b["id"] == "transcript")
-        .unwrap();
-    let first = t["blocks"][0]["id"].as_str().unwrap().to_string();
-    let gen = first.split('-').next().unwrap();
-    assert_eq!(first, format!("{gen}-251"), "{t}");
-    assert!(
-        t.to_string().contains("line 450 ") && !t.to_string().contains("line 250 "),
-        "{t}"
-    );
-    let before = r.1.methods().len();
-    let older = |at: &str| {
-        req(
-            &s,
-            "GET",
-            &format!("/screens/lanes/sendmeter-impl-12/older?before={at}"),
-            "",
-            &cookie,
-            T + 1,
-        )
-    };
-    let page = json_of(&older(&first));
+        .unwrap()
+        .clone()
+}
+
+fn older_page(s: &Server, cookie: &str, at: &str) -> String {
+    req(
+        s,
+        "GET",
+        &format!("/screens/lanes/sendmeter-impl-12/older?before={at}"),
+        "",
+        cookie,
+        T + 1,
+    )
+}
+
+fn assert_older_pages_walk_back_to_the_first(s: &Server, cookie: &str, first: &str, gen: &str) {
+    let page = json_of(&older_page(s, cookie, first));
     let text = page["blocks"].to_string();
     assert_eq!(page["blocks"][0]["id"], format!("{gen}-51"), "{page}");
     assert!(
@@ -598,32 +590,54 @@ fn older_pages_back_200_events_out_of_the_kept_tail() {
         "{text}"
     );
     assert_eq!(page["more"], true);
-    let page = json_of(&older(&format!("{gen}-51")));
+    let page = json_of(&older_page(s, cookie, &format!("{gen}-51")));
     assert!(
         page["blocks"][0].to_string().contains("line 1 ") && page["blocks"].as_array().unwrap().len() == 50,
         "{page}"
     );
     assert_eq!(page["more"], false, "no event before the first: {page}");
+}
+
+fn sheet_builds(s: &Server, cookie: &str, now: u64) -> u64 {
+    req(s, "GET", "/screens/lanes/sendmeter-impl-12", "", cookie, now);
+    let h = json_of(&req(s, "GET", "/api/v1/health", "", cookie, now));
+    let keys = h["serve"]["keys"].as_array().unwrap().clone();
+    let k = keys
+        .iter()
+        .find(|k| k["key"] == "/screens/lanes/sendmeter-impl-12")
+        .cloned();
+    k.unwrap_or_else(|| panic!("the sheet's key is in the hub: {keys:?}"))["builds"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn older_pages_back_200_events_out_of_the_kept_tail() {
+    let (c, r) = fixture("older");
+    tall(&r, 450);
+    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
+    let cookie = paired(&s, &c);
+    let t = warm_transcript(&s, &cookie);
+    let first = t["blocks"][0]["id"].as_str().unwrap().to_string();
+    let gen = first.split('-').next().unwrap();
+    assert_eq!(first, format!("{gen}-251"), "{t}");
+    assert!(
+        t.to_string().contains("line 450 ") && !t.to_string().contains("line 250 "),
+        "{t}"
+    );
+    let before = r.1.methods().len();
+    assert_older_pages_walk_back_to_the_first(&s, &cookie, &first, gen);
     assert_eq!(r.1.methods().len(), before, "no shed call");
-    assert!(older("t99-51").starts_with("HTTP/1.1 410 "), "another gen");
-    let builds = |now: u64| {
-        req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, now);
-        let h = json_of(&req(&s, "GET", "/api/v1/health", "", &cookie, now));
-        let keys = h["serve"]["keys"].as_array().unwrap().clone();
-        let k = keys
-            .iter()
-            .find(|k| k["key"] == "/screens/lanes/sendmeter-impl-12")
-            .cloned();
-        k.unwrap_or_else(|| panic!("the sheet's key is in the hub: {keys:?}"))["builds"]
-            .as_u64()
-            .unwrap()
-    };
-    let one = builds(T + 1);
+    assert!(
+        older_page(&s, &cookie, "t99-51").starts_with("HTTP/1.1 410 "),
+        "another gen"
+    );
+    let one = sheet_builds(&s, &cookie, T + 1);
     s.refresh(T + 2);
-    assert_eq!(builds(T + 2), one, "no new event, no build");
+    assert_eq!(sheet_builds(&s, &cookie, T + 2), one, "no new event, no build");
     tall(&r, 451);
     s.refresh(T + 3);
-    assert_eq!(builds(T + 3), one + 1, "one build per change");
+    assert_eq!(sheet_builds(&s, &cookie, T + 3), one + 1, "one build per change");
     assert!(req(
         &s,
         "GET",
@@ -851,13 +865,8 @@ fn edit_and_prompt() -> serde_json::Value {
     ])
 }
 
-#[test]
-fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() {
-    let (c, r) = fixture("acp-view");
-    r.1.set("sendmeter-impl-12", |t| t["events"] = edit_and_prompt());
-    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
-    let cookie = paired(&s, &c);
-    let lane = json_of(&req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", &cookie, T));
+fn assert_lane_api_keeps_the_edit(s: &Server, cookie: &str) {
+    let lane = json_of(&req(s, "GET", "/api/v1/lane/sendmeter-impl-12", "", cookie, T));
     let tool = by_id(&lane, "c1").unwrap();
     assert_eq!(
         (&tool["status"], &tool["edits"]),
@@ -868,20 +877,9 @@ fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() 
         "the edit outlives the update that carried no input: {lane}"
     );
     assert!(by_id(&lane, "c2").unwrap().get("edits").is_none(), "{lane}");
-    req(&s, "GET", "/screens/lanes", "", &cookie, T);
-    s.refresh(T);
-    req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T);
-    s.refresh(T + 1);
-    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 1));
-    let said = sheet["blocks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|b| b["id"] == "transcript")
-        .unwrap()["blocks"]
-        .as_array()
-        .unwrap()
-        .clone();
+}
+
+fn assert_messages_then_the_edit_as_its_diff(said: &[serde_json::Value]) {
     let kinds: Vec<&str> = said.iter().map(|b| b["type"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["message", "message", "tool", "tool", "card"], "{said:?}");
     assert_eq!(
@@ -900,7 +898,9 @@ fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() 
         "{edit}"
     );
     assert!(diff.to_string().contains("+fn main() { warm(); }"), "{diff}");
-    let card = &said[4];
+}
+
+fn assert_prompt_card_offers_allow_once_and_deny(card: &serde_json::Value) {
     let pick = &card["blocks"][0];
     let opts: Vec<(&str, &str)> = (pick["options"].as_array().unwrap().iter())
         .map(|o| (o["value"].as_str().unwrap(), o["label"].as_str().unwrap()))
@@ -918,12 +918,20 @@ fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() 
             &json!({"agent": "sendmeter-impl-12", "request": "p7"})
         )
     );
+}
 
+fn assert_permit_answers_the_request(
+    s: &Server,
+    c: &drover::Ctx,
+    r: &OnShed,
+    cookie: &str,
+    pick_id: &serde_json::Value,
+) {
     let permit = |choice: &str| {
-        let body = json!({"screen": "lanes-sendmeter-impl-12", "block": pick["id"], "action": "permit",
+        let body = json!({"screen": "lanes-sendmeter-impl-12", "block": pick_id, "action": "permit",
             "values": {"agent": "sendmeter-impl-12", "request": "p7", "choice": choice}})
         .to_string();
-        req(&s, "POST", "/action", &body, &cookie, T + 2)
+        req(s, "POST", "/action", &body, cookie, T + 2)
     };
     let res = permit("allow_always");
     assert!(res.starts_with("HTTP/1.1 409"), "only Allow once and Deny: {res}");
@@ -941,7 +949,9 @@ fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() 
         (acts.len(), acts[0].str("op"), acts[0].issue),
         (1, Some("reject_once"), Some(12))
     );
+}
 
+fn assert_an_answered_prompt_shows_its_choice(s: &Server, r: &OnShed, cookie: &str) {
     r.1.set("sendmeter-impl-12", |t| {
         let mut ev = edit_and_prompt();
         ev.as_array_mut()
@@ -950,12 +960,27 @@ fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() 
         t["events"] = ev;
     });
     s.refresh(T + 3);
-    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 3));
+    let sheet = json_of(&req(s, "GET", "/screens/lanes/sendmeter-impl-12", "", cookie, T + 3));
     let text = sheet.to_string();
     assert!(
         text.contains("**asked:** cargo test · Reject") && !text.contains("\"permit\""),
         "an answered prompt shows what was taken: {sheet}"
     );
+}
+
+#[test]
+fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() {
+    let (c, r) = fixture("acp-view");
+    r.1.set("sendmeter-impl-12", |t| t["events"] = edit_and_prompt());
+    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
+    let cookie = paired(&s, &c);
+    assert_lane_api_keeps_the_edit(&s, &cookie);
+    let said = warm_transcript(&s, &cookie)["blocks"].as_array().unwrap().clone();
+    assert_messages_then_the_edit_as_its_diff(&said);
+    let card = &said[4];
+    assert_prompt_card_offers_allow_once_and_deny(card);
+    assert_permit_answers_the_request(&s, &c, &r, &cookie, &card["blocks"][0]["id"]);
+    assert_an_answered_prompt_shows_its_choice(&s, &r, &cookie);
 }
 
 #[test]

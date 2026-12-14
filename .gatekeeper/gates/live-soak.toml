@@ -7,5 +7,5 @@ setup = ["rust", "node"]
 needs = ["quiet-host"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets/**", "demo/**", "web/dist/**"]
 run = '''
-{tool:cargo-nextest} nextest run --locked --no-fail-fast -p drover-serve --test live --test-threads 1 --no-capture
+{tool:cargo-nextest} nextest run --locked --no-fail-fast -p drover-serve --test suite -E 'test(/^dogfood::/)' --test-threads 1 --no-capture
 '''

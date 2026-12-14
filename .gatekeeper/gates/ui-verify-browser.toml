@@ -14,6 +14,6 @@ paths = [
     "scripts/chrome.sh",
     "scripts/verify-browser.mjs",
     "crates/serve/tests/verify_browser.rs",
-    "crates/serve/tests/suite_ui_webkit.rs",
+    "crates/serve/tests/suite.rs",
 ]
-run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test ui_webkit -E 'test(/^verify_browser::/)'"
+run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test suite -E 'test(/^verify_browser::/)'"

@@ -208,8 +208,7 @@ pub fn probe(r: &dyn Runner) -> Option<Vec<String>> {
     Some(tags)
 }
 
-/// Look at the main host: its live agents (None: its shed did not answer), load, memory and disk, its tags when an hour old (or `refresh`); saved for the board, `hosts` and placement.
-pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) {
+pub(crate) fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) {
     let mut all = cached(ctx);
     let Some((name, _)) = cfg.main() else {
         return;

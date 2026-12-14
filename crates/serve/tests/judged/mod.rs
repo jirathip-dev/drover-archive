@@ -389,53 +389,61 @@ fn a_judged_lanes_turn_end_after_drover_turn_kicks_nothing_more() {
     );
 }
 
-#[test]
-fn batched_turn_and_reply_after_turn_end_or_done_prompts_and_kicks_nothing() {
+fn batched_ev(seq: u64, kind: &Value) -> Value {
     let lane = "sendmeter-impl-12";
-    let ev = |seq: u64, kind: Value| {
-        let mut e = json!({"seq": seq, "name": lane, "labels": lane_labels()});
-        e.as_object_mut().unwrap().extend(kind.as_object().unwrap().clone());
-        e
-    };
-    let events = vec![
-        ev(1, json!({"event": "turn", "prompt": "go"})),
-        ev(
-            2,
-            json!({"event": "approved", "option": "r", "by": "judge", "decision": "deny",
-            "reason": "drover: heavy slot busy"}),
-        ),
-        ev(3, json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
-        ev(4, json!({"event": "turn", "prompt": "fix round"})),
-        ev(
-            5,
-            json!({"event": "reply", "text": "forgot turn", "stop_reason": "end_turn"}),
-        ),
-    ];
+    let mut e = json!({"seq": seq, "name": lane, "labels": lane_labels()});
+    e.as_object_mut().unwrap().extend(kind.as_object().unwrap().clone());
+    e
+}
+
+fn batched_lane(
+    dir: &str,
+    events: Vec<Value>,
+    (kind, data): (&str, Value),
+) -> (drover::Ctx, FakeShed, std::path::PathBuf) {
+    let lane = "sendmeter-impl-12";
     let b = FakeShed::start(shed::proto::VERSION, events);
-    let c = ctx(&tmpdir("acp-batched-turn-end"), &judged_config(&b.sock));
+    let c = ctx(&tmpdir(dir), &judged_config(&b.sock));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let wt = c.state.parent().unwrap().join("wt");
     std::fs::create_dir_all(&wt).unwrap();
     let sp = json!({"agent": lane, "pane": lane, "role": "impl", "worktree": wt, "guard": "judge", "acp": "fake-acp",
         "version": "1.0.0", "runtime": "shed-acp"});
-    drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), "spawn", sp.clone())).unwrap();
-    drover::events::append(
-        &c.state,
-        &Event::new(
-            c.now,
-            "sendmeter",
-            Some(12),
-            "turn-end",
-            json!({"role": "impl", "state": "done"}),
-        ),
-    )
-    .unwrap();
-    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:12:impl"), "turn").unwrap();
+    drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), "spawn", sp)).unwrap();
+    drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), kind, data)).unwrap();
+    (c, b, wt)
+}
+
+fn batched_intake(c: &drover::Ctx, b: FakeShed, wt: &std::path::Path) -> OnShed {
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    b.lane(lane, "working", &wt.to_string_lossy());
+    b.lane("sendmeter-impl-12", "working", &wt.to_string_lossy());
     let wire = b.shed().wire;
     let r = OnShed(Fake::default().reply("git -C", ""), b);
-    drover::session::stamp::intake(&c, &cfg, &r, &wire).unwrap();
+    drover::session::stamp::intake(c, &cfg, &r, &wire).unwrap();
+    r
+}
+
+#[test]
+fn batched_turn_and_reply_after_turn_end_or_done_prompts_and_kicks_nothing() {
+    let lane = "sendmeter-impl-12";
+    let events = vec![
+        batched_ev(1, &json!({"event": "turn", "prompt": "go"})),
+        batched_ev(
+            2,
+            &json!({"event": "approved", "option": "r", "by": "judge", "decision": "deny",
+            "reason": "drover: heavy slot busy"}),
+        ),
+        batched_ev(3, &json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
+        batched_ev(4, &json!({"event": "turn", "prompt": "fix round"})),
+        batched_ev(
+            5,
+            &json!({"event": "reply", "text": "forgot turn", "stop_reason": "end_turn"}),
+        ),
+    ];
+    let turn_end = json!({"role": "impl", "state": "done"});
+    let (c, b, wt) = batched_lane("acp-batched-turn-end", events, ("turn-end", turn_end));
+    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:12:impl"), "turn").unwrap();
+    let r = batched_intake(&c, b, &wt);
     let calls = r.0.calls.borrow();
     let sends = r.1.sent(lane);
     assert_eq!(
@@ -449,36 +457,13 @@ fn batched_turn_and_reply_after_turn_end_or_done_prompts_and_kicks_nothing() {
         "neither turn kicks stop: {calls:?}"
     );
 
-    let b2 = FakeShed::start(
-        shed::proto::VERSION,
-        vec![
-            ev(1, json!({"event": "turn", "prompt": "go"})),
-            ev(2, json!({"event": "reply", "text": "dup", "stop_reason": "end_turn"})),
-        ],
-    );
-    let c2 = ctx(&tmpdir("acp-batched-dup"), &judged_config(&b2.sock));
-    std::fs::create_dir_all(c2.state.parent().unwrap()).unwrap();
-    let wt2 = c2.state.parent().unwrap().join("wt");
-    std::fs::create_dir_all(&wt2).unwrap();
-    let sp2 = json!({"agent": lane, "pane": lane, "role": "impl", "worktree": wt2, "guard": "judge", "acp": "fake-acp",
-        "version": "1.0.0", "runtime": "shed-acp"});
-    drover::events::append(&c2.state, &Event::new(c2.now, "sendmeter", Some(12), "spawn", sp2)).unwrap();
-    drover::events::append(
-        &c2.state,
-        &Event::new(
-            c2.now,
-            "sendmeter",
-            Some(12),
-            "closed-dup",
-            json!({"why": "already fixed", "dup": "#11"}),
-        ),
-    )
-    .unwrap();
-    let cfg2 = drover::config::Config::load(&c2.config).unwrap();
-    b2.lane(lane, "working", &wt2.to_string_lossy());
-    let wire2 = b2.shed().wire;
-    let r2 = OnShed(Fake::default().reply("git -C", ""), b2);
-    drover::session::stamp::intake(&c2, &cfg2, &r2, &wire2).unwrap();
+    let events2 = vec![
+        batched_ev(1, &json!({"event": "turn", "prompt": "go"})),
+        batched_ev(2, &json!({"event": "reply", "text": "dup", "stop_reason": "end_turn"})),
+    ];
+    let dup = json!({"why": "already fixed", "dup": "#11"});
+    let (c2, b2, wt2) = batched_lane("acp-batched-dup", events2, ("closed-dup", dup));
+    let r2 = batched_intake(&c2, b2, &wt2);
     assert!(r2.1.sent(lane).is_empty(), "closed-dup already ended the turn");
     assert_eq!(
         r2.0.calls.borrow().iter().filter(|c| c.contains("--why stop")).count(),

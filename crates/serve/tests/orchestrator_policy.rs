@@ -49,10 +49,7 @@ fn as_owner() {
     std::env::remove_var("DROVER_THREAD");
 }
 
-#[test]
-fn a_repo_thread_carries_both_files_and_a_loosening_line_lifts_no_hard_no() {
-    let b = FakeShed::new();
-    let c = setup("policy-repo", &b);
+fn routed_spend_ask(c: &drover::Ctx, b: &FakeShed) -> String {
     b.lane("sendmeter-impl-36", "idle", "/x");
     let d = json!({"role": "impl", "agent": "sendmeter-impl-36", "pane": "sendmeter-impl-36"});
     append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(36), "spawn", d)).unwrap();
@@ -67,7 +64,7 @@ fn a_repo_thread_carries_both_files_and_a_loosening_line_lifts_no_hard_no() {
         "--option",
         "no",
     ];
-    let (code, out) = run(&c, &b.cli(&host()), &ask);
+    let (code, out) = run(c, &b.cli(&host()), &ask);
     as_owner();
     assert_eq!((code, out.as_str()), (0, "q1\n"));
     let routed = read(&c.state)
@@ -76,7 +73,14 @@ fn a_repo_thread_carries_both_files_and_a_loosening_line_lifts_no_hard_no() {
         .rfind(|e| e.kind == "needs-decision")
         .unwrap()
         .clone();
-    let t = routed.str("routed").unwrap().to_string();
+    routed.str("routed").unwrap().to_string()
+}
+
+#[test]
+fn a_repo_thread_carries_both_files_and_a_loosening_line_lifts_no_hard_no() {
+    let b = FakeShed::new();
+    let c = setup("policy-repo", &b);
+    let t = routed_spend_ask(&c, &b);
 
     let text = brief(&c, &t);
     for want in [

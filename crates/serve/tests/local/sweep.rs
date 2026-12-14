@@ -569,9 +569,7 @@ impl drover::runner::Runner for SweepJob<'_> {
     }
 }
 
-#[test]
-fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
-    let w = world("sweep-queued");
+fn land_red_tiers(w: &World) -> String {
     let mut cfg = std::fs::read_to_string(&w.c.config).unwrap();
     for off in [
         "lesson",
@@ -586,26 +584,39 @@ fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
         cfg.push_str(&format!("\n[job.{off}]\nevery = \"off\"\n"));
     }
     std::fs::write(&w.c.config, cfg).unwrap();
-    let _sh = FakeShed::attached(&w.c);
-    let fake = Fake::default()
-        .reply("herdr status", "server:\n  status: running\n")
-        .reply("which shed", "/opt/shed/bin/shed\n")
-        .pressure("1\n");
-    let r = Host::new(&fake);
-    let head = land(
-        &w,
+    land(
+        w,
         &[
             (".gatekeeper/run", Some(GK)),
             (".drover/tiers.toml", Some(TIERS)),
             ("red-rust-dead-code", Some(DEAD)),
         ],
         "tiers (#10)",
-    );
+    )
+}
+
+#[test]
+fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
+    let w = world("sweep-queued");
+    let _sh = FakeShed::attached(&w.c);
+    let fake = Fake::default()
+        .reply("herdr status", "server:\n  status: running\n")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .pressure("1\n");
+    let r = Host::new(&fake);
+    let head = land_red_tiers(&w);
     assert_eq!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap(), []);
 
     let run_job = |c: &drover::Ctx, args: &[&str]| run(c, &SweepJob { c: c.clone(), host: &r }, args);
+    let files_nothing = |c: &drover::Ctx, args: &[&str], want: &str| {
+        let (code, out) = run_job(c, args);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains(want), "{out}");
+        assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+    };
 
-    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    let cleanup = ["job", "sendmeter", "cleanup"];
+    let (code, out) = run_job(&w.c, &cleanup);
     assert_eq!(code, 0, "{out}");
     let daily = runs::list(&w.c, "sendmeter", Some("daily")).unwrap();
     assert_eq!(daily.len(), 1);
@@ -620,35 +631,20 @@ fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
         "a queued first sweep must file no cleanup issue: {out}"
     );
 
-    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains(&format!("sweep run {id} at {head:.7} is queued")), "{out}");
-    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
-
-    let (code, out) = run_job(&w.c, &["housekeep", "--only", "jobs"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+    let housekeep = ["housekeep", "--only", "jobs"];
+    files_nothing(&w.c, &cleanup, &format!("sweep run {id} at {head:.7} is queued"));
+    files_nothing(&w.c, &housekeep, "");
 
     let host = drover::db::host();
     assert!(runs::adopt(&w.c, id, (&host, 99), &|_| false).unwrap().is_some());
-    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains(&format!("sweep run {id} at {head:.7} is running")),
-        "{out}"
-    );
-    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
-
-    let later = at(&w, 1);
-    let (code, out) = run_job(&later, &["housekeep", "--only", "jobs"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+    files_nothing(&w.c, &cleanup, &format!("sweep run {id} at {head:.7} is running"));
+    files_nothing(&at(&w, 1), &housekeep, "");
 
     assert!(runs::requeue(&w.c, id, (&host, 99)).unwrap());
     swept(&w, &r, id, 1);
 
     let ended = at(&w, 2);
-    let (code, out) = run_job(&ended, &["job", "sendmeter", "cleanup"]);
+    let (code, out) = run_job(&ended, &cleanup);
     assert!(code == 0 || code == 4, "{code} {out}");
     assert!(out.contains("filed sendmeter#2300: cleanup: sendmeter"), "{out}");
     assert_eq!(kinds(&w, "job-filed").len(), 1);
@@ -748,6 +744,32 @@ fn a_daily_sweep_on_the_main_host_passes_all_and_ci_and_never_scopes_to_empty_di
     assert!(red.contains("held_row"), "{red}");
 }
 
+fn assert_red_sweep_keeps_cleanup_open(w: &World, n: u64, sweeps: usize) {
+    let checked = kinds(w, "sweep-checked");
+    assert_eq!(checked.len(), sweeps);
+    assert_eq!(checked[sweeps - 1].val("green").as_bool(), Some(false));
+    assert_ne!(
+        fold(&read(&w.c.state).unwrap())[&("sendmeter".into(), n)].state,
+        "closed"
+    );
+}
+
+fn end_with_paths_skips(w: &World, id: u64) {
+    let host = drover::db::host();
+    let run = runs::adopt(&w.c, id, (&host, 99), &|_| false).unwrap().unwrap();
+    for s in runs::steps(&w.c, id).unwrap() {
+        std::fs::create_dir_all(Path::new(&s.log_path).parent().unwrap()).unwrap();
+        let text = if s.name == "nightly" {
+            "ok    local/soak\n".to_string()
+        } else {
+            format!("skip  {}   no changed file matches its paths\n", s.name)
+        };
+        std::fs::write(&s.log_path, text).unwrap();
+        assert!(runs::step(&w.c, &run, s.idx, "success", Some(0)).unwrap());
+    }
+    assert!(runs::finish(&w.c, &run, (&host, 99), "success", "exit 0").unwrap());
+}
+
 #[test]
 fn a_sweep_where_every_gate_skipped_for_scope_is_not_counted_as_green() {
     let w = world("sweep-scope-skip");
@@ -794,42 +816,18 @@ fn a_sweep_where_every_gate_skipped_for_scope_is_not_counted_as_green() {
         red.contains("skipped for scope: every changed file matches [scope] ignore"),
         "{red}"
     );
-    let checked = kinds(&w, "sweep-checked");
-    assert_eq!(checked.len(), 1);
-    assert_eq!(checked[0].val("green").as_bool(), Some(false));
-    assert_ne!(
-        fold(&read(&w.c.state).unwrap())[&("sendmeter".into(), n)].state,
-        "closed"
-    );
+    assert_red_sweep_keeps_cleanup_open(&w, n, 1);
 
     let head2 = land(&w, &[("bump.txt", Some("2\n"))], "bump (#52)");
     let id2 = asked(&at(&w, 25), &r, &head2, 3);
-    let host = drover::db::host();
-    let run2 = runs::adopt(&w.c, id2, (&host, 99), &|_| false).unwrap().unwrap();
-    for s in runs::steps(&w.c, id2).unwrap() {
-        std::fs::create_dir_all(Path::new(&s.log_path).parent().unwrap()).unwrap();
-        let text = if s.name == "nightly" {
-            "ok    local/soak\n".to_string()
-        } else {
-            format!("skip  {}   no changed file matches its paths\n", s.name)
-        };
-        std::fs::write(&s.log_path, text).unwrap();
-        assert!(runs::step(&w.c, &run2, s.idx, "success", Some(0)).unwrap());
-    }
-    assert!(runs::finish(&w.c, &run2, (&host, 99), "success", "exit 0").unwrap());
+    end_with_paths_skips(&w, id2);
     let (code, red) = sweep(&at(&w, 26), &r);
     assert_eq!(code, 1, "{red}");
     assert!(
         red.contains("skipped for scope: no changed file matches its paths"),
         "{red}"
     );
-    let checked = kinds(&w, "sweep-checked");
-    assert_eq!(checked.len(), 2);
-    assert_eq!(checked[1].val("green").as_bool(), Some(false));
-    assert_ne!(
-        fold(&read(&w.c.state).unwrap())[&("sendmeter".into(), n)].state,
-        "closed"
-    );
+    assert_red_sweep_keeps_cleanup_open(&w, n, 2);
 }
 
 fn world_nightly(name: &str, fleet_extra: &str, mirrors: &str) -> World {
@@ -844,6 +842,22 @@ fn world_nightly(name: &str, fleet_extra: &str, mirrors: &str) -> World {
     }
     std::fs::write(&w.c.config, cfg).unwrap();
     w
+}
+
+fn gh_sweep(c: &drover::Ctx) -> (String, usize) {
+    let fake = Fake::default().reply("gh api --method POST", "");
+    let (code, out) = sweep(c, &Host::new(&fake));
+    assert_eq!(code, 0, "{out}");
+    (out, fake.count("gh api --method POST"))
+}
+
+fn gh_post(fake: &Fake) -> (String, String) {
+    fake.inputs
+        .borrow()
+        .iter()
+        .find(|(c, _)| c.starts_with("gh api --method POST"))
+        .cloned()
+        .expect("expected gh workflow_dispatch POST")
 }
 
 #[test]
@@ -867,11 +881,7 @@ fn mirror_github_sweep_dispatches_workflow_with_runner_and_dedupes_per_sha() {
         runs::list(&w.c, "sendmeter", Some("daily")).unwrap().is_empty(),
         "mirror nightly skips local daily sweep"
     );
-    let inputs = fake.inputs.borrow().clone();
-    let (cmd, stdin) = inputs
-        .iter()
-        .find(|(c, _)| c.starts_with("gh api --method POST"))
-        .expect("expected gh workflow_dispatch POST");
+    let (cmd, stdin) = &gh_post(&fake);
     assert_eq!(
         cmd,
         "gh api --method POST repos/owner/app/actions/workflows/custom-nightly.yml/dispatches --input -"
@@ -889,33 +899,27 @@ fn mirror_github_sweep_dispatches_workflow_with_runner_and_dedupes_per_sha() {
     assert_eq!(dispatched[0].str("runner"), Some("ubuntu-latest"));
 
     for hours in [0, 25] {
-        let fake2 = Fake::default().reply("gh api --method POST", "");
-        let (code, out) = sweep(&at(&w, hours), &Host::new(&fake2));
-        assert_eq!(code, 0, "{out}");
+        let (out, posts) = gh_sweep(&at(&w, hours));
         assert!(out.contains("is dispatched to mirror github already"), "{out}");
-        assert!(
-            !fake2.called("gh api --method POST"),
-            "same sha must not dispatch twice"
-        );
+        assert_eq!(posts, 0, "same sha must not dispatch twice");
     }
 
     let head2 = land(&w, &[("b.txt", Some("2\n"))], "second (#61)");
-    let fake3 = Fake::default().reply("gh api --method POST", "");
-    let (code, out) = sweep(&at(&w, 1), &Host::new(&fake3));
-    assert_eq!(code, 0, "{out}");
+    let (out, posts) = gh_sweep(&at(&w, 1));
     assert!(out.contains("the next nightly dispatch is due in"), "{out}");
-    assert!(!fake3.called("gh api --method POST"));
+    assert_eq!(posts, 0);
 
-    let fake4 = Fake::default().reply("gh api --method POST", "");
-    let (code, out) = sweep(&at(&w, 25), &Host::new(&fake4));
-    assert_eq!(code, 0, "{out}");
+    let (out, posts) = gh_sweep(&at(&w, 25));
     assert!(
         out.contains(&format!("dispatched nightly to mirror github at {head2:.7}")),
         "{out}"
     );
-    assert_eq!(fake4.count("gh api --method POST"), 1);
+    assert_eq!(posts, 1);
     assert_eq!(kinds(&w, "nightly-dispatched").len(), 2);
+}
 
+#[test]
+fn mirror_github_sweep_with_no_workflow_or_runner_dispatches_nightly_yml_without_inputs() {
     let w_def = world_nightly(
         "sweep-mirror-gh-default",
         "\nnightly = \"mirror:github\"",
@@ -924,11 +928,7 @@ fn mirror_github_sweep_dispatches_workflow_with_runner_and_dedupes_per_sha() {
     let fake_def = Fake::default().reply("gh api --method POST", "");
     let (code, out) = sweep(&w_def.c, &Host::new(&fake_def));
     assert_eq!(code, 0, "{out}");
-    let inputs_def = fake_def.inputs.borrow().clone();
-    let (cmd_def, stdin_def) = inputs_def
-        .iter()
-        .find(|(c, _)| c.starts_with("gh api --method POST"))
-        .expect("expected default gh workflow_dispatch POST");
+    let (cmd_def, stdin_def) = &gh_post(&fake_def);
     assert_eq!(
         cmd_def,
         "gh api --method POST repos/owner/app/actions/workflows/nightly.yml/dispatches --input -"

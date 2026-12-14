@@ -63,25 +63,13 @@ impl Episode {
 
     pub(crate) fn of_mine(events: &[Event], mine: &[&Event], s: &IssueState) -> Episode {
         let head = mine.iter().rev().find_map(|e| head_of(e)).map(String::from);
-        let orchestrator = |e: &Event| e.str("by").is_some_and(|b| b.starts_with("orchestrator-"));
-        let begins = |(i, e): (usize, &&Event)| match e.kind.as_str() {
-            "spawn" | "round-extended" | "unparked" => Some(i),
-            "decision" | "row-retry" => (!orchestrator(e)).then_some(i),
-            _ => head_of(e).filter(|h| Some(*h) != head.as_deref()).map(|_| i + 1),
-        };
-        let at = mine.iter().enumerate().rev().find_map(begins).unwrap_or(0);
+        let at = begins_at(mine, head.as_deref());
         let began = mine.get(at).map_or(0, |e| e.ts);
         let mut ep = Episode {
             state: s.state.clone(),
             head,
             began,
-            spawn: (s.active_lane().map(|l| l.1))
-                .or(s.lane.as_deref().filter(|_| s.state == "design"))
-                .and_then(|l| last_spawn(events, l))
-                .filter(|sp| {
-                    s.state.starts_with("review") || !mine.iter().any(|e| e.kind == "verdict" && e.seq > sp.seq)
-                })
-                .cloned(),
+            spawn: spawn_of(events, mine, s),
             ..Episode::default()
         };
         if !crate::events::has_any_kind(
@@ -96,57 +84,88 @@ impl Episode {
         ) {
             return ep;
         }
-        let limited_row = if s.state == "design" {
-            "issue/design/limited"
-        } else if s.state.starts_with("review") {
-            "issue/review/limited"
-        } else {
-            "issue/build/limited"
-        };
+        let limited = limited_row(s);
         let agent = ep.spawn.as_ref().and_then(|sp| sp.str("agent")).map(String::from);
         for e in mine.iter().skip(at) {
-            match e.kind.as_str() {
-                "row-tried" => {
-                    let row = e.str("row").unwrap_or_default().to_string();
-                    let n = ep.tries.entry(row.clone()).or_default();
-                    match e.str("outcome") {
-                        Some("failed") => *n += 1,
-                        Some("final") => *n = 3,
-                        Some("done") => {
-                            let t = e.val("try").as_u64().and_then(|t| u8::try_from(t).ok());
-                            ep.ran.extend(t.map(|t| (row.clone(), t)));
-                        }
-                        _ => {}
-                    }
-                    ep.last.insert(row, e.ts);
-                }
-                "limit-continued"
-                    if e.val("sent") == &json!(true) && agent.as_deref().is_some_and(|a| e.str("agent") == Some(a)) =>
-                {
-                    ep.ran.insert(limited_row.to_string(), 1);
-                    ep.last.insert(limited_row.to_string(), e.ts);
-                }
-                "row-entered" => ep.entered = Some((e.str("row").unwrap_or_default().to_string(), e.ts)),
-                "row-escalated" => {
-                    let row = e.str("row").unwrap_or_default().to_string();
-                    let ask = e.str("ask").unwrap_or_default().to_string();
-                    ep.level = match e.str("level") {
-                        Some("owner") => Level::Owner { card: ask },
-                        _ => Level::Orchestrator { ask },
-                    };
-                    ep.escalated = Some((row, e.ts));
-                }
-                "row-retry" if orchestrator(e) => {
-                    let row = e.str("row").unwrap_or_default().to_string();
-                    ep.tries.remove(&row);
-                    ep.level = Level::Auto;
-                    ep.escalated = None;
-                    ep.answered.insert(row);
-                }
-                _ => {}
-            }
+            ep.fold_row(e, agent.as_deref(), limited);
         }
         ep
+    }
+
+    fn fold_row(&mut self, e: &Event, agent: Option<&str>, limited: &str) {
+        match e.kind.as_str() {
+            "row-tried" => self.tried(e),
+            "limit-continued" if e.val("sent") == &json!(true) && agent.is_some_and(|a| e.str("agent") == Some(a)) => {
+                self.ran.insert(limited.to_string(), 1);
+                self.last.insert(limited.to_string(), e.ts);
+            }
+            "row-entered" => self.entered = Some((e.str("row").unwrap_or_default().to_string(), e.ts)),
+            "row-escalated" => self.escalate(e),
+            "row-retry" if by_orchestrator(e) => {
+                let row = e.str("row").unwrap_or_default().to_string();
+                self.tries.remove(&row);
+                self.level = Level::Auto;
+                self.escalated = None;
+                self.answered.insert(row);
+            }
+            _ => {}
+        }
+    }
+
+    fn tried(&mut self, e: &Event) {
+        let row = e.str("row").unwrap_or_default().to_string();
+        let n = self.tries.entry(row.clone()).or_default();
+        match e.str("outcome") {
+            Some("failed") => *n += 1,
+            Some("final") => *n = 3,
+            Some("done") => {
+                let t = e.val("try").as_u64().and_then(|t| u8::try_from(t).ok());
+                self.ran.extend(t.map(|t| (row.clone(), t)));
+            }
+            _ => {}
+        }
+        self.last.insert(row, e.ts);
+    }
+
+    fn escalate(&mut self, e: &Event) {
+        let row = e.str("row").unwrap_or_default().to_string();
+        let ask = e.str("ask").unwrap_or_default().to_string();
+        self.level = match e.str("level") {
+            Some("owner") => Level::Owner { card: ask },
+            _ => Level::Orchestrator { ask },
+        };
+        self.escalated = Some((row, e.ts));
+    }
+}
+
+fn by_orchestrator(e: &Event) -> bool {
+    e.str("by").is_some_and(|b| b.starts_with("orchestrator-"))
+}
+
+fn begins_at(mine: &[&Event], head: Option<&str>) -> usize {
+    let begins = |(i, e): (usize, &&Event)| match e.kind.as_str() {
+        "spawn" | "round-extended" | "unparked" => Some(i),
+        "decision" | "row-retry" => (!by_orchestrator(e)).then_some(i),
+        _ => head_of(e).filter(|h| Some(*h) != head).map(|_| i + 1),
+    };
+    mine.iter().enumerate().rev().find_map(begins).unwrap_or(0)
+}
+
+fn spawn_of(events: &[Event], mine: &[&Event], s: &IssueState) -> Option<Event> {
+    (s.active_lane().map(|l| l.1))
+        .or(s.lane.as_deref().filter(|_| s.state == "design"))
+        .and_then(|l| last_spawn(events, l))
+        .filter(|sp| s.state.starts_with("review") || !mine.iter().any(|e| e.kind == "verdict" && e.seq > sp.seq))
+        .cloned()
+}
+
+fn limited_row(s: &IssueState) -> &'static str {
+    if s.state == "design" {
+        "issue/design/limited"
+    } else if s.state.starts_with("review") {
+        "issue/review/limited"
+    } else {
+        "issue/build/limited"
     }
 }
 

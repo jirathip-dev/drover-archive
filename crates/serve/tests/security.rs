@@ -158,45 +158,7 @@ fn sensitive_paths_hits_section_cap_and_finding_api() {
     );
 }
 
-#[test]
-fn security_file_files_queues_dedups_closes_scan_and_refiles_after_close() {
-    let _lock = LANE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let d = tmpdir("sec-file");
-    let c = ctx(&d, &private_config(""));
-    append(
-        &c.state,
-        &Event::new(
-            c.now,
-            "sendmeter",
-            Some(90),
-            "job-filed",
-            json!({"job": "security", "role": "security"}),
-        ),
-    )
-    .unwrap();
-    let p = write_finding(&d, "finding.md", FINDING_OK);
-    let target_path = "crates/server/src/serve/tails.rs";
-    let r = fake_with_file(target_path, "https://github.com/jirathip-dev/sendmeter/issues/101\n");
-    let _g = LaneGuard::set("sendmeter:90:security");
-
-    let args = [
-        "security",
-        "file",
-        "sendmeter",
-        "--class",
-        "path-traversal",
-        "--at",
-        target_path,
-        "--finding",
-        p.to_str().unwrap(),
-    ];
-    let (code, out) = run(&c, &r, &args);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("filed sendmeter#101: security: path-traversal in crates/server/src/serve/tails.rs"),
-        "{out}"
-    );
-
+fn assert_filed_101_queued_repro(c: &drover::Ctx, target_path: &str) {
     let events = read(&c.state).unwrap();
     let q = drover::queue::replay(&events, "sendmeter");
     assert_eq!(q.first().map(|i| (i.issue, i.repro)), Some((101, true)));
@@ -210,8 +172,30 @@ fn security_file_files_queues_dedups_closes_scan_and_refiles_after_close() {
     assert_eq!(ev.str("class"), Some("path-traversal"));
     assert_eq!(ev.str("path"), Some(target_path));
     assert!(ev.str("undo").is_some_and(|u| u.contains("101")), "{ev:?}");
+}
 
-    let (code, out) = run(&c, &r, &args);
+#[test]
+fn security_file_files_queues_dedups_closes_scan_and_refiles_after_close() {
+    let _lock = LANE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("sec-file");
+    let c = ctx(&d, &private_config(""));
+    let job = json!({"job": "security", "role": "security"});
+    append(&c.state, &Event::new(c.now, "sendmeter", Some(90), "job-filed", job)).unwrap();
+    let p = write_finding(&d, "finding.md", FINDING_OK);
+    let target_path = "crates/server/src/serve/tails.rs";
+    let r = fake_with_file(target_path, "https://github.com/jirathip-dev/sendmeter/issues/101\n");
+    let _g = LaneGuard::set("sendmeter:90:security");
+
+    let (code, out) = file_traversal(&c, &r, target_path, &p);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("filed sendmeter#101: security: path-traversal in crates/server/src/serve/tails.rs"),
+        "{out}"
+    );
+
+    assert_filed_101_queued_repro(&c, target_path);
+
+    let (code, out) = file_traversal(&c, &r, target_path, &p);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("sendmeter#101 is open for path-traversal in"), "{out}");
     assert_eq!(
@@ -248,7 +232,7 @@ fn security_file_files_queues_dedups_closes_scan_and_refiles_after_close() {
     )
     .unwrap();
     let r2 = fake_with_file(target_path, "https://github.com/jirathip-dev/sendmeter/issues/102\n");
-    let (code, out) = run(&c, &r2, &args);
+    let (code, out) = file_traversal(&c, &r2, target_path, &p);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("filed sendmeter#102:"), "{out}");
 }
@@ -270,21 +254,7 @@ fn security_file_refuses_no_proof_and_bad_path() {
         ("empty-fence.md", FINDING_EMPTY_FENCE, "run proof has no fenced command"),
     ] {
         let p = write_finding(&d, name, body);
-        let (code, out) = run(
-            &c,
-            &r,
-            &[
-                "security",
-                "file",
-                "sendmeter",
-                "--class",
-                "path-traversal",
-                "--at",
-                target_path,
-                "--finding",
-                p.to_str().unwrap(),
-            ],
-        );
+        let (code, out) = file_traversal(&c, &r, target_path, &p);
         assert_eq!(code, 3, "{name}: {out}");
         assert!(out.contains("REFUSED NO_PROOF") && out.contains(why), "{name}: {out}");
     }
@@ -301,25 +271,29 @@ fn security_file_refuses_no_proof_and_bad_path() {
         "crates/server/src/serve/tails.rs?ref=main",
         "crates/server/src/serve/tails.rs#L1",
     ] {
-        let (code, out) = run(
-            &c,
-            &r,
-            &[
-                "security",
-                "file",
-                "sendmeter",
-                "--class",
-                "path-traversal",
-                "--at",
-                bad,
-                "--finding",
-                ok.to_str().unwrap(),
-            ],
-        );
+        let (code, out) = file_traversal(&c, &r, bad, &ok);
         assert_eq!(code, 3, "{bad}: {out}");
         assert!(out.contains("REFUSED BAD_VALUE"), "{bad}: {out}");
     }
     assert!(!r.called("gh issue create"));
+}
+
+fn file_traversal(c: &drover::Ctx, r: &Fake, at: &str, finding: &Path) -> (i32, String) {
+    run(
+        c,
+        r,
+        &[
+            "security",
+            "file",
+            "sendmeter",
+            "--class",
+            "path-traversal",
+            "--at",
+            at,
+            "--finding",
+            finding.to_str().unwrap(),
+        ],
+    )
 }
 
 #[test]
@@ -338,21 +312,7 @@ fn security_file_refuses_public_tracker_and_allows_local_tracker() {
     );
     let p_pub = write_finding(&d_pub, "ok.md", FINDING_OK);
     let r_pub = fake_with_file(target_path, "https://github.com/jirathip-dev/sendmeter/issues/101\n");
-    let (code, out) = run(
-        &c_pub,
-        &r_pub,
-        &[
-            "security",
-            "file",
-            "sendmeter",
-            "--class",
-            "path-traversal",
-            "--at",
-            target_path,
-            "--finding",
-            p_pub.to_str().unwrap(),
-        ],
-    );
+    let (code, out) = file_traversal(&c_pub, &r_pub, target_path, &p_pub);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED PUBLIC_FINDING"), "{out}");
     assert!(!r_pub.called("gh issue create"));
@@ -361,21 +321,7 @@ fn security_file_refuses_public_tracker_and_allows_local_tracker() {
     let c_vis = ctx(&d_vis, CONFIG);
     let p_vis = write_finding(&d_vis, "ok.md", FINDING_OK);
     let r_vis = fake_with_file(target_path, "").reply("gh repo view", r#"{"visibility":"PUBLIC"}"#);
-    let (code, out) = run(
-        &c_vis,
-        &r_vis,
-        &[
-            "security",
-            "file",
-            "sendmeter",
-            "--class",
-            "path-traversal",
-            "--at",
-            target_path,
-            "--finding",
-            p_vis.to_str().unwrap(),
-        ],
-    );
+    let (code, out) = file_traversal(&c_vis, &r_vis, target_path, &p_vis);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED PUBLIC_FINDING"), "{out}");
 
@@ -389,21 +335,7 @@ fn security_file_refuses_public_tracker_and_allows_local_tracker() {
     );
     let p_loc = write_finding(&d_loc, "ok.md", FINDING_OK);
     let r_loc = fake_with_file(target_path, "");
-    let (code, out) = run(
-        &c_loc,
-        &r_loc,
-        &[
-            "security",
-            "file",
-            "sendmeter",
-            "--class",
-            "path-traversal",
-            "--at",
-            target_path,
-            "--finding",
-            p_loc.to_str().unwrap(),
-        ],
-    );
+    let (code, out) = file_traversal(&c_loc, &r_loc, target_path, &p_loc);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("filed sendmeter#500: security: path-traversal in"),
@@ -421,21 +353,7 @@ fn security_verb_and_role_hook_boundaries() {
 
     for role in ["impl", "rev"] {
         let _g = LaneGuard::set(&format!("sendmeter:24:{role}"));
-        let (code, out) = run(
-            &c,
-            &r,
-            &[
-                "security",
-                "file",
-                "sendmeter",
-                "--class",
-                "path-traversal",
-                "--at",
-                "crates/server/src/serve/tails.rs",
-                "--finding",
-                p.to_str().unwrap(),
-            ],
-        );
+        let (code, out) = file_traversal(&c, &r, "crates/server/src/serve/tails.rs", &p);
         assert_eq!(code, 3, "{role}: {out}");
         assert!(out.contains("REFUSED ORCHESTRATOR_ONLY"), "{role}: {out}");
 

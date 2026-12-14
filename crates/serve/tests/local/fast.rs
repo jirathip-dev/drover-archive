@@ -259,6 +259,31 @@ fn turn_done_refuses_a_head_whose_tiers_puts_a_hard_rule_under_daily() {
     assert!(err.contains(&head[..7]), "{err}");
 }
 
+fn steps_are(w: &World, id: u64, want: &[(&str, &str)], out: &str) -> Vec<runs::StepRun> {
+    let steps = runs::steps(&w.c, id).unwrap();
+    let st: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
+    assert_eq!(st, want, "{out}");
+    steps
+}
+
+fn fast_red(w: &World, head: &str, out: &str) -> Vec<runs::StepRun> {
+    let check = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
+    assert_eq!(check.state, "failure", "{out}");
+    assert!(
+        check.why.contains("core/arch") && check.why.contains("ts/oxlint"),
+        "why names both failed fast gates: {}",
+        check.why
+    );
+    let want = [
+        ("core/arch", "failure"),
+        ("rust/fmt", "success"),
+        ("ts/oxlint", "failure"),
+        ("local/unit", "skipped"),
+        ("local/smoke", "skipped"),
+    ];
+    steps_are(w, check.id, &want, out)
+}
+
 fn multi_gate_wrapper(w: &World, tiers: &str, check_body: &str) {
     let list = r#"{"jobs":[{"gates":[
         {"gate":{"id":"core/arch","budget":2},"decision":"run"},
@@ -285,6 +310,55 @@ fn multi_gate_wrapper(w: &World, tiers: &str, check_body: &str) {
     let default = format!("local_check = \"{}\"", drover::forge::checks::DEFAULT);
     let cfg = cfg.replacen("local_check = \"./check.sh\"", &default, 1);
     std::fs::write(&w.c.config, cfg.replacen("done_checks = []\n", "", 1)).unwrap();
+}
+
+fn findings_name_both_fast_gates(w: &World, r: &Host<'_>, head: &str, steps: &[runs::StepRun]) {
+    let (code, pr_out) = run(&w.c, r, &["pr", "sendmeter", "2300", "--json"]);
+    assert_eq!(code, 0, "{pr_out}");
+    let pr: Value = serde_json::from_str(&pr_out).unwrap();
+    let cfg = drover::config::Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    let findings = drover::gh::findings(&w.c, r, f, &pr, head, &[]);
+    assert!(findings.starts_with("FAIL\n\n"), "{findings}");
+    assert!(findings.contains("- blocking [ci] core/arch: red at"), "{findings}");
+    assert!(findings.contains("core/arch violation: banned call"), "{findings}");
+    assert!(
+        findings.contains(&format!("tail -n 80 {}", steps[0].log_path)),
+        "{findings}"
+    );
+    assert!(findings.contains("- blocking [ci] ts/oxlint: red at"), "{findings}");
+    assert!(findings.contains("ts/oxlint violation: unused var"), "{findings}");
+    assert!(
+        findings.contains(&format!("tail -n 80 {}", steps[2].log_path)),
+        "{findings}"
+    );
+    assert!(!findings.contains("- blocking [ci] gates:"), "{findings}");
+}
+
+fn drive_files_one_fix_for_both(w: &World, r: &Host<'_>) {
+    look(&w.c, r);
+    let (code, drive_out) = run_only(&w.c, r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{drive_out}");
+    assert!(
+        drive_out.contains("ci-red-fix") && drive_out.contains("core/arch, ts/oxlint"),
+        "{drive_out}"
+    );
+    let ev = drover::events::read(&w.c.state).unwrap();
+    let fix = ev.iter().find(|e| e.kind == "ci-red-fix").expect(&drive_out);
+    assert_eq!(fix.data["checks"], serde_json::json!(["core/arch", "ts/oxlint"]));
+    let verdict = ev
+        .iter()
+        .rfind(|e| e.kind == "verdict" && e.str("verdict") == Some("FAIL"))
+        .expect(&drive_out);
+    let vbody = verdict.str("body").unwrap_or_default();
+    assert!(
+        vbody.contains("- blocking [ci] core/arch: red at") && vbody.contains("core/arch violation: banned call"),
+        "{vbody}"
+    );
+    assert!(
+        vbody.contains("- blocking [ci] ts/oxlint: red at") && vbody.contains("ts/oxlint violation: unused var"),
+        "{vbody}"
+    );
 }
 
 #[test]
@@ -315,26 +389,7 @@ fn all_fast_gates_finish_before_failing_and_ci_red_fix_includes_every_failed_fas
     let (code, out) = ran(&w, &r, &head);
     assert_eq!(code, 1, "{out}");
 
-    let check = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
-    assert_eq!(check.state, "failure", "{out}");
-    assert!(
-        check.why.contains("core/arch") && check.why.contains("ts/oxlint"),
-        "why names both failed fast gates: {}",
-        check.why
-    );
-    let steps = runs::steps(&w.c, check.id).unwrap();
-    let st: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
-    assert_eq!(
-        st,
-        [
-            ("core/arch", "failure"),
-            ("rust/fmt", "success"),
-            ("ts/oxlint", "failure"),
-            ("local/unit", "skipped"),
-            ("local/smoke", "skipped"),
-        ],
-        "{out}"
-    );
+    let steps = fast_red(&w, &head, &out);
     for pr_step in &steps[3..] {
         let log = std::fs::read_to_string(&pr_step.log_path).unwrap();
         assert!(
@@ -345,50 +400,8 @@ fn all_fast_gates_finish_before_failing_and_ci_red_fix_includes_every_failed_fas
     }
     assert!(!seen.join("pr").exists(), "zero Tier::Pr steps may run");
 
-    let (code, pr_out) = run(&w.c, &r, &["pr", "sendmeter", "2300", "--json"]);
-    assert_eq!(code, 0, "{pr_out}");
-    let pr: Value = serde_json::from_str(&pr_out).unwrap();
-    let cfg = drover::config::Config::load(&w.c.config).unwrap();
-    let f = cfg.fleet("sendmeter").unwrap();
-    let findings = drover::gh::findings(&w.c, &r, f, &pr, &head, &[]);
-    assert!(findings.starts_with("FAIL\n\n"), "{findings}");
-    assert!(findings.contains("- blocking [ci] core/arch: red at"), "{findings}");
-    assert!(findings.contains("core/arch violation: banned call"), "{findings}");
-    assert!(
-        findings.contains(&format!("tail -n 80 {}", steps[0].log_path)),
-        "{findings}"
-    );
-    assert!(findings.contains("- blocking [ci] ts/oxlint: red at"), "{findings}");
-    assert!(findings.contains("ts/oxlint violation: unused var"), "{findings}");
-    assert!(
-        findings.contains(&format!("tail -n 80 {}", steps[2].log_path)),
-        "{findings}"
-    );
-    assert!(!findings.contains("- blocking [ci] gates:"), "{findings}");
-
-    look(&w.c, &r);
-    let (code, drive_out) = run_only(&w.c, &r, &["drive", "sendmeter"]);
-    assert_eq!(code, 0, "{drive_out}");
-    assert!(
-        drive_out.contains("ci-red-fix") && drive_out.contains("core/arch, ts/oxlint"),
-        "{drive_out}"
-    );
-    let ev = drover::events::read(&w.c.state).unwrap();
-    let fix = ev.iter().find(|e| e.kind == "ci-red-fix").expect(&drive_out);
-    assert_eq!(fix.data["checks"], serde_json::json!(["core/arch", "ts/oxlint"]));
-    let verdict = ev
-        .iter()
-        .rfind(|e| e.kind == "verdict" && e.str("verdict") == Some("FAIL"))
-        .expect(&drive_out);
-    let vbody = verdict.str("body").unwrap_or_default();
-    assert!(
-        vbody.contains("- blocking [ci] core/arch: red at") && vbody.contains("core/arch violation: banned call"),
-        "{vbody}"
-    );
-    assert!(
-        vbody.contains("- blocking [ci] ts/oxlint: red at") && vbody.contains("ts/oxlint violation: unused var"),
-        "{vbody}"
-    );
+    findings_name_both_fast_gates(&w, &r, &head, &steps);
+    drive_files_one_fix_for_both(&w, &r);
     assert!(!seen.join("pr").exists(), "zero Tier::Pr steps ran after drive");
 }
 
@@ -416,18 +429,17 @@ fn pr_tier_preserves_fail_fast_once_fast_tier_passes() {
 
     let check = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
     assert_eq!(check.state, "failure", "{out}");
-    let steps = runs::steps(&w.c, check.id).unwrap();
-    let st: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
-    assert_eq!(
-        st,
-        [
+    let steps = steps_are(
+        &w,
+        check.id,
+        &[
             ("core/arch", "success"),
             ("rust/fmt", "success"),
             ("ts/oxlint", "success"),
             ("local/unit", "failure"),
             ("local/smoke", "skipped"),
         ],
-        "{out}"
+        &out,
     );
     let smoke_log = std::fs::read_to_string(&steps[4].log_path).unwrap();
     assert!(smoke_log.contains("skipped (red: local/unit)"), "{smoke_log}");
@@ -466,47 +478,26 @@ fn resume_after_infra_retry_on_fast_step_finishes_remaining_fast_steps_before_fa
 
     let check = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
     assert_eq!(check.state, "queued", "{out1}");
-    let mid = runs::steps(&w.c, check.id).unwrap();
-    let mid_st: Vec<(&str, &str)> = mid.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
-    assert_eq!(
-        mid_st,
-        [
+    steps_are(
+        &w,
+        check.id,
+        &[
             ("core/arch", "failure"),
             ("rust/fmt", "queued"),
             ("ts/oxlint", "queued"),
             ("local/unit", "queued"),
             ("local/smoke", "queued"),
         ],
-        "{out1}"
+        &out1,
     );
 
     let (code, out2) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
     assert_eq!(code, 1, "resume finishes remaining fast steps then fails: {out2}");
-    let check = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
-    assert_eq!(check.state, "failure", "{out2}");
-    assert!(
-        check.why.contains("core/arch") && check.why.contains("ts/oxlint"),
-        "{}",
-        check.why
-    );
-    let steps = runs::steps(&w.c, check.id).unwrap();
-    let st: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
-    assert_eq!(
-        st,
-        [
-            ("core/arch", "failure"),
-            ("rust/fmt", "success"),
-            ("ts/oxlint", "failure"),
-            ("local/unit", "skipped"),
-            ("local/smoke", "skipped"),
-        ],
-        "{out2}"
-    );
+    fast_red(&w, &head, &out2);
     assert!(!seen.join("pr").exists(), "zero Tier::Pr steps ran across resume");
 }
 
-#[test]
-fn fast_and_ci_stay_pending_while_sibling_fast_steps_still_run() {
+fn rollup(arch: &str, oxlint: (&str, &str)) -> Value {
     let check = |name: &str, status: &str, conclusion: &str| {
         serde_json::json!({
             "__typename": "CheckRun",
@@ -517,60 +508,42 @@ fn fast_and_ci_stay_pending_while_sibling_fast_steps_still_run() {
             "conclusion": conclusion,
         })
     };
-    let in_progress = serde_json::json!([
-        check("core/arch", "COMPLETED", "FAILURE"),
-        check("ts/oxlint", "IN_PROGRESS", ""),
-    ]);
-    assert_eq!(drover::gh::fast(&in_progress), "pending");
+    serde_json::json!([
+        check("core/arch", "COMPLETED", arch),
+        check("ts/oxlint", oxlint.0, oxlint.1),
+    ])
+}
+
+fn assert_fast_and_ci(checks: &Value, want: &str) {
+    assert_eq!(drover::gh::fast(checks), want);
     assert_eq!(
-        drover::gh::ci(&drover::gh::required(&in_progress, drover::fast::tier())),
-        "pending"
+        drover::gh::ci(&drover::gh::required(checks, drover::fast::tier())),
+        want
     );
-    let pr_in_progress = serde_json::json!({
+}
+
+fn pr_fact(checks: &Value) -> drover::flow::facts::Pr {
+    let pr = serde_json::json!({
         "number": 2300,
         "state": "OPEN",
         "headRefOid": "1111111111111111111111111111111111111111",
-        "statusCheckRollup": in_progress,
+        "statusCheckRollup": checks,
     });
-    assert_eq!(
-        drover::flow::facts::pr(&pr_in_progress, drover::fast::tier(), false).0,
-        drover::flow::facts::Pr::Pending
-    );
+    drover::flow::facts::pr(&pr, drover::fast::tier(), false).0
+}
 
-    let queued = serde_json::json!([
-        check("core/arch", "COMPLETED", "FAILURE"),
-        check("ts/oxlint", "QUEUED", ""),
-    ]);
-    assert_eq!(drover::gh::fast(&queued), "pending");
-    assert_eq!(
-        drover::gh::ci(&drover::gh::required(&queued, drover::fast::tier())),
-        "pending"
-    );
+#[test]
+fn fast_and_ci_stay_pending_while_sibling_fast_steps_still_run() {
+    let in_progress = rollup("FAILURE", ("IN_PROGRESS", ""));
+    assert_fast_and_ci(&in_progress, "pending");
+    assert_eq!(pr_fact(&in_progress), drover::flow::facts::Pr::Pending);
 
-    let done_red = serde_json::json!([
-        check("core/arch", "COMPLETED", "FAILURE"),
-        check("ts/oxlint", "COMPLETED", "SUCCESS"),
-    ]);
-    assert_eq!(drover::gh::fast(&done_red), "failed");
-    assert_eq!(
-        drover::gh::ci(&drover::gh::required(&done_red, drover::fast::tier())),
-        "failed"
-    );
-    let pr_done_red = serde_json::json!({
-        "number": 2300,
-        "state": "OPEN",
-        "headRefOid": "1111111111111111111111111111111111111111",
-        "statusCheckRollup": done_red,
-    });
-    assert_eq!(
-        drover::flow::facts::pr(&pr_done_red, drover::fast::tier(), false).0,
-        drover::flow::facts::Pr::Red
-    );
+    assert_fast_and_ci(&rollup("FAILURE", ("QUEUED", "")), "pending");
 
-    let done_green = serde_json::json!([
-        check("core/arch", "COMPLETED", "SUCCESS"),
-        check("ts/oxlint", "COMPLETED", "SUCCESS"),
-    ]);
-    assert_eq!(drover::gh::fast(&done_green), "green");
+    let done_red = rollup("FAILURE", ("COMPLETED", "SUCCESS"));
+    assert_fast_and_ci(&done_red, "failed");
+    assert_eq!(pr_fact(&done_red), drover::flow::facts::Pr::Red);
+
+    assert_eq!(drover::gh::fast(&rollup("SUCCESS", ("COMPLETED", "SUCCESS"))), "green");
     assert_eq!(drover::gh::fast(&serde_json::json!([])), "none");
 }

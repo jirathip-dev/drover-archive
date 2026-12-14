@@ -30,8 +30,7 @@ pub fn places() -> Value {
     ])
 }
 
-/// The standalone page's places: `places`, then the Threads tab and the Hosts row.
-pub fn page_places() -> Value {
+pub(crate) fn page_places() -> Value {
     let threads = fields([
         ("type", "header-strip".into()),
         ("id", "threads".into()),

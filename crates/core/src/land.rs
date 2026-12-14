@@ -54,8 +54,7 @@ pub fn note(events: &[Event], fleet: &str, n: u64) -> Option<String> {
     (e.str("mode") == Some("fast-first") && !green).then(|| "landed (fast) · full suite running".into())
 }
 
-/// Swap-if-unchanged: integration's tip is in `head`, so the fast checks ran against what it lands on. Only the head is pinned (the grant's): integration moving between this check and the merge is a small window left open.
-pub fn based(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> bool {
+pub(crate) fn based(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> bool {
     let (dir, tip) = (f.local_path(), format!("origin/{}", f.integration));
     crate::clone::fetch_branches(ctx, r, &dir).is_ok()
         && git(r, &dir, &["merge-base", "--is-ancestor", &tip, head]).is_ok()

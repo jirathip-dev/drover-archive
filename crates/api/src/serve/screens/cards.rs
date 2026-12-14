@@ -138,32 +138,8 @@ fn ask_card(now: u64, mins: u64, a: &NeedAsk) -> k::Card {
     let issue = q.issue.map_or(String::new(), |n| format!(" #{n}"));
     let design = if a.pngs.is_empty() { "" } else { " · design" };
     let mut blocks = vec![k::Text::new().markdown(format!("**{}**", q.question)).block()];
-    if !a.pngs.is_empty() {
-        let n = q.issue.unwrap_or(0);
-        let items = (0..).zip(&a.pngs).map(|(i, p)| k::Image {
-            src: crate::serve::design::src(a.design.as_deref(), p)
-                .unwrap_or_else(|| format!("/design/{}/{n}/{i}/{}", q.fleet, q.id)),
-            alt: Some(p.clone()),
-            caption: None,
-            badge: None,
-        });
-        blocks.push(
-            k::Images::new(items.collect::<Vec<_>>())
-                .id(format!("pngs-{}", q.id))
-                .block(),
-        );
-    }
-    if let Some(l) = &q.link {
-        let what = if a.pngs.is_empty() {
-            "open the folder"
-        } else {
-            "open the design folder"
-        };
-        blocks.push(rows_list(
-            &format!("link-{}", q.id),
-            vec![link("folder", what, sheet(l.as_str())).block()],
-        ));
-    }
+    blocks.extend(ask_images(a));
+    blocks.extend(ask_link(a));
     blocks.push(c.block());
     let kind = match (design, routine) {
         ("", false) => "owner",
@@ -186,6 +162,40 @@ fn ask_card(now: u64, mins: u64, a: &NeedAsk) -> k::Card {
         .meta(format!("{kind} · {age}"))
         .fold(fold(q.issue, kind, &q.question, &age, main))
         .blocks(blocks)
+}
+
+fn ask_images(a: &NeedAsk) -> Option<k::Block> {
+    if a.pngs.is_empty() {
+        return None;
+    }
+    let q = &a.ask;
+    let n = q.issue.unwrap_or(0);
+    let items = (0..).zip(&a.pngs).map(|(i, p)| k::Image {
+        src: crate::serve::design::src(a.design.as_deref(), p)
+            .unwrap_or_else(|| format!("/design/{}/{n}/{i}/{}", q.fleet, q.id)),
+        alt: Some(p.clone()),
+        caption: None,
+        badge: None,
+    });
+    Some(
+        k::Images::new(items.collect::<Vec<_>>())
+            .id(format!("pngs-{}", q.id))
+            .block(),
+    )
+}
+
+fn ask_link(a: &NeedAsk) -> Option<k::Block> {
+    let q = &a.ask;
+    let l = q.link.as_ref()?;
+    let what = if a.pngs.is_empty() {
+        "open the folder"
+    } else {
+        "open the design folder"
+    };
+    Some(rows_list(
+        &format!("link-{}", q.id),
+        vec![link("folder", what, sheet(l.as_str())).block()],
+    ))
 }
 
 fn ask_minutes(ctx: &Ctx) -> u64 {
@@ -232,42 +242,14 @@ fn needs_card(i: &NeedIssue, ev: &crate::events::Log) -> k::Block {
     let st = ev.states.get(&(f.clone(), n));
     let action = st.map_or("one more round", |s| s.card());
     let vals = fields([("fleet", f.as_str().into()), ("issue", n.into())]);
-    let with = |value: &str, label: &str| k::ChoiceOption {
-        values: Some(vals.clone()),
-        ..option(value, label)
-    };
-    let mut opts = vec![with("extend", action)];
-    if i.merge {
-        let confirm = Confirm {
-            message: Some("Logged by: owner. CI and serial still gate it.".into()),
-            destructive: Some(true),
-            ..confirm(format!("Merge #{n} past its FAIL?"), "Merge")
-        };
-        opts.push(k::ChoiceOption {
-            confirm: Some(confirm),
-            ..with("merge", "merge anyway")
-        });
-    }
-    opts.push(with("park", "park"));
+    let opts = needs_options(i, action, &vals);
     let fail = if i.fail.is_empty() {
         String::new()
     } else {
         format!("\n\n{}", i.fail)
     };
     let mut blocks = vec![k::Text::new().markdown(format!("**{}**{fail}", i.why)).block()];
-    let at = i.shots_at.as_deref().map_or(String::new(), |a| format!("/{a}"));
-    let shots = i.shots.iter().enumerate();
-    let items: Vec<k::Image> = shots
-        .map(|(k, a)| k::Image {
-            src: format!("/shot/{f}/{n}/{k}{at}"),
-            alt: Some(a.clone()),
-            caption: None,
-            badge: None,
-        })
-        .collect();
-    if !items.is_empty() {
-        blocks.push(k::Images::new(items).id(format!("shots-{f}-{n}")).block());
-    }
+    blocks.extend(needs_shots(i));
     if !i.pending {
         blocks.push(
             k::Choice::new(opts)
@@ -293,6 +275,43 @@ fn needs_card(i: &NeedIssue, ev: &crate::events::Log) -> k::Block {
         .fold(fold(Some(n), "needs-human", &i.why, age, main))
         .blocks(blocks)
         .block()
+}
+
+fn needs_options(i: &NeedIssue, action: &str, vals: &k::Fields) -> Vec<k::ChoiceOption> {
+    let n = i.issue;
+    let with = |value: &str, label: &str| k::ChoiceOption {
+        values: Some(vals.clone()),
+        ..option(value, label)
+    };
+    let mut opts = vec![with("extend", action)];
+    if i.merge {
+        let confirm = Confirm {
+            message: Some("Logged by: owner. CI and serial still gate it.".into()),
+            destructive: Some(true),
+            ..confirm(format!("Merge #{n} past its FAIL?"), "Merge")
+        };
+        opts.push(k::ChoiceOption {
+            confirm: Some(confirm),
+            ..with("merge", "merge anyway")
+        });
+    }
+    opts.push(with("park", "park"));
+    opts
+}
+
+fn needs_shots(i: &NeedIssue) -> Option<k::Block> {
+    let (f, n) = (&i.fleet, i.issue);
+    let at = i.shots_at.as_deref().map_or(String::new(), |a| format!("/{a}"));
+    let shots = i.shots.iter().enumerate();
+    let items: Vec<k::Image> = shots
+        .map(|(k, a)| k::Image {
+            src: format!("/shot/{f}/{n}/{k}{at}"),
+            alt: Some(a.clone()),
+            caption: None,
+            badge: None,
+        })
+        .collect();
+    (!items.is_empty()).then(|| k::Images::new(items).id(format!("shots-{f}-{n}")).block())
 }
 
 fn health_line(now: u64, ev: &[Event]) -> Option<k::Block> {

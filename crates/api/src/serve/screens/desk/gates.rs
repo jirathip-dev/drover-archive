@@ -286,23 +286,7 @@ pub(super) fn draw(g: &Gates, cfg: &Config, q: &Q) -> k::Block {
             "No run at the integration head yet: the built-in check runs at the next merge.",
         ),
     ];
-    let prs: Vec<k::Block> = (f.prs.iter())
-        .flat_map(|p| {
-            let head = titled(
-                format!("pr-{}", p.issue),
-                format!("#{} · PR #{} · {:.7}", p.issue, p.pr, p.sha),
-            )
-            .style(k::RowStyle::Link)
-            .tap(sheet(format!("/screens/prs/{}/{}", f.fleet, p.pr)));
-            std::iter::once(head.block()).chain(p.runs.iter().map(|r| match run_row(r) {
-                k::Block::Row(mut row) => {
-                    row.indent = Some(1);
-                    k::Block::Row(row)
-                }
-                b => b,
-            }))
-        })
-        .collect();
+    let prs = pr_rows(f);
     blocks.push(listed(
         "gate-prs",
         format!("PR heads ({})", f.prs.len()),
@@ -321,26 +305,33 @@ pub(super) fn draw(g: &Gates, cfg: &Config, q: &Q) -> k::Block {
     screen(&format!("desk-gates-{}", f.fleet), blocks)
 }
 
+fn pr_rows(f: &GateFleet) -> Vec<k::Block> {
+    (f.prs.iter())
+        .flat_map(|p| {
+            let head = titled(
+                format!("pr-{}", p.issue),
+                format!("#{} · PR #{} · {:.7}", p.issue, p.pr, p.sha),
+            )
+            .style(k::RowStyle::Link)
+            .tap(sheet(format!("/screens/prs/{}/{}", f.fleet, p.pr)));
+            std::iter::once(head.block()).chain(p.runs.iter().map(|r| match run_row(r) {
+                k::Block::Row(mut row) => {
+                    row.indent = Some(1);
+                    k::Block::Row(row)
+                }
+                b => b,
+            }))
+        })
+        .collect()
+}
+
 fn screen(id: &str, blocks: Vec<k::Block>) -> k::Block {
     k::Screen::new().id(id).title("Gates").blocks(blocks).block()
 }
 
 pub(super) fn run_sheet(v: &GateRunView) -> k::Block {
     let r = &v.run;
-    let took = r
-        .started
-        .zip(r.finished)
-        .map_or("—".into(), |(a, b)| secs(b.saturating_sub(a)));
-    let items = vec![
-        tile("sha", format!("{:.7}", r.sha)),
-        tile("trigger", r.trigger.as_str()),
-        Tile {
-            tone: Some(tone(&r.state)),
-            ..tile("state", r.state.as_str())
-        },
-        tile("time", took),
-    ];
-    let mut blocks = vec![k::Stat::new().id("run-tiles").items(items).block()];
+    let mut blocks = vec![run_tiles(r)];
     let rows = (v.steps.iter().enumerate())
         .map(|(i, s)| {
             let mut sub: Vec<String> = s.exit.map(|e| format!("exit {e}")).into_iter().collect();
@@ -358,28 +349,7 @@ pub(super) fn run_sheet(v: &GateRunView) -> k::Block {
         .enumerate()
         .filter(|(_, s)| bad(&s.state) || !s.kept.is_empty())
     {
-        if !s.tail.is_empty() {
-            blocks.push(text(format!("step-{i}-tail"), format!("```\n{}\n```", s.tail)));
-        }
-        let name = |f: &str| f.splitn(6, '/').nth(5).unwrap_or(f).to_string();
-        let (pngs, rest): (Vec<&String>, Vec<&String>) = s.kept.iter().partition(|f| image(f));
-        let files = (rest.iter().enumerate())
-            .map(|(j, f)| titled(format!("step-{i}-f{j}"), name(f)).tap(url(f.as_str())).block())
-            .collect::<Vec<_>>();
-        if !files.is_empty() {
-            blocks.push(rows_list(&format!("step-{i}-files"), files));
-        }
-        if !pngs.is_empty() {
-            let items: Vec<k::Image> = (pngs.iter())
-                .map(|f| k::Image {
-                    src: (*f).clone(),
-                    alt: Some(name(f)),
-                    caption: Some(name(f)),
-                    badge: None,
-                })
-                .collect();
-            blocks.push(k::Images::new(items).id(format!("step-{i}-shots")).block());
-        }
+        blocks.extend(step_blocks(i, s));
     }
     let again = rerun(r);
     blocks.push(
@@ -395,6 +365,50 @@ pub(super) fn run_sheet(v: &GateRunView) -> k::Block {
         .id(format!("run-{}-{}", r.fleet, r.id))
         .cancel("Done")
         .block()
+}
+
+fn run_tiles(r: &GateRun) -> k::Block {
+    let took = r
+        .started
+        .zip(r.finished)
+        .map_or("—".into(), |(a, b)| secs(b.saturating_sub(a)));
+    let items = vec![
+        tile("sha", format!("{:.7}", r.sha)),
+        tile("trigger", r.trigger.as_str()),
+        Tile {
+            tone: Some(tone(&r.state)),
+            ..tile("state", r.state.as_str())
+        },
+        tile("time", took),
+    ];
+    k::Stat::new().id("run-tiles").items(items).block()
+}
+
+fn step_blocks(i: usize, s: &GateStep) -> Vec<k::Block> {
+    let mut blocks = vec![];
+    if !s.tail.is_empty() {
+        blocks.push(text(format!("step-{i}-tail"), format!("```\n{}\n```", s.tail)));
+    }
+    let name = |f: &str| f.splitn(6, '/').nth(5).unwrap_or(f).to_string();
+    let (pngs, rest): (Vec<&String>, Vec<&String>) = s.kept.iter().partition(|f| image(f));
+    let files = (rest.iter().enumerate())
+        .map(|(j, f)| titled(format!("step-{i}-f{j}"), name(f)).tap(url(f.as_str())).block())
+        .collect::<Vec<_>>();
+    if !files.is_empty() {
+        blocks.push(rows_list(&format!("step-{i}-files"), files));
+    }
+    if !pngs.is_empty() {
+        let items: Vec<k::Image> = (pngs.iter())
+            .map(|f| k::Image {
+                src: (*f).clone(),
+                alt: Some(name(f)),
+                caption: Some(name(f)),
+                badge: None,
+            })
+            .collect();
+        blocks.push(k::Images::new(items).id(format!("step-{i}-shots")).block());
+    }
+    blocks
 }
 
 fn image(p: &str) -> bool {

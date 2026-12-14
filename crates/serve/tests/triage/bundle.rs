@@ -213,9 +213,6 @@ fn keep_open_leaves_the_sources_open_off_the_queue_for_the_wave_to_close() {
     }
     let order: Vec<u64> = queue(&c).iter().map(|i| i.issue).collect();
     assert_eq!(order, [2302]);
-    let events = read(&c.state).unwrap();
-    assert_eq!(drover::bundle::kept_open(&events, "sendmeter", 2302), [2300, 2301]);
-    assert_eq!(drover::bundle::kept_open(&events, "sendmeter", 2300), Vec::<u64>::new());
 }
 
 fn gh_issue(title: &str, labels: &[&str]) -> String {

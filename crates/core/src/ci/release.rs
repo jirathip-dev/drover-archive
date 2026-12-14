@@ -21,8 +21,7 @@ fn release_branches(_: &Fleet) -> Vec<String> {
     vec!["staging".into(), "main".into()]
 }
 
-/// #2850: any failed pushed run on `staging` or `main`, one issue per fleet, mirror and job.
-pub const RELEASE: Watch = Watch {
+pub(crate) const RELEASE: Watch = Watch {
     name: "release",
     trigger: Trigger::Push,
     applies: push_watch,
@@ -116,8 +115,7 @@ pub fn later(day: &str, r: &Red, c: &Cause) -> String {
     )
 }
 
-/// `body` with `line` added under `## Later failures`, keeping the last ten.
-pub fn add_later(body: &str, line: &str) -> String {
+pub(crate) fn add_later(body: &str, line: &str) -> String {
     let (head, list) = body.split_once(LATER).unwrap_or((body.trim_end(), ""));
     let mut lines: Vec<&str> = list.lines().filter(|l| l.starts_with("- ")).collect();
     lines.push(line);

@@ -3,8 +3,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use std::path::{Component, Path};
 
-/// Path to the per-repo release configuration file.
-pub const SPEC_PATH: &str = ".drover/release.toml";
+pub(crate) const SPEC_PATH: &str = ".drover/release.toml";
 
 /// Repo-level release configuration loaded from `.drover/release.toml` or auto-detected.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -228,8 +227,7 @@ fn validate(root: &Path, spec: &ReleaseSpec) -> Result<()> {
     Ok(())
 }
 
-/// Verify `rel` is a safe relative path that exists as a regular file inside `root`.
-pub fn check_rel_file(root: &Path, rel: &str) -> Result<()> {
+pub(crate) fn check_rel_file(root: &Path, rel: &str) -> Result<()> {
     check_rel_path(rel)?;
     let full = root.join(rel);
     if !full.is_file() {
@@ -238,8 +236,7 @@ pub fn check_rel_file(root: &Path, rel: &str) -> Result<()> {
     Ok(())
 }
 
-/// Verify `rel` is a non-empty relative path without `..` or root components.
-pub fn check_rel_path(rel: &str) -> Result<()> {
+pub(crate) fn check_rel_path(rel: &str) -> Result<()> {
     if rel.trim().is_empty() {
         return refused("SPEC_INVALID", "release target path cannot be empty");
     }

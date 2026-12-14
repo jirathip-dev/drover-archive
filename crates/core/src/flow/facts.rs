@@ -591,8 +591,7 @@ pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
     (v, format!("turn {}", v.name()))
 }
 
-/// The check stage due after issue `s`'s last PASS while head `pushed` lacks a PASS from every check stage.
-pub fn due_check<'a>(fc: &'a crate::config::Fleet, s: &IssueState, pushed: &str) -> Option<&'a str> {
+pub(crate) fn due_check<'a>(fc: &'a crate::config::Fleet, s: &IssueState, pushed: &str) -> Option<&'a str> {
     let p = fc.flow();
     let passed = s.verdicts.last().filter(|v| v.1 == "PASS")?;
     let next = p.next(&passed.2, "PASS")?.0;

@@ -14,10 +14,10 @@ threads-required = "num-cpus"
 
 # #1763: CI's timed gates. gatekeeper reads each test's time from the JUnit file; the soak files run in the nightly gates only.
 [profile.ci]
-default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | binary(phone_timings) | binary(handover_soak) | binary(live))'
+default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | test(/^phone_timings::/) | binary(handover_soak) | test(/^dogfood::/))'
 
 [profile.ci.junit]
 path = "junit.xml"
 
 [profile.coverage]
-default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | binary(phone_timings) | binary(handover_soak) | binary(live) | test(runner_limits::a_hundred_quick_calls_wait_on_no_polling_floor) | test(runner_limits::a_call_over_its_limit_is_killed_within_50_ms_of_it))'
+default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | test(/^phone_timings::/) | binary(handover_soak) | test(/^dogfood::/) | test(runner_limits::a_hundred_quick_calls_wait_on_no_polling_floor) | test(runner_limits::a_call_over_its_limit_is_killed_within_50_ms_of_it))'

@@ -170,11 +170,7 @@ fn the_hosts_sheet_shows_each_logins_usage_and_its_extra_usage_flag_whose_allow_
     assert!(rows[0].get("swipe").is_none(), "{rows:?}");
 }
 
-#[test]
-fn spend_per_account_and_agent_comes_from_sheds_rollups_with_the_lanes_and_a_host_with_none_says_so() {
-    let c = ctx(&tmpdir("hosts-spend"), CONFIG);
-    let sh = FakeShed::attached(&c);
-    let day = "1970-01-12";
+fn seed_usage(sh: &FakeShed, day: &str) {
     let row = |account: &str, agent: &str, cost: Value| {
         json!({"day": day, "provider": "claude", "account": account, "agent": agent,
             "tokens": {"input": 1, "cache_read": 0, "cache_write": 0, "output": 1}, "cost": cost})
@@ -186,41 +182,42 @@ fn spend_per_account_and_agent_comes_from_sheds_rollups_with_the_lanes_and_a_hos
         row("home", "claude-acp", usd(2.0)),
         row("home", "gemini-acp", usd(0.25)),
     ]);
-    let lane = json!({"role": "impl", "agent": "sendmeter-impl-12", "acp": "claude-acp"});
-    append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(12), "spawn", lane)).unwrap();
-    let (code, out) = run(&c, &Fake::default(), &["spend", "--json"]);
-    assert_eq!(code, 0, "{out}");
-    let v: Value = serde_json::from_str(&out).unwrap();
-    let sums = |k: &str| -> Vec<(String, String, Value)> {
-        let rows = v[k].as_array().unwrap().iter();
-        rows.map(|r| {
-            (
-                r["name"].as_str().unwrap().into(),
-                r["cost"].as_str().unwrap().into(),
-                r["lanes"].clone(),
-            )
-        })
-        .collect()
-    };
+}
+
+fn spend_sums(v: &Value, k: &str) -> Vec<(String, String, Value)> {
+    let rows = v[k].as_array().unwrap().iter();
+    rows.map(|r| {
+        (
+            r["name"].as_str().unwrap().into(),
+            r["cost"].as_str().unwrap().into(),
+            r["lanes"].clone(),
+        )
+    })
+    .collect()
+}
+
+fn assert_spend_sums(v: &Value) {
     assert_eq!(
-        sums("accounts"),
+        spend_sums(v, "accounts"),
         [
             ("claude/home".into(), "2.25 USD".into(), json!([])),
             ("claude/work".into(), "1.50 USD".into(), json!([]))
         ]
     );
     assert_eq!(
-        sums("agents"),
+        spend_sums(v, "agents"),
         [
             ("claude-acp".into(), "3.00 USD".into(), json!(["sendmeter#12 impl"])),
             ("codex-acp".into(), "0.50 USD".into(), json!([])),
             ("gemini-acp".into(), "0.25 USD".into(), json!([]))
         ]
     );
-    assert_eq!(sh.last("account.usage"), json!({"from": "1970-01-06", "to": day}));
+}
+
+fn assert_spend_api_and_sheet(c: &drover::Ctx, v: &Value, day: &str) {
     let f = Fake::default();
-    let s = Server::new(&c, &f, Some(ADDR.into()));
-    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW);
+    let s = Server::new(c, &f, Some(ADDR.into()));
+    let ck = pair(&s, c, "Mozilla/5.0 (iPhone)", NOW);
     let api: Value = serde_json::from_str(&api(&s, ADDR, &ck, NOW, "spend?days=7")).unwrap();
     assert_eq!(
         (&api["accounts"], &api["agents"]),
@@ -243,6 +240,22 @@ fn spend_per_account_and_agent_comes_from_sheds_rollups_with_the_lanes_and_a_hos
         (&lane["value"], &lane["subtitle"]["text"]),
         (&json!("3.00 USD"), &json!(format!("{day} · sendmeter#12 impl")))
     );
+}
+
+#[test]
+fn spend_per_account_and_agent_comes_from_sheds_rollups_with_the_lanes_and_a_host_with_none_says_so() {
+    let c = ctx(&tmpdir("hosts-spend"), CONFIG);
+    let sh = FakeShed::attached(&c);
+    let day = "1970-01-12";
+    seed_usage(&sh, day);
+    let lane = json!({"role": "impl", "agent": "sendmeter-impl-12", "acp": "claude-acp"});
+    append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(12), "spawn", lane)).unwrap();
+    let (code, out) = run(&c, &Fake::default(), &["spend", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_spend_sums(&v);
+    assert_eq!(sh.last("account.usage"), json!({"from": "1970-01-06", "to": day}));
+    assert_spend_api_and_sheet(&c, &v, day);
     sh.lock().usage = Value::Null;
     let (code, out) = run(&c, &Fake::default(), &["spend"]);
     assert_eq!(code, 0, "{out}");

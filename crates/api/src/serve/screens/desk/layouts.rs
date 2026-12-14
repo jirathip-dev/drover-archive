@@ -56,63 +56,40 @@ pub(in crate::serve) fn view_switch(current: &str, f: &Filter) -> k::Block {
     ch.block()
 }
 
-pub(in crate::serve) fn filter_panel(
-    current: &str,
-    f: &Filter,
-    saved: &[SavedView],
-    opts: &FilterOptions,
-    fold: Option<bool>,
-) -> k::Block {
-    let mut blocks: Vec<k::Block> = vec![];
-    if !saved.is_empty() {
-        let view_opts: Vec<k::ChoiceOption> = saved
-            .iter()
-            .map(|v| k::ChoiceOption {
-                value: v.id.clone(),
-                label: v.name.clone(),
-                acts: Some(vec![
-                    k::Act {
-                        label: "Rename".into(),
-                        icon: Some("✎".into()),
-                        tap: Some(sheet(format!("{}{}?do=rename", views::PATH, v.id))),
-                        ..k::Act::default()
-                    },
-                    k::Act {
-                        label: "Delete".into(),
-                        icon: Some("×".into()),
-                        tap: Some(sheet(format!("{}{}?do=delete", views::PATH, v.id))),
-                        ..k::Act::default()
-                    },
-                ]),
-                ..k::ChoiceOption::default()
-            })
-            .collect();
-        let mut choice = k::Choice::new(view_opts).id("saved").name("saved").action("view-apply");
-        if let Some(picked) = &f.view {
-            choice = choice.selected(k::Picked::One(picked.clone()));
-        }
-        blocks.push(choice.block());
+fn saved_choice(f: &Filter, saved: &[SavedView]) -> Option<k::Block> {
+    if saved.is_empty() {
+        return None;
     }
+    let view_opts: Vec<k::ChoiceOption> = saved
+        .iter()
+        .map(|v| k::ChoiceOption {
+            value: v.id.clone(),
+            label: v.name.clone(),
+            acts: Some(vec![
+                k::Act {
+                    label: "Rename".into(),
+                    icon: Some("✎".into()),
+                    tap: Some(sheet(format!("{}{}?do=rename", views::PATH, v.id))),
+                    ..k::Act::default()
+                },
+                k::Act {
+                    label: "Delete".into(),
+                    icon: Some("×".into()),
+                    tap: Some(sheet(format!("{}{}?do=delete", views::PATH, v.id))),
+                    ..k::Act::default()
+                },
+            ]),
+            ..k::ChoiceOption::default()
+        })
+        .collect();
+    let mut choice = k::Choice::new(view_opts).id("saved").name("saved").action("view-apply");
+    if let Some(picked) = &f.view {
+        choice = choice.selected(k::Picked::One(picked.clone()));
+    }
+    Some(choice.block())
+}
 
-    let fleet_field: k::Field = k::PickerField::new("fleet")
-        .label("Fleet")
-        .multi(true)
-        .values(f.fleets.clone())
-        .options(opts.fleets.clone())
-        .into();
-    let label_field: k::Field = k::PickerField::new("label")
-        .label("Label")
-        .multi(true)
-        .values(f.labels.clone())
-        .options(opts.labels.clone())
-        .into();
-    let stage_opts: Vec<String> = STAGE_FILTERS.iter().map(|s| (*s).to_string()).collect();
-    let stage_field: k::Field = k::PickerField::new("stage")
-        .label("Stage")
-        .multi(true)
-        .values(f.stages.clone())
-        .options(stage_opts)
-        .into();
+fn epic_field(f: &Filter, opts: &FilterOptions) -> k::Field {
     let mut epic_picker = k::PickerField::new("epic")
         .label("Epic")
         .clear(true)
@@ -132,6 +109,30 @@ pub(in crate::serve) fn filter_panel(
             .unwrap_or_else(|| first.clone());
         epic_picker = epic_picker.value(k::FieldValue::Text(matched));
     }
+    epic_picker.into()
+}
+
+fn filter_fields(current: &str, f: &Filter, opts: &FilterOptions) -> Vec<k::Field> {
+    let fleet_field: k::Field = k::PickerField::new("fleet")
+        .label("Fleet")
+        .multi(true)
+        .values(f.fleets.clone())
+        .options(opts.fleets.clone())
+        .into();
+    let label_field: k::Field = k::PickerField::new("label")
+        .label("Label")
+        .multi(true)
+        .values(f.labels.clone())
+        .options(opts.labels.clone())
+        .into();
+    let stage_opts: Vec<String> = STAGE_FILTERS.iter().map(|s| (*s).to_string()).collect();
+    let stage_field: k::Field = k::PickerField::new("stage")
+        .label("Stage")
+        .multi(true)
+        .values(f.stages.clone())
+        .options(stage_opts)
+        .into();
+    let epic_field = epic_field(f, opts);
     let blocked_opts: Vec<String> = BLOCKED_OPTS.iter().map(|s| (*s).to_string()).collect();
     let blocked_field: k::Field = k::PickerField::new("blocked")
         .label("Blocked")
@@ -139,7 +140,7 @@ pub(in crate::serve) fn filter_panel(
         .options(blocked_opts)
         .into();
 
-    let mut form_fields = vec![fleet_field, label_field, stage_field, epic_picker.into(), blocked_field];
+    let mut form_fields = vec![fleet_field, label_field, stage_field, epic_field, blocked_field];
     if current == "list" {
         let group_opts: Vec<String> = GROUPS.iter().map(|s| (*s).to_string()).collect();
         let group_field: k::Field = k::PickerField::new("group")
@@ -150,7 +151,18 @@ pub(in crate::serve) fn filter_panel(
             .into();
         form_fields.push(group_field);
     }
+    form_fields
+}
 
+pub(in crate::serve) fn filter_panel(
+    current: &str,
+    f: &Filter,
+    saved: &[SavedView],
+    opts: &FilterOptions,
+    fold: Option<bool>,
+) -> k::Block {
+    let mut blocks: Vec<k::Block> = saved_choice(f, saved).into_iter().collect();
+    let form_fields = filter_fields(current, f, opts);
     let form = k::Form::new(form_fields).id("filters").action("filter").live(true);
     blocks.push(form.block());
 

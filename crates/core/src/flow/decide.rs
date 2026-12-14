@@ -338,11 +338,7 @@ fn ends(
     }
 }
 
-/// Issue `s`'s step under `cond`: the first matching row of its state's file, its try from `ep`, its deadline from `k` and what happens at it.
-pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l: &Limits) -> Option<Step> {
-    let name = s.state.split(['(', '+']).next().unwrap_or_default();
-    let file = (t.flow("issue")?.files.iter()).find(|f| f.states.iter().any(|n| n == name))?;
-    let row = file.row(cond)?;
+fn deadline_at(row: &super::table::Row, ep: &Episode, k: &Clock, l: &Limits) -> (Option<u64>, bool) {
     let entered = ep.entered.as_ref().filter(|e| e.0 == row.id).map_or(k.now, |e| e.1);
     let from = match row.since {
         Since::Entered => None,
@@ -354,12 +350,43 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     let at = secs(l, row.timeout).map(|t| since.saturating_add(t));
     let framed = |d: u64| row.since != Since::Heard || k.frame.is_some_and(|f| f >= d);
     let expired = at.is_some_and(|d| k.now >= d && framed(d));
+    (at, expired)
+}
+
+fn spent_tries(row: &super::table::Row, ep: &Episode, expired: bool) -> u8 {
     let spent = ep.tries.get(&row.id).copied().unwrap_or(0);
     let next = row_on_try(row, spent.saturating_add(1)).filter(|a| *a != Action::Wait);
-    let spent = match row_on_try(row, spent) {
+    match row_on_try(row, spent) {
         Some(Action::Wait) if expired && next.is_some() => spent.saturating_add(1),
         _ => spent,
-    };
+    }
+}
+
+fn owner_of(row: &super::table::Row, level: &Level) -> Owner {
+    match level {
+        Level::Auto => row.owner,
+        Level::Orchestrator { .. } => Owner::Orchestrator,
+        Level::Owner { .. } => Owner::Owner,
+    }
+}
+
+fn laddered(step: &mut Step, row: &super::table::Row, ep: &Episode, k: &Clock, l: &Limits, due: Option<Action>) {
+    if let Some(a) = due.filter(|a| a.starts()) {
+        starts(step, ep, (k.now, l), a);
+    }
+    let ladder = row.then.iter().any(|a| a.starts());
+    if due == Some(Action::Nudge) && ladder && ep.respawns.0 >= 1 {
+        step.now = Now::Due(Action::RaiseCard);
+    }
+}
+
+/// Issue `s`'s step under `cond`: the first matching row of its state's file, its try from `ep`, its deadline from `k` and what happens at it.
+pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l: &Limits) -> Option<Step> {
+    let name = s.state.split(['(', '+']).next().unwrap_or_default();
+    let file = (t.flow("issue")?.files.iter()).find(|f| f.states.iter().any(|n| n == name))?;
+    let row = file.row(cond)?;
+    let (at, expired) = deadline_at(row, ep, k, l);
+    let spent = spent_tries(row, ep, expired);
     let tries = spent.saturating_add(1);
     let act = row_on_try(row, spent);
     let out = out(row, spent, act);
@@ -369,11 +396,7 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     } else {
         level(row, ep, (k.now, l), out)
     };
-    let owner = match level {
-        Level::Auto => row.owner,
-        Level::Orchestrator { .. } => Owner::Orchestrator,
-        Level::Owner { .. } => Owner::Owner,
-    };
+    let owner = owner_of(row, &level);
     let ran = ep.ran.get(&row.id) == Some(&tries);
     let waiting_reset = act == Some(Action::ContinueAtReset) && k.reset.is_none_or(|r| k.now < r);
     let expired = expired && !(act == Some(Action::ContinueAtReset) && !ran && k.reset.is_some());
@@ -395,13 +418,7 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         say: row.say.clone(),
         backoff: false,
     };
-    if let Some(a) = due.filter(|a| a.starts()) {
-        starts(&mut step, ep, (k.now, l), a);
-    }
-    let ladder = row.then.iter().any(|a| a.starts());
-    if due == Some(Action::Nudge) && ladder && ep.respawns.0 >= 1 {
-        step.now = Now::Due(Action::RaiseCard);
-    }
+    laddered(&mut step, row, ep, k, l, due);
     Some(step)
 }
 

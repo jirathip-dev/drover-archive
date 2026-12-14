@@ -44,8 +44,7 @@ pub fn misses(filter: &Paths, files: &[String]) -> bool {
     !filter.is_empty() && !files.iter().any(|p| filter.wants(p))
 }
 
-/// The blobs at `run`'s sha, listed once when any queued step filters by paths; None when unused or git fails.
-pub fn blobs(r: &dyn Runner, home: &Path, run: &Run, steps: &[StepRun]) -> Option<Vec<(String, String)>> {
+pub(crate) fn blobs(r: &dyn Runner, home: &Path, run: &Run, steps: &[StepRun]) -> Option<Vec<(String, String)>> {
     if !steps.iter().any(|s| s.state == "queued" && !s.spec.filter.is_empty()) {
         return None;
     }

@@ -1297,6 +1297,142 @@ fn a_file_over_sheds_cap_is_refused_with_its_reason_and_a_pty_orchestrator_gets_
     );
 }
 
+fn fetch(s: &Server, path: &str, now: u64) -> (String, Vec<u8>) {
+    let raw = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), now);
+    let at = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    (String::from_utf8_lossy(&raw[..at]).into_owned(), raw[at + 4..].to_vec())
+}
+
+fn screen_imgs(s: &Server, cookie: &str, now: u64) -> Vec<(String, String)> {
+    let res = req(s, "GET", "/screens/threads/t1", "", cookie, now);
+    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+    let v: Value = serde_json::from_str(body(&res)).unwrap();
+    let mut out = vec![];
+    for blk in v["blocks"].as_array().unwrap() {
+        for inner in blk["blocks"].as_array().into_iter().flatten() {
+            if inner["type"] == "images" {
+                for item in inner["items"].as_array().unwrap() {
+                    out.push((
+                        item["src"].as_str().unwrap().to_string(),
+                        item["alt"].as_str().unwrap().to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn assert_first_upload_is_encoded_and_served(s: &Server, cookie: &str, name: &str, png1: &[u8]) {
+    let m1 = json!({"thread": "t1", "text": "first", "name": name, "data": B64.encode(png1)});
+    assert_eq!(act(s, "say", &m1, cookie, T + 1), (200, "sent".into()));
+
+    let imgs1 = screen_imgs(s, cookie, T + 2);
+    assert_eq!(imgs1.len(), 1, "{imgs1:?}");
+    let expected1 = "/thread/t1/Screenshot%202569-12-13%20at%203.24.36%E2%80%AFPM%2B1.png";
+    assert_eq!(imgs1[0], (expected1.to_string(), name.to_string()));
+    let (h1, b1) = fetch(s, &imgs1[0].0, T + 2);
+    assert!(
+        h1.starts_with("HTTP/1.1 200 OK") && h1.contains("Content-Type: image/png"),
+        "{h1}"
+    );
+    assert_eq!(b1, png1);
+    let literal_plus = "/thread/t1/Screenshot%202569-12-13%20at%203.24.36%E2%80%AFPM+1.png";
+    let (hp, bp) = fetch(s, literal_plus, T + 2);
+    assert!(hp.starts_with("HTTP/1.1 200 OK"), "{hp}");
+    assert_eq!(bp, png1, "literal + must not decode as space");
+}
+
+fn assert_same_name_uploads_get_distinct_urls(s: &Server, cookie: &str, name: &str, png1: &[u8], png2: &[u8]) {
+    let m2 = json!({"thread": "t1", "text": "second", "name": name, "data": B64.encode(png2)});
+    assert_eq!(act(s, "say", &m2, cookie, T + 3), (200, "sent".into()));
+
+    let imgs2 = screen_imgs(s, cookie, T + 4);
+    assert_eq!(imgs2.len(), 2, "{imgs2:?}");
+    assert_ne!(imgs2[0].0, imgs2[1].0, "same-named uploads get distinct URLs");
+    assert_eq!(imgs2[0].1, name);
+    assert_eq!(imgs2[1].1, name);
+    let (h1_again, b1_again) = fetch(s, &imgs2[0].0, T + 4);
+    let (h2, b2) = fetch(s, &imgs2[1].0, T + 4);
+    assert!(h1_again.starts_with("HTTP/1.1 200 OK") && b1_again == png1);
+    assert!(
+        h2.starts_with("HTTP/1.1 200 OK") && h2.contains("Content-Type: image/png") && b2 == png2,
+        "{h2}"
+    );
+}
+
+fn assert_steered_upload_is_served(s: &Server, c: &drover::Ctx, cookie: &str, name: &str, png3: &[u8]) {
+    let mq = json!({"thread": "t1", "text": "queued img", "name": name, "data": B64.encode(png3)});
+    assert_eq!(act(s, "queue", &mq, cookie, T + 5), (200, "queued".into()));
+    let qid = queued_ids(c).last().unwrap().0;
+    assert_eq!(
+        act(s, "steer", &json!({"thread": "t1", "q": qid}), cookie, T + 6),
+        (200, "sent".into())
+    );
+    let imgs3 = screen_imgs(s, cookie, T + 7);
+    assert_eq!(imgs3.len(), 3, "{imgs3:?}");
+    assert_ne!(imgs3[2].0, imgs3[0].0);
+    assert_ne!(imgs3[2].0, imgs3[1].0);
+    let (h3, b3) = fetch(s, &imgs3[2].0, T + 7);
+    assert!(
+        h3.starts_with("HTTP/1.1 200 OK") && h3.contains("Content-Type: image/png") && b3 == png3,
+        "{h3}"
+    );
+}
+
+fn assert_unqueue_removes_its_upload(s: &Server, c: &drover::Ctx, cookie: &str, png4: &[u8]) {
+    let mu = json!({"thread": "t1", "text": "drop me", "name": "drop.png", "data": B64.encode(png4)});
+    assert_eq!(act(s, "queue", &mu, cookie, T + 8), (200, "queued".into()));
+    let drop_path = c.state.with_file_name("orchestrator").join("t1/uploads/drop.png");
+    assert!(drop_path.is_file());
+    let uq = queued_ids(c).last().unwrap().0;
+    assert_eq!(
+        act(s, "unqueue", &json!({"thread": "t1", "q": uq}), cookie, T + 9),
+        (200, "removed".into())
+    );
+    assert!(!drop_path.exists(), "unqueue removes orphaned upload");
+}
+
+fn assert_upload_names_cannot_traverse(c: &drover::Ctx, png1: &[u8]) {
+    let trav = drover::orchestrator::post(
+        c,
+        &drover::config::Config::load(&c.config).unwrap(),
+        ("t1", "trav", &[("../../escape.png".into(), png1.to_vec())]),
+        ("owner", false),
+    );
+    assert!(trav.is_ok(), "{trav:?}");
+    assert!(!c.state.with_file_name("escape.png").exists());
+    assert!(c
+        .state
+        .with_file_name("orchestrator")
+        .join("t1/uploads/escape.png")
+        .is_file());
+}
+
+fn archive_t1_beside_active_t2(
+    s: &Server,
+    c: &drover::Ctx,
+    cookie: &str,
+    png1: &[u8],
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    assert_eq!(
+        run(c, &Fake::default(), &["thread", "new", "sendmeter", "Active"]).1,
+        "t2\n"
+    );
+    let m_active = json!({"thread": "t2", "text": "keep", "name": "keep.png", "data": B64.encode(png1)});
+    assert_eq!(act(s, "say", &m_active, cookie, T + 10), (200, "sent".into()));
+
+    assert_eq!(
+        act(s, "archive", &json!({"thread": "t1"}), cookie, T + 15),
+        (200, "t1 archived".into())
+    );
+    let t1_uploads = c.state.with_file_name("orchestrator").join("t1/uploads");
+    let t2_uploads = c.state.with_file_name("orchestrator").join("t2/uploads");
+    assert!(t1_uploads.is_dir(), "fresh archive keeps uploads");
+
+    (t1_uploads, t2_uploads)
+}
+
 #[test]
 fn owner_uploaded_images_persist_percent_encode_deduplicate_and_prune() {
     let b = FakeShed::new();
@@ -1312,127 +1448,17 @@ fn owner_uploaded_images_persist_percent_encode_deduplicate_and_prune() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
 
-    let fetch = |path: &str, now: u64| -> (String, Vec<u8>) {
-        let raw = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), now);
-        let at = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-        (String::from_utf8_lossy(&raw[..at]).into_owned(), raw[at + 4..].to_vec())
-    };
-    let screen_imgs = |now: u64| -> Vec<(String, String)> {
-        let res = req(&s, "GET", "/screens/threads/t1", "", &cookie, now);
-        assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
-        let v: Value = serde_json::from_str(body(&res)).unwrap();
-        let mut out = vec![];
-        for blk in v["blocks"].as_array().unwrap() {
-            for inner in blk["blocks"].as_array().into_iter().flatten() {
-                if inner["type"] == "images" {
-                    for item in inner["items"].as_array().unwrap() {
-                        out.push((
-                            item["src"].as_str().unwrap().to_string(),
-                            item["alt"].as_str().unwrap().to_string(),
-                        ));
-                    }
-                }
-            }
-        }
-        out
-    };
-
     let name = "Screenshot 2569-12-13 at 3.24.36\u{202f}PM+1.png";
     let png1 = b"\x89PNG\r\n\x1a\nfirst-image-bytes".to_vec();
     let png2 = b"\x89PNG\r\n\x1a\nsecond-image-bytes".to_vec();
     let png3 = b"\x89PNG\r\n\x1a\nqueued-steered-bytes".to_vec();
     let png4 = b"\x89PNG\r\n\x1a\nunqueued-bytes".to_vec();
-
-    let m1 = json!({"thread": "t1", "text": "first", "name": name, "data": B64.encode(&png1)});
-    assert_eq!(act(&s, "say", &m1, &cookie, T + 1), (200, "sent".into()));
-
-    let imgs1 = screen_imgs(T + 2);
-    assert_eq!(imgs1.len(), 1, "{imgs1:?}");
-    let expected1 = "/thread/t1/Screenshot%202569-12-13%20at%203.24.36%E2%80%AFPM%2B1.png";
-    assert_eq!(imgs1[0], (expected1.to_string(), name.to_string()));
-    let (h1, b1) = fetch(&imgs1[0].0, T + 2);
-    assert!(
-        h1.starts_with("HTTP/1.1 200 OK") && h1.contains("Content-Type: image/png"),
-        "{h1}"
-    );
-    assert_eq!(b1, png1);
-    let literal_plus = "/thread/t1/Screenshot%202569-12-13%20at%203.24.36%E2%80%AFPM+1.png";
-    let (hp, bp) = fetch(literal_plus, T + 2);
-    assert!(hp.starts_with("HTTP/1.1 200 OK"), "{hp}");
-    assert_eq!(bp, png1, "literal + must not decode as space");
-
-    let m2 = json!({"thread": "t1", "text": "second", "name": name, "data": B64.encode(&png2)});
-    assert_eq!(act(&s, "say", &m2, &cookie, T + 3), (200, "sent".into()));
-
-    let imgs2 = screen_imgs(T + 4);
-    assert_eq!(imgs2.len(), 2, "{imgs2:?}");
-    assert_ne!(imgs2[0].0, imgs2[1].0, "same-named uploads get distinct URLs");
-    assert_eq!(imgs2[0].1, name);
-    assert_eq!(imgs2[1].1, name);
-    let (h1_again, b1_again) = fetch(&imgs2[0].0, T + 4);
-    let (h2, b2) = fetch(&imgs2[1].0, T + 4);
-    assert!(h1_again.starts_with("HTTP/1.1 200 OK") && b1_again == png1);
-    assert!(
-        h2.starts_with("HTTP/1.1 200 OK") && h2.contains("Content-Type: image/png") && b2 == png2,
-        "{h2}"
-    );
-
-    let mq = json!({"thread": "t1", "text": "queued img", "name": name, "data": B64.encode(&png3)});
-    assert_eq!(act(&s, "queue", &mq, &cookie, T + 5), (200, "queued".into()));
-    let qid = queued_ids(&c).last().unwrap().0;
-    assert_eq!(
-        act(&s, "steer", &json!({"thread": "t1", "q": qid}), &cookie, T + 6),
-        (200, "sent".into())
-    );
-    let imgs3 = screen_imgs(T + 7);
-    assert_eq!(imgs3.len(), 3, "{imgs3:?}");
-    assert_ne!(imgs3[2].0, imgs3[0].0);
-    assert_ne!(imgs3[2].0, imgs3[1].0);
-    let (h3, b3) = fetch(&imgs3[2].0, T + 7);
-    assert!(
-        h3.starts_with("HTTP/1.1 200 OK") && h3.contains("Content-Type: image/png") && b3 == png3,
-        "{h3}"
-    );
-
-    let mu = json!({"thread": "t1", "text": "drop me", "name": "drop.png", "data": B64.encode(&png4)});
-    assert_eq!(act(&s, "queue", &mu, &cookie, T + 8), (200, "queued".into()));
-    let drop_path = c.state.with_file_name("orchestrator").join("t1/uploads/drop.png");
-    assert!(drop_path.is_file());
-    let uq = queued_ids(&c).last().unwrap().0;
-    assert_eq!(
-        act(&s, "unqueue", &json!({"thread": "t1", "q": uq}), &cookie, T + 9),
-        (200, "removed".into())
-    );
-    assert!(!drop_path.exists(), "unqueue removes orphaned upload");
-
-    let trav = drover::orchestrator::post(
-        &c,
-        &drover::config::Config::load(&c.config).unwrap(),
-        ("t1", "trav", &[("../../escape.png".into(), png1.clone())]),
-        ("owner", false),
-    );
-    assert!(trav.is_ok(), "{trav:?}");
-    assert!(!c.state.with_file_name("escape.png").exists());
-    assert!(c
-        .state
-        .with_file_name("orchestrator")
-        .join("t1/uploads/escape.png")
-        .is_file());
-
-    assert_eq!(
-        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Active"]).1,
-        "t2\n"
-    );
-    let m_active = json!({"thread": "t2", "text": "keep", "name": "keep.png", "data": B64.encode(&png1)});
-    assert_eq!(act(&s, "say", &m_active, &cookie, T + 10), (200, "sent".into()));
-
-    assert_eq!(
-        act(&s, "archive", &json!({"thread": "t1"}), &cookie, T + 15),
-        (200, "t1 archived".into())
-    );
-    let t1_uploads = c.state.with_file_name("orchestrator").join("t1/uploads");
-    let t2_uploads = c.state.with_file_name("orchestrator").join("t2/uploads");
-    assert!(t1_uploads.is_dir(), "fresh archive keeps uploads");
+    assert_first_upload_is_encoded_and_served(&s, &cookie, name, &png1);
+    assert_same_name_uploads_get_distinct_urls(&s, &cookie, name, &png1, &png2);
+    assert_steered_upload_is_served(&s, &c, &cookie, name, &png3);
+    assert_unqueue_removes_its_upload(&s, &c, &cookie, &png4);
+    assert_upload_names_cannot_traverse(&c, &png1);
+    let (t1_uploads, t2_uploads) = archive_t1_beside_active_t2(&s, &c, &cookie, &png1);
 
     c.now = T + 100 * 86_400;
     let (code, out) = run(&c, &Fake::default(), &["housekeep", "--only", "compact"]);

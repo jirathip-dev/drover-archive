@@ -55,6 +55,75 @@ fn body(res: &[u8]) -> (String, String) {
     (h.to_string(), b.to_string())
 }
 
+fn assert_designs_api_lists_newest_first(json_of: &dyn Fn(&str) -> Value, b: &str) {
+    let list = json_of("/api/v1/designs");
+    let f = &list["fleets"][0];
+    assert_eq!(f["sha"], json!(b));
+    let rows: Vec<(Value, Value, Value)> = (f["folders"].as_array().unwrap().iter())
+        .map(|x| (x["folder"].clone(), x["state"].clone(), x["renders"].clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (json!("13-dial"), json!("not tracked"), json!(1)),
+            (json!("12-meter"), json!("approved"), json!(3)),
+            (json!("unknown-old"), json!("not tracked"), json!(1)),
+        ],
+        "newest issue first, the unknown folder last: {list}"
+    );
+}
+
+fn assert_designs_screen_taps_into_each_folder(json_of: &dyn Fn(&str) -> Value) {
+    let screen = json_of("/screens/designs");
+    let row = by_id(&screen, "design-sendmeter-12-meter").unwrap_or_else(|| panic!("{screen}"));
+    assert_eq!(
+        row["tap"],
+        json!({"sheet": "/screens/designs/sendmeter/12?dir=12-meter"})
+    );
+    assert!(by_id(&screen, "design-sendmeter-unknown-old").is_some(), "{screen}");
+}
+
+fn assert_meter_shows_the_approved_renders(
+    get: &dyn Fn(&str) -> (String, String),
+    json_of: &dyn Fn(&str) -> Value,
+    a: &str,
+) {
+    let meter = json_of("/screens/designs/sendmeter/12?dir=12-meter");
+    let state = by_id(&meter, "design-state").unwrap_or_else(|| panic!("{meter}"));
+    assert!(state.to_string().contains("Approved"), "{state}");
+    let pngs = by_id(&meter, "png-list").unwrap_or_else(|| panic!("{meter}"));
+    let srcs: Vec<&str> = (pngs["items"].as_array().unwrap().iter())
+        .map(|i| i["src"].as_str().unwrap())
+        .collect();
+    let at = format!("/api/v1/design/sendmeter/12-meter/{a}");
+    assert_eq!(srcs, [format!("{at}/1440.png"), format!("{at}/390.png")], "{meter}");
+    assert_eq!(
+        get(srcs[0]).1,
+        "png-a-1440",
+        "the approved sha's bytes, not design's head"
+    );
+    assert!(
+        meter.to_string().contains("Decision: a dial"),
+        "the README beside them: {meter}"
+    );
+}
+
+fn assert_dial_shows_the_latest_unapproved(
+    get: &dyn Fn(&str) -> (String, String),
+    json_of: &dyn Fn(&str) -> Value,
+    b: &str,
+) {
+    let dial = json_of("/screens/designs/sendmeter/13?dir=13-dial");
+    let state = by_id(&dial, "design-state").unwrap_or_else(|| panic!("{dial}"));
+    assert!(state.to_string().contains("Not approved"), "{state}");
+    let renders = json_of("/api/v1/designs/sendmeter/13-dial");
+    assert_eq!(
+        (renders["sha"].clone(), renders["approved"].clone()),
+        (json!(b), json!(false))
+    );
+    assert_eq!(get(renders["files"][0]["src"].as_str().unwrap()).1, "dial");
+}
+
 #[test]
 fn the_designs_screen_lists_each_design_folder_and_its_detail_shows_the_approved_renders_or_the_latest_unapproved() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -80,57 +149,10 @@ fn the_designs_screen_lists_each_design_folder_and_its_detail_shows_the_approved
         get("/api/v1/designs/sendmeter/13-dial");
     }
 
-    let list = json_of("/api/v1/designs");
-    let f = &list["fleets"][0];
-    assert_eq!(f["sha"], json!(b));
-    let rows: Vec<(Value, Value, Value)> = (f["folders"].as_array().unwrap().iter())
-        .map(|x| (x["folder"].clone(), x["state"].clone(), x["renders"].clone()))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            (json!("13-dial"), json!("not tracked"), json!(1)),
-            (json!("12-meter"), json!("approved"), json!(3)),
-            (json!("unknown-old"), json!("not tracked"), json!(1)),
-        ],
-        "newest issue first, the unknown folder last: {list}"
-    );
-    let screen = json_of("/screens/designs");
-    let row = by_id(&screen, "design-sendmeter-12-meter").unwrap_or_else(|| panic!("{screen}"));
-    assert_eq!(
-        row["tap"],
-        json!({"sheet": "/screens/designs/sendmeter/12?dir=12-meter"})
-    );
-    assert!(by_id(&screen, "design-sendmeter-unknown-old").is_some(), "{screen}");
-
-    let meter = json_of("/screens/designs/sendmeter/12?dir=12-meter");
-    let state = by_id(&meter, "design-state").unwrap_or_else(|| panic!("{meter}"));
-    assert!(state.to_string().contains("Approved"), "{state}");
-    let pngs = by_id(&meter, "png-list").unwrap_or_else(|| panic!("{meter}"));
-    let srcs: Vec<&str> = (pngs["items"].as_array().unwrap().iter())
-        .map(|i| i["src"].as_str().unwrap())
-        .collect();
-    let at = format!("/api/v1/design/sendmeter/12-meter/{a}");
-    assert_eq!(srcs, [format!("{at}/1440.png"), format!("{at}/390.png")], "{meter}");
-    assert_eq!(
-        get(srcs[0]).1,
-        "png-a-1440",
-        "the approved sha's bytes, not design's head"
-    );
-    assert!(
-        meter.to_string().contains("Decision: a dial"),
-        "the README beside them: {meter}"
-    );
-
-    let dial = json_of("/screens/designs/sendmeter/13?dir=13-dial");
-    let state = by_id(&dial, "design-state").unwrap_or_else(|| panic!("{dial}"));
-    assert!(state.to_string().contains("Not approved"), "{state}");
-    let renders = json_of("/api/v1/designs/sendmeter/13-dial");
-    assert_eq!(
-        (renders["sha"].clone(), renders["approved"].clone()),
-        (json!(b), json!(false))
-    );
-    assert_eq!(get(renders["files"][0]["src"].as_str().unwrap()).1, "dial");
+    assert_designs_api_lists_newest_first(&json_of, &b);
+    assert_designs_screen_taps_into_each_folder(&json_of);
+    assert_meter_shows_the_approved_renders(&get, &json_of, &a);
+    assert_dial_shows_the_latest_unapproved(&get, &json_of, &b);
 }
 
 #[test]

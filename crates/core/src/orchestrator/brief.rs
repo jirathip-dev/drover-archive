@@ -78,8 +78,7 @@ fn standing(cfg: &Config) -> String {
     s
 }
 
-/// The fleets and machines of this setup, from fleet.toml only.
-pub fn setup_facts(cfg: &Config) -> String {
+pub(crate) fn setup_facts(cfg: &Config) -> String {
     let mut s = String::from("\n## This setup (from fleet.toml)\n\n");
     let mut on: Vec<&str> = vec![];
     for (name, f) in &cfg.fleet {

@@ -128,18 +128,15 @@ fn pause_kill_respects_grace_period_and_resume_cancellation() {
     assert!(read(&c.state).unwrap().iter().all(|e| e.kind != "pause-killed"));
 }
 
-#[test]
-fn pause_kill_snapshots_wip_closes_pane_and_preserves_state_and_worktree() {
-    let (c, sh, origin, local, wt12) = setup("pause-kill-snap", "");
+fn dirty_lane_and_two_clean_lanes(c: &drover::Ctx, sh: &FakeShed, local: &Path, wt12: &Path) {
     std::fs::write(wt12.join("committed.txt"), "local commit\n").unwrap();
-    g(&wt12, &["add", "committed.txt"]);
-    g(&wt12, &["commit", "-m", "unpushed work"]);
+    g(wt12, &["add", "committed.txt"]);
+    g(wt12, &["commit", "-m", "unpushed work"]);
     std::fs::write(wt12.join("dirty.txt"), "uncommitted change\n").unwrap();
-
     let wt14 = wt12.with_file_name("wt-14");
     let wt15 = wt12.with_file_name("wt-15");
-    add_worktree(&local, &wt14, "issue-14");
-    add_worktree(&local, &wt15, "issue-15");
+    add_worktree(local, &wt14, "issue-14");
+    add_worktree(local, &wt15, "issue-15");
     for (n, agent, status, wt) in [
         (14, "sendmeter-impl-14", "hibernated", &wt14),
         (15, "sendmeter-impl-15", "error", &wt15),
@@ -155,6 +152,37 @@ fn pause_kill_snapshots_wip_closes_pane_and_preserves_state_and_worktree() {
         append(&c.state, &Event::new(T - 120, "sendmeter", Some(n), "spawn", sp)).unwrap();
         sh.lane(agent, status, &wt.display().to_string());
     }
+}
+
+fn assert_recheck_quiet_then_resume_offers_supersede(c: &drover::Ctx, r: &GitAndFake) {
+    let (code, out) = run(&at(c, T + 1800), r, &["housekeep", "--only", "check"]);
+    assert_eq!(code, 0, "{out}");
+    let evs = read(&c.state).unwrap();
+    assert_eq!(evs.iter().filter(|e| e.kind == "pause-killed").count(), 3);
+    assert!(
+        evs.iter().all(|e| e.kind != "lane-dead"),
+        "no spurious lane-dead after pause kill"
+    );
+    let (code, out) = run(&at(c, T + 1900), r, &["resume", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let evs = read(&c.state).unwrap();
+    let rows = drover::waiting::scan(&at(c, T + 1900), &cfg, r, &evs, &[], false, None);
+    let (_, row12) = rows
+        .iter()
+        .find(|(_, w)| w.issue == 12)
+        .expect("issue 12 waiting after resume");
+    assert_eq!(
+        row12.next_cmd.as_deref(),
+        Some("drover spawn sendmeter 12 impl --supersede"),
+        "{row12:?}"
+    );
+}
+
+#[test]
+fn pause_kill_snapshots_wip_closes_pane_and_preserves_state_and_worktree() {
+    let (c, sh, origin, local, wt12) = setup("pause-kill-snap", "");
+    dirty_lane_and_two_clean_lanes(&c, &sh, &local, &wt12);
 
     let r = runner();
     let (code, out) = run(&at(&c, T), &r, &["pause", "sendmeter"]);
@@ -199,29 +227,7 @@ fn pause_kill_snapshots_wip_closes_pane_and_preserves_state_and_worktree() {
     assert_eq!(st.lane.as_deref(), Some(LANE));
     assert_eq!(st.branch.as_deref(), Some("issue-12"));
 
-    let (code, out) = run(&at(&c, T + 1800), &r, &["housekeep", "--only", "check"]);
-    assert_eq!(code, 0, "{out}");
-    let evs = read(&c.state).unwrap();
-    assert_eq!(evs.iter().filter(|e| e.kind == "pause-killed").count(), 3);
-    assert!(
-        evs.iter().all(|e| e.kind != "lane-dead"),
-        "no spurious lane-dead after pause kill"
-    );
-
-    let (code, out) = run(&at(&c, T + 1900), &r, &["resume", "sendmeter"]);
-    assert_eq!(code, 0, "{out}");
-    let cfg = drover::config::Config::load(&c.config).unwrap();
-    let evs = read(&c.state).unwrap();
-    let rows = drover::waiting::scan(&at(&c, T + 1900), &cfg, &r, &evs, &[], false, None);
-    let (_, row12) = rows
-        .iter()
-        .find(|(_, w)| w.issue == 12)
-        .expect("issue 12 waiting after resume");
-    assert_eq!(
-        row12.next_cmd.as_deref(),
-        Some("drover spawn sendmeter 12 impl --supersede"),
-        "{row12:?}"
-    );
+    assert_recheck_quiet_then_resume_offers_supersede(&c, &r);
 }
 
 #[test]

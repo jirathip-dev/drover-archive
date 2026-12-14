@@ -707,7 +707,7 @@ fn stop(r: &dyn Runner, events: &[Event], id: &str) {
     }
 }
 
-pub fn has_queued(events: &[Event]) -> bool {
+pub(crate) fn has_queued(events: &[Event]) -> bool {
     if !crate::events::has_any_kind(events, &["thread-queue"]) {
         return false;
     }

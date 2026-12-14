@@ -1,12 +1,8 @@
 crates/core/src/acp/probe.rs: pub fn retest: no other crate names it
 crates/core/src/acp/start.rs: pub fn acp_cmd: no other crate names it
-crates/core/src/action.rs: pub fn begin: no other crate names it
 crates/core/src/baseline.rs: pub fn grafts: no other crate names it
-crates/core/src/breaker.rs: pub const CANARY: no other crate names it
-crates/core/src/breaker.rs: pub const CANARY_OUT: no other crate names it
 crates/core/src/breaker.rs: pub fn dead_tags: no other crate names it
 crates/core/src/breaker.rs: pub fn wave_alert: no other crate names it
-crates/core/src/breaker.rs: pub fn wave_of: no other crate names it
 crates/core/src/breaker.rs: pub fn waves: no other crate names it
 crates/core/src/check.rs: pub fn kept_row: no other crate names it
 crates/core/src/check.rs: pub fn live_lanes: no other crate names it
@@ -14,7 +10,6 @@ crates/core/src/check.rs: pub fn measure: no other crate names it
 crates/core/src/check.rs: pub fn recount: no other crate names it
 crates/core/src/check.rs: pub fn save_lane: no other crate names it
 crates/core/src/check.rs: pub fn save_wip: no other crate names it
-crates/core/src/check.rs: pub fn scheduled: no other crate names it
 crates/core/src/check.rs: pub fn secrets_files: no other crate names it
 crates/core/src/check.rs: pub fn stop_rounds: no other crate names it
 crates/core/src/check.rs: pub fn strays: no other crate names it
@@ -22,10 +17,8 @@ crates/core/src/check.rs: pub fn trim_builds: no other crate names it
 crates/core/src/check.rs: pub fn unhog: no other crate names it
 crates/core/src/check.rs: pub fn worktree_gb: no other crate names it
 crates/core/src/check.rs: pub fn worktree_why: no other crate names it
-crates/core/src/check/sweep.rs: pub fn drop_scratch: no other crate names it
 crates/core/src/cli.rs: pub fn write_stderr: no other crate names it
 crates/core/src/clock.rs: pub fn end_in: no other crate names it
-crates/core/src/clock.rs: pub fn nanos: no other crate names it
 crates/core/src/clone.rs: pub fn fetch_branches: no other crate names it
 crates/core/src/clone.rs: pub fn refspec: no other crate names it
 crates/core/src/config.rs: pub const NO_RUNTIME: no other crate names it
@@ -40,7 +33,6 @@ crates/core/src/config.rs: pub fn set_value: no other crate names it
 crates/core/src/config.rs: pub fn show_md: no other crate names it
 crates/core/src/config.rs: pub fn start_max: no other crate names it
 crates/core/src/config.rs: pub fn start_release: no other crate names it
-crates/core/src/config.rs: pub fn write_atomic: no other crate names it
 crates/core/src/db.rs: pub fn archive_events: no other crate names it
 crates/core/src/db.rs: pub fn rename_fleet: no other crate names it
 crates/core/src/db.rs: pub fn store_now: no other crate names it
@@ -61,16 +53,6 @@ crates/core/src/events.rs: pub fn issue_log: no other crate names it
 crates/core/src/events.rs: pub fn of_agent: no other crate names it
 crates/core/src/events.rs: pub fn status_line: no other crate names it
 crates/core/src/events.rs: pub fn with_states: no other crate names it
-crates/core/src/gate.rs: pub const BLOCKING: no other crate names it
-crates/core/src/gate.rs: pub const NO_REVIEW_FIXES: no other crate names it
-crates/core/src/gate.rs: pub fn branch_of: no other crate names it
-crates/core/src/gate.rs: pub fn issue_state: no other crate names it
-crates/core/src/gate.rs: pub fn merge_message: no other crate names it
-crates/core/src/gate.rs: pub fn past_extend: no other crate names it
-crates/core/src/gate.rs: pub fn ready_draft: no other crate names it
-crates/core/src/gate.rs: pub fn repro_verify: no other crate names it
-crates/core/src/gate.rs: pub fn unfit: no other crate names it
-crates/core/src/gate.rs: pub fn unlogged_merge: no other crate names it
 crates/core/src/gh.rs: pub const PR_FIELDS: no other crate names it
 crates/core/src/gh.rs: pub const PR_TTL: no other crate names it
 crates/core/src/gh.rs: pub fn check_name: no other crate names it
@@ -92,14 +74,12 @@ crates/core/src/hook.rs: pub fn group_of: no other crate names it
 crates/core/src/hook.rs: pub fn issue_filed: no other crate names it
 crates/core/src/hook.rs: pub fn lane_rules: no other crate names it
 crates/core/src/hook.rs: pub fn pre_call: no other crate names it
-crates/core/src/hook.rs: pub fn rules_stale: no other crate names it
 crates/core/src/host.rs: pub fn cwds: no other crate names it
 crates/core/src/host.rs: pub fn disk_low: no other crate names it
 crates/core/src/host.rs: pub fn etime_secs: no other crate names it
 crates/core/src/host.rs: pub fn jam_line: no other crate names it
 crates/core/src/host.rs: pub fn lane_cpu: no other crate names it
 crates/core/src/host.rs: pub fn reap_built: no other crate names it
-crates/core/src/hosts.rs: pub const OFFLINE: no other crate names it
 crates/core/src/hosts.rs: pub const WEBKIT: no other crate names it
 crates/core/src/hosts.rs: pub fn disk_low: no other crate names it
 crates/core/src/hosts.rs: pub fn disk_low_now: no other crate names it
@@ -115,27 +95,21 @@ crates/core/src/hosts.rs: pub fn write_private: no other crate names it
 crates/core/src/hygiene.rs: pub const NAMES_ENV: no other crate names it
 crates/core/src/hygiene.rs: pub const NAMES_SECRET: no other crate names it
 crates/core/src/hygiene.rs: pub fn gh_text: no other crate names it
-crates/core/src/land.rs: pub fn based: no other crate names it
 crates/core/src/lanes.rs: pub const PREFIXES: no other crate names it
 crates/core/src/lanes.rs: pub const SECTIONS: no other crate names it
 crates/core/src/lanes.rs: pub fn redact: no other crate names it
-crates/core/src/lesson.rs: pub const PROSE_ONLY: no other crate names it
 crates/core/src/lesson.rs: pub fn is_lesson: no other crate names it
-crates/core/src/lesson.rs: pub fn prose_only: no other crate names it
 crates/core/src/lib.rs: pub fn answer_typed: no other crate names it
 crates/core/src/lib.rs: pub fn orchestrator_extend: no other crate names it
 crates/core/src/limit.rs: pub const CONTINUE: no other crate names it
 crates/core/src/link/view.rs: pub fn last_word: no other crate names it
 crates/core/src/orchestrator.rs: pub fn account_moved: no other crate names it
 crates/core/src/orchestrator.rs: pub fn actor: no other crate names it
-crates/core/src/orchestrator.rs: pub fn fleet_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn id_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn is_id: no other crate names it
 crates/core/src/orchestrator.rs: pub fn is_role: no other crate names it
 crates/core/src/orchestrator.rs: pub fn name_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn silence: no other crate names it
-crates/core/src/orchestrator/chat.rs: pub fn seat: no other crate names it
-crates/core/src/outbox.rs: pub const ACKED: no other crate names it
 crates/core/src/pending.rs: pub const BACK_SECS: no other crate names it
 crates/core/src/pending.rs: pub fn requeue_waiting: no other crate names it
 crates/core/src/pipeline.rs: pub fn is_check: no other crate names it
@@ -144,7 +118,6 @@ crates/core/src/promise.rs: pub fn open_missed: no other crate names it
 crates/core/src/promise.rs: pub fn promise_secs: no other crate names it
 crates/core/src/promise.rs: pub fn reviews_ahead: no other crate names it
 crates/core/src/promise.rs: pub fn strip_catch_up: no other crate names it
-crates/core/src/propose.rs: pub fn open_rollout: no other crate names it
 crates/core/src/propose.rs: pub fn rollout_rows: no other crate names it
 crates/core/src/propose.rs: pub fn rollouts: no other crate names it
 crates/core/src/providers/claude.rs: pub const LOCAL_DIR: no other crate names it
@@ -160,14 +133,11 @@ crates/core/src/providers/mod.rs: pub fn hook_program: no other crate names it
 crates/core/src/providers/mod.rs: pub fn of_agent: no other crate names it
 crates/core/src/providers/mod.rs: pub fn runs_this: no other crate names it
 crates/core/src/queue.rs: pub const WIDTH: no other crate names it
-crates/core/src/queue.rs: pub fn by_fleet: no other crate names it
 crates/core/src/queue.rs: pub fn fleets_use: no other crate names it
 crates/core/src/queue.rs: pub fn flight_full: no other crate names it
 crates/core/src/queue.rs: pub fn ls_json: no other crate names it
 crates/core/src/queue.rs: pub fn needs_of: no other crate names it
-crates/core/src/queue.rs: pub fn nums: no other crate names it
 crates/core/src/queue.rs: pub fn occupies: no other crate names it
-crates/core/src/queue.rs: pub fn serials: no other crate names it
 crates/core/src/release.rs: pub fn install_lines: no other crate names it
 crates/core/src/release.rs: pub fn sha_of: no other crate names it
 crates/core/src/release.rs: pub fn stage_line: no other crate names it
@@ -182,7 +152,6 @@ crates/core/src/secret.rs: pub fn secrets_left: no other crate names it
 crates/core/src/session/mod.rs: pub fn in_dir: no other crate names it
 crates/core/src/session/mod.rs: pub fn in_dir: no other crate names it #2
 crates/core/src/session/mod.rs: pub fn resumable: no other crate names it
-crates/core/src/session/mod.rs: pub fn signed_out: no other crate names it
 crates/core/src/session/mod.rs: pub fn word_of: no other crate names it
 crates/core/src/session/pulse.rs: pub fn hear: no other crate names it
 crates/core/src/session/transcript.rs: pub fn last_line: no other crate names it
@@ -210,18 +179,13 @@ crates/core/src/starts.rs: pub fn every_full: no other crate names it
 crates/core/src/starts.rs: pub fn held_now: no other crate names it
 crates/core/src/status.rs: pub const REVIEW: no other crate names it
 crates/core/src/term.rs: pub const CONFIRM_SECS: no other crate names it
-crates/core/src/term.rs: pub fn keys_argv: no other crate names it
 crates/core/src/term.rs: pub fn kick_acp: no other crate names it
-crates/core/src/term.rs: pub fn prompt_argv: no other crate names it
-crates/core/src/term.rs: pub fn run_params: no other crate names it
-crates/core/src/term.rs: pub fn send_text_argv: no other crate names it
 crates/core/src/thread/route.rs: pub fn routed_to: no other crate names it
 crates/core/src/thread/route.rs: pub fn to_owner: no other crate names it
 crates/core/src/timer.rs: pub const FAST: no other crate names it
 crates/core/src/timer.rs: pub const HOUSEKEEP: no other crate names it
 crates/core/src/timer.rs: pub const MORE: no other crate names it
 crates/core/src/timer.rs: pub fn has_job: no other crate names it
-crates/core/src/timer.rs: pub fn rebootstrap: no other crate names it
 crates/core/src/timer.rs: pub fn refused_jobs: no other crate names it
 crates/core/src/timer.rs: pub fn restart_cmd: no other crate names it
 crates/core/src/timer.rs: pub fn stuck_secs: no other crate names it
@@ -231,7 +195,6 @@ crates/core/src/triage.rs: pub const FOLDED: no other crate names it
 crates/core/src/triage.rs: pub fn flag_orphans: no other crate names it
 crates/core/src/triage.rs: pub fn fold_spec: no other crate names it
 crates/core/src/update.rs: pub fn paused_line: no other crate names it
-crates/core/src/usage.rs: pub fn statusline: no other crate names it
 crates/core/src/waiting.rs: pub const LESSON_CLOSE: no other crate names it
 crates/core/src/waiting.rs: pub const LESSON_PROMPT: no other crate names it
 crates/core/src/waiting.rs: pub const NO_PUSH: no other crate names it
@@ -244,9 +207,7 @@ crates/core/src/waiting.rs: pub const TURN_NUDGE: no other crate names it
 crates/core/src/waiting.rs: pub fn fix_done: no other crate names it
 crates/core/src/waiting.rs: pub fn reviewed_head: no other crate names it
 crates/core/src/waiting.rs: pub fn scan_where: no other crate names it
-crates/server/src/handover.rs: pub fn watch_mem: no other crate names it
-crates/cli/src/serve.rs: pub fn respond: only tests name it
-crates/cli/src/serve.rs: pub fn serve_on: only tests name it
+crates/serve/src/lib.rs: pub fn serve_on: only tests name it
 crates/api/src/serve/chat.rs: pub fn files_of: no other crate names it
 crates/api/src/serve/chat.rs: pub fn list_screen: no other crate names it
 crates/api/src/serve/chat.rs: pub fn new_screen: no other crate names it

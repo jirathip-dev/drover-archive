@@ -101,12 +101,8 @@ fn step(name: &str, run: &str) -> drover::pipelines::spec::Step {
     serde_json::from_value(json!({"name": name, "run": run})).unwrap()
 }
 
-#[test]
-fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_draw_without_controls() {
-    let c = local("ops-pipes");
-    let f = Fake::default();
-    let head = "a".repeat(40);
-    let q = runs::queue(&c, "sendmeter", "deploy", ("merge", &head, "staging"), ("", "chain")).unwrap();
+fn seed_runs(c: &drover::Ctx, head: &str) -> (u64, u64) {
+    let q = runs::queue(c, "sendmeter", "deploy", ("merge", head, "staging"), ("", "chain")).unwrap();
     let runs::Queued::New(id) = q else { panic!("{q:?}") };
     let dir = c.state.with_file_name("run-files");
     let (log, kept) = (dir.join("build.log"), dir.join("build-kept"));
@@ -121,23 +117,25 @@ fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_dra
             dir.join("smoke-kept"),
         ),
     ];
-    assert!(runs::resolve(&c, (id, "spec", "chain"), &parts).unwrap());
-    assert!(runs::claim(&c, id, "host_a").unwrap());
-    let r = runs::get(&c, id).unwrap().unwrap();
-    assert!(runs::step(&c, &r, 0, "success", Some(0)).unwrap());
-    assert!(runs::wait(&c, &r, ("host_a", r.pid), 1, "c41").unwrap());
-    let check = runs::queue(&c, "sendmeter", "check", ("merge", &head, "staging"), ("", "set")).unwrap();
+    assert!(runs::resolve(c, (id, "spec", "chain"), &parts).unwrap());
+    assert!(runs::claim(c, id, "host_a").unwrap());
+    let r = runs::get(c, id).unwrap().unwrap();
+    assert!(runs::step(c, &r, 0, "success", Some(0)).unwrap());
+    assert!(runs::wait(c, &r, ("host_a", r.pid), 1, "c41").unwrap());
+    let check = runs::queue(c, "sendmeter", "check", ("merge", head, "staging"), ("", "set")).unwrap();
     let runs::Queued::New(check) = check else {
         panic!("{check:?}")
     };
-    assert!(runs::end(&c, check, "error", "no file").unwrap());
+    assert!(runs::end(c, check, "error", "no file").unwrap());
+    (id, check)
+}
 
-    let s = Server::new(&c, &f, Some(ADDR.into())).deferring();
-    let pipes = settled(&s, "/api/v1/ops/sendmeter/pipelines");
-    assert_eq!(pipes, cli(&c, &f, &["pipeline", "ls", "sendmeter", "--json"]));
+fn assert_pipeline_api(s: &Server, c: &drover::Ctx, f: &Fake, (id, check): (u64, u64)) {
+    let pipes = settled(s, "/api/v1/ops/sendmeter/pipelines");
+    assert_eq!(pipes, cli(c, f, &["pipeline", "ls", "sendmeter", "--json"]));
     assert_eq!(pipes["pipelines"][0]["pipeline"], "check", "{pipes}");
-    let all = get(&s, "/api/v1/ops/sendmeter/runs");
-    assert_eq!(all, cli(&c, &f, &["pipeline", "runs", "sendmeter", "--json"]));
+    let all = get(s, "/api/v1/ops/sendmeter/runs");
+    assert_eq!(all, cli(c, f, &["pipeline", "runs", "sendmeter", "--json"]));
     let ids: Vec<u64> = all
         .as_array()
         .unwrap()
@@ -146,16 +144,16 @@ fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_dra
         .collect();
     assert_eq!(ids, [check, id], "newest first");
     assert_eq!(
-        get(&s, "/api/v1/ops/sendmeter/runs?pipeline=deploy"),
-        cli(&c, &f, &["pipeline", "runs", "sendmeter", "deploy", "--json"])
+        get(s, "/api/v1/ops/sendmeter/runs?pipeline=deploy"),
+        cli(c, f, &["pipeline", "runs", "sendmeter", "deploy", "--json"])
     );
-    let one = get(&s, &format!("/api/v1/ops/sendmeter/runs/{id}"));
-    let shown = cli(&c, &f, &["pipeline", "show", "sendmeter", &id.to_string(), "--json"]);
+    let one = get(s, &format!("/api/v1/ops/sendmeter/runs/{id}"));
+    let shown = cli(c, f, &["pipeline", "show", "sendmeter", &id.to_string(), "--json"]);
     assert_eq!(one, shown);
     assert_eq!(one["steps"][0]["tail"], "Compiling storefront\nwrote dist/");
     assert_eq!(one["steps"][1]["card"], "c41");
     let (code, v) = res(
-        &s,
+        s,
         &format!("GET /api/v1/ops/sendmeter/runs/999 HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"),
     );
     assert_eq!(
@@ -163,8 +161,10 @@ fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_dra
         (409, Some("NO_SUCH_RUN")),
         "the CLI's refusal: {v}"
     );
+}
 
-    let ops = get(&s, "/screens/ops?fleet=sendmeter");
+fn assert_ops_pipeline_rows(s: &Server, (id, check): (u64, u64)) {
+    let ops = get(s, "/screens/ops?fleet=sendmeter");
     drawn(&ops);
     only_reads(&ops);
     let row = by_id(&ops, "p-check").unwrap();
@@ -173,11 +173,13 @@ fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_dra
     let run_row = by_id(&ops, &format!("r{id}")).unwrap();
     assert_eq!(run_row["badge"]["text"], "waiting-approval");
     assert_eq!(run_row["tap"]["sheet"], format!("/screens/ops/sendmeter/run/{id}"));
-    let sheet = get(&s, "/screens/ops/sendmeter/runs?pipeline=deploy");
+    let sheet = get(s, "/screens/ops/sendmeter/runs?pipeline=deploy");
     drawn(&sheet);
     assert!(by_id(&sheet, &format!("r{id}")).is_some() && by_id(&sheet, &format!("r{check}")).is_none());
+}
 
-    let run = get(&s, &format!("/screens/ops/sendmeter/run/{id}"));
+fn assert_run_screen(s: &Server, id: u64) {
+    let run = get(s, &format!("/screens/ops/sendmeter/run/{id}"));
     drawn(&run);
     only_reads(&run);
     assert_eq!(by_id(&run, "s0").unwrap()["subtitle"], "exit 0 · just build");
@@ -196,23 +198,24 @@ fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_dra
     let file = by_id(&run, "k0-0").unwrap();
     assert_eq!(file["title"], "dist/manifest.json");
     let at = file["tap"]["url"].as_str().unwrap();
-    let (code, _) = res(&s, &format!("GET {at} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"));
+    let (code, _) = res(s, &format!("GET {at} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"));
     assert_eq!(code, 200, "{at} opens the kept file");
 }
 
 #[test]
-fn ops_jobs_are_drover_jobs_list_and_run_now_is_the_cli_run_owner_only_and_logged_via_web() {
-    let c = ctx(&tmpdir("ops-jobs"), CONFIG);
+fn ops_pipelines_runs_and_a_runs_steps_through_v1_are_the_cli_verbs_json_and_draw_without_controls() {
+    let c = local("ops-pipes");
     let f = Fake::default();
-    let filed = json!({"job": "deps", "title": "deps: sendmeter 1970-01"});
-    append(
-        &c.state,
-        &Event::new(T - 400, "sendmeter", Some(71), "job-filed", filed),
-    )
-    .unwrap();
-    let s = Server::new(&c, &f, Some(ADDR.into()));
-    let jobs = get(&s, "/api/v1/ops/sendmeter/jobs");
-    let (code, listed) = run(&c, &f, &["job", "sendmeter"]);
+    let ids = seed_runs(&c, &"a".repeat(40));
+    let s = Server::new(&c, &f, Some(ADDR.into())).deferring();
+    assert_pipeline_api(&s, &c, &f, ids);
+    assert_ops_pipeline_rows(&s, ids);
+    assert_run_screen(&s, ids.0);
+}
+
+fn assert_jobs_listed(s: &Server, c: &drover::Ctx, f: &Fake) {
+    let jobs = get(s, "/api/v1/ops/sendmeter/jobs");
+    let (code, listed) = run(c, f, &["job", "sendmeter"]);
     assert_eq!(code, 0, "{listed}");
     let names: Vec<&str> = listed.lines().map(|l| l.split_whitespace().next().unwrap()).collect();
     let got: Vec<&str> = jobs
@@ -226,39 +229,46 @@ fn ops_jobs_are_drover_jobs_list_and_run_now_is_the_cli_run_owner_only_and_logge
     assert_eq!(deps["open"], 71);
     let line = listed.lines().find(|l| l.starts_with("deps ")).unwrap();
     assert!(line.ends_with("open #71"), "{line}");
+}
 
-    let plain = get(&s, "/screens/ops?fleet=sendmeter");
+fn paired_job_row(s: &Server, c: &drover::Ctx) -> (String, Value) {
+    let plain = get(s, "/screens/ops?fleet=sendmeter");
     assert!(
         by_id(&plain, "job-deps").unwrap().get("button").is_none(),
         "not on an unpaired device"
     );
-    let ck = pair(&s, &c, "phone", T);
-    let ops = get_as(&s, &ck, "/screens/ops?fleet=sendmeter");
+    let ck = pair(s, c, "phone", T);
+    let ops = get_as(s, &ck, "/screens/ops?fleet=sendmeter");
     drawn(&ops);
     only_reads(&ops);
-    let row = by_id(&ops, "job-deps").unwrap();
+    let row = by_id(&ops, "job-deps").unwrap().clone();
     assert_eq!(row["value"], "open #71");
     assert_eq!(row["button"]["action"], "job-run");
     assert_eq!(row["button"]["values"], json!({"fleet": "sendmeter", "job": "deps"}));
+    (ck, row)
+}
 
-    let mtime = get(&s, "/api/v1/state")["mtime"].clone();
+fn run_job_twice(s: &Server, c: &drover::Ctx, f: &Fake, ck: &str, row: &Value, mtime: &Value) {
     let body = json!({"fleet": "sendmeter", "job": "deps", "mtime": mtime});
-    let (code, v) = post(&s, "/api/v1/job-run", "", &body);
+    let (code, v) = post(s, "/api/v1/job-run", "", &body);
     assert_eq!((code, v["code"].as_str()), (401, Some("UNPAIRED")), "owner only: {v}");
-    let (code, v) = post(&s, "/api/v1/job-run", &ck, &body);
+    let (code, v) = post(s, "/api/v1/job-run", ck, &body);
     assert_eq!(code, 200, "{v}");
-    let (_, said) = run(&c, &f, &["job", "sendmeter", "deps"]);
+    let (_, said) = run(c, f, &["job", "sendmeter", "deps"]);
     assert_eq!(said, "sendmeter deps: its issue #71 is open\n");
     assert_eq!(v["message"], said.trim_end(), "the CLI's line");
     let (code, v) = act(
-        &s,
-        &ck,
+        s,
+        ck,
         "desk-ops-sendmeter",
         ("job-deps", "job-run"),
         &row["button"]["values"],
     );
     assert_eq!(code, 200, "{v}");
     assert_eq!(v["toast"], said.trim_end());
+}
+
+fn assert_job_runs_logged(c: &drover::Ctx) {
     let log = read(&c.state).unwrap();
     let runs: Vec<&Event> = log.iter().filter(|e| e.kind == "job-run").collect();
     assert_eq!(runs.len(), 2, "one each: {runs:?}");
@@ -271,19 +281,40 @@ fn ops_jobs_are_drover_jobs_list_and_run_now_is_the_cli_run_owner_only_and_logge
         "the screen's device: {:?}",
         runs[1]
     );
+}
 
-    let (code, _) = run(&c, &f, &["job", "sendmeter", "nope"]);
+fn assert_job_run_refusals(s: &Server, c: &drover::Ctx, f: &Fake, ck: &str, mtime: &Value) {
+    let (code, _) = run(c, f, &["job", "sendmeter", "nope"]);
     assert_eq!(code, 1, "the CLI fails it");
     let body = json!({"fleet": "sendmeter", "job": "nope", "mtime": mtime});
-    let (code, v) = post(&s, "/api/v1/job-run", &ck, &body);
+    let (code, v) = post(s, "/api/v1/job-run", ck, &body);
     assert_eq!(code, 400, "{v}");
     assert_eq!(
         v["message"],
         "sendmeter has no job nope: `drover job sendmeter` lists them"
     );
     let stale = json!({"fleet": "sendmeter", "job": "deps", "mtime": "0"});
-    let (code, v) = post(&s, "/api/v1/job-run", &ck, &stale);
+    let (code, v) = post(s, "/api/v1/job-run", ck, &stale);
     assert_eq!((code, v["code"].as_str()), (409, Some("STALE")), "a refusal: {v}");
+}
+
+#[test]
+fn ops_jobs_are_drover_jobs_list_and_run_now_is_the_cli_run_owner_only_and_logged_via_web() {
+    let c = ctx(&tmpdir("ops-jobs"), CONFIG);
+    let f = Fake::default();
+    let filed = json!({"job": "deps", "title": "deps: sendmeter 1970-01"});
+    append(
+        &c.state,
+        &Event::new(T - 400, "sendmeter", Some(71), "job-filed", filed),
+    )
+    .unwrap();
+    let s = Server::new(&c, &f, Some(ADDR.into()));
+    assert_jobs_listed(&s, &c, &f);
+    let (ck, row) = paired_job_row(&s, &c);
+    let mtime = get(&s, "/api/v1/state")["mtime"].clone();
+    run_job_twice(&s, &c, &f, &ck, &row, &mtime);
+    assert_job_runs_logged(&c);
+    assert_job_run_refusals(&s, &c, &f, &ck, &mtime);
 }
 
 #[test]
@@ -332,23 +363,12 @@ fn ops_follow_ups_are_the_digests_open_lines_grouped_by_category_each_linking_it
     );
 }
 
-#[test]
-fn the_search_box_finds_a_decision_a_thread_message_and_an_issue_through_v1_each_opening_its_source() {
-    let cfg = CONFIG.replacen(
-        "repo = \"jirathip-dev/sendmeter\"",
-        "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 100",
-        1,
-    );
-    let c = ctx(&tmpdir("ops-search"), &cfg);
-    let f = Fake::default();
+fn seed_search(c: &drover::Ctx, f: &Fake) {
     let ask = ["ask", "sendmeter", "-", "Which store for drafts?", "--option", "sqlite"];
-    assert_eq!(run(&c, &f, &ask).0, 0);
-    assert_eq!(run(&c, &f, &["answer", "sendmeter", "q1", "the lavender table"]).0, 0);
-    assert_eq!(run(&c, &f, &["thread", "new", "sendmeter", "Look"]).1, "t1\n");
-    assert_eq!(
-        run(&c, &f, &["thread", "reply", "t1", "a lavender migration waits"]).0,
-        0
-    );
+    assert_eq!(run(c, f, &ask).0, 0);
+    assert_eq!(run(c, f, &["answer", "sendmeter", "q1", "the lavender table"]).0, 0);
+    assert_eq!(run(c, f, &["thread", "new", "sendmeter", "Look"]).1, "t1\n");
+    assert_eq!(run(c, f, &["thread", "reply", "t1", "a lavender migration waits"]).0, 0);
     let body = c.state.with_file_name("body.md");
     std::fs::write(&body, "Paint it lavender.").unwrap();
     let new = [
@@ -360,17 +380,18 @@ fn the_search_box_finds_a_decision_a_thread_message_and_an_issue_through_v1_each
         "--body-file",
         body.to_str().unwrap(),
     ];
-    assert_eq!(run(&c, &f, &new).0, 0);
+    assert_eq!(run(c, f, &new).0, 0);
+}
 
-    let s = Server::new(&c, &f, Some(ADDR.into()));
+fn assert_search_api(s: &Server, c: &drover::Ctx, f: &Fake) -> String {
     let (code, _) = res(
-        &s,
+        s,
         &format!("GET /api/v1/search?q=lavender HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"),
     );
     assert_eq!(code, 401, "a paired device's");
-    let ck = pair(&s, &c, "phone", T);
-    let hits = get_as(&s, &ck, "/api/v1/search?q=lavender");
-    assert_eq!(hits, cli(&c, &f, &["search", "lavender", "--json"]));
+    let ck = pair(s, c, "phone", T);
+    let hits = get_as(s, &ck, "/api/v1/search?q=lavender");
+    assert_eq!(hits, cli(c, f, &["search", "lavender", "--json"]));
     let mut kinds: Vec<&str> = hits
         .as_array()
         .unwrap()
@@ -380,11 +401,14 @@ fn the_search_box_finds_a_decision_a_thread_message_and_an_issue_through_v1_each
     kinds.sort_unstable();
     assert_eq!(kinds, ["decision", "issue", "thread"], "{hits}");
     assert_eq!(
-        get_as(&s, &ck, "/api/v1/search?q=lavender&kind=issue"),
-        cli(&c, &f, &["search", "lavender", "--kind", "issue", "--json"])
+        get_as(s, &ck, "/api/v1/search?q=lavender&kind=issue"),
+        cli(c, f, &["search", "lavender", "--kind", "issue", "--json"])
     );
+    ck
+}
 
-    let ops = get_as(&s, &ck, "/screens/ops");
+fn search_screen(s: &Server, ck: &str) -> Value {
+    let ops = get_as(s, ck, "/screens/ops");
     let ids: Vec<&str> = ops["blocks"]
         .as_array()
         .unwrap()
@@ -397,12 +421,16 @@ fn the_search_box_finds_a_decision_a_thread_message_and_an_issue_through_v1_each
         "the box tops the tab, under the snapshot line"
     );
     let values = json!({"q": "lavender", "kind": "any", "fleet": "every fleet", "since": "last 30 days"});
-    let (code, v) = act(&s, &ck, "desk-ops-sendmeter", ("search", "search"), &values);
+    let (code, v) = act(s, ck, "desk-ops-sendmeter", ("search", "search"), &values);
     assert_eq!(code, 200, "{v}");
     let screen = v["ops"][0]["screen"].clone();
     drawn(&screen);
     assert_eq!(by_id(&screen, "hits").unwrap()["header"], "3 results");
-    let rows = by_id(&screen, "hit-list").unwrap()["rows"].as_array().unwrap().clone();
+    screen
+}
+
+fn assert_hits_open_sources(s: &Server, ck: &str, screen: &Value) {
+    let rows = by_id(screen, "hit-list").unwrap()["rows"].as_array().unwrap().clone();
     let tap = |kind: &str| {
         let r = rows.iter().find(|r| r["badge"]["text"] == kind).unwrap();
         r["tap"].clone()
@@ -411,11 +439,27 @@ fn the_search_box_finds_a_decision_a_thread_message_and_an_issue_through_v1_each
     assert_eq!(tap("issue"), json!({"sheet": "/screens/issues/sendmeter/100"}));
     let ask = tap("decision")["sheet"].as_str().unwrap().to_string();
     assert!(ask.starts_with("/screens/ask?seq="), "{ask}");
-    assert!(get_as(&s, &ck, &ask).to_string().contains("Which store for drafts?"));
-    assert!(get_as(&s, &ck, "/screens/issues/sendmeter/100")
+    assert!(get_as(s, ck, &ask).to_string().contains("Which store for drafts?"));
+    assert!(get_as(s, ck, "/screens/issues/sendmeter/100")
         .to_string()
         .contains("Colour"));
-    assert!(get_as(&s, &ck, "/screens/threads/t1")
+    assert!(get_as(s, ck, "/screens/threads/t1")
         .to_string()
         .contains("lavender migration"));
+}
+
+#[test]
+fn the_search_box_finds_a_decision_a_thread_message_and_an_issue_through_v1_each_opening_its_source() {
+    let cfg = CONFIG.replacen(
+        "repo = \"jirathip-dev/sendmeter\"",
+        "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 100",
+        1,
+    );
+    let c = ctx(&tmpdir("ops-search"), &cfg);
+    let f = Fake::default();
+    seed_search(&c, &f);
+    let s = Server::new(&c, &f, Some(ADDR.into()));
+    let ck = assert_search_api(&s, &c, &f);
+    let screen = search_screen(&s, &ck);
+    assert_hits_open_sources(&s, &ck, &screen);
 }

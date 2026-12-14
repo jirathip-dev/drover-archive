@@ -92,8 +92,7 @@ pub enum Due {
     Later(Record),
 }
 
-/// The kinds that only say a pass or a kick ran, or what its flow table saw: never a change.
-pub const OWN: [&str; 8] = [
+pub(crate) const OWN: [&str; 8] = [
     "drive-pass",
     "kick",
     "kick-in-flight",

@@ -157,6 +157,63 @@ fn stuck_compares_failing_test_names_not_just_the_part() {
     assert_eq!(why, "CI red at the same check `gates` for 2 fix rounds");
 }
 
+fn flaky_body(test: &str) -> String {
+    format!(
+        "if [ \"${{DROVER_ONLY_TESTS:-}}\" = \"{test}\" ]; then\n\
+           echo \"test {test} ... ok\"\n\
+           exit 0\n\
+         fi\n\
+         echo \"test {test} ... FAILED\""
+    )
+}
+
+fn seed_older_flakes(c: &drover::Ctx, test: &str) {
+    for (age, sha) in [
+        (8 * 86_400, "0000000000000000000000000000000000000000"),
+        (7200, "1111111111111111111111111111111111111111"),
+    ] {
+        let ev = Event::new(
+            c.now - age,
+            "sendmeter",
+            Some(2300),
+            "flaky-retried",
+            json!({"sha": sha, "part": "gates", "tests": [test], "run": 0}),
+        )
+        .passive();
+        append(&c.state, &ev).unwrap();
+    }
+}
+
+fn check_green(c: &drover::Ctx, r: &dyn drover::runner::Runner, head: &str) {
+    assert!(checks::queue(c, "sendmeter", head).unwrap());
+    let (code, out) = run(c, r, &["forge", "check", "sendmeter", head]);
+    assert_eq!(code, 0, "{out}");
+}
+
+fn open_titled(tracker: &LocalTracker, title: &str) -> Vec<u64> {
+    tracker
+        .all("open")
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.title == title)
+        .map(|i| i.number)
+        .collect()
+}
+
+fn assert_quarantined_and_named(c: &drover::Ctx, r: &dyn drover::runner::Runner, test: &str, flaky_issue: u64) {
+    let quar = flaky::quarantined(c, "sendmeter").unwrap();
+    assert_eq!(quar.len(), 1);
+    assert_eq!(quar[0].test, test);
+    assert_eq!(quar[0].issue, flaky_issue);
+
+    let (code, pr_out) = run(c, r, &["pr", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{pr_out}");
+    assert!(
+        pr_out.contains(&format!("quarantined: {test} (#{flaky_issue})")),
+        "PR check line must name quarantined test and issue: {pr_out}"
+    );
+}
+
 #[test]
 fn flaky_three_times_in_seven_days_quarantines_and_updates_issue_once() {
     let mut w = world("flaky-ac3a", "");
@@ -164,34 +221,11 @@ fn flaky_three_times_in_seven_days_quarantines_and_updates_issue_once() {
     let fake = Fake::default();
     let r = Host::new(&fake);
     let test = "test_flaky_a";
-    let body = format!(
-        "if [ \"${{DROVER_ONLY_TESTS:-}}\" = \"{test}\" ]; then\n\
-           echo \"test {test} ... ok\"\n\
-           exit 0\n\
-         fi\n\
-         echo \"test {test} ... FAILED\""
-    );
-    let head1 = opened(&w, &r, (&body, 1));
-
-    for (age, sha) in [
-        (8 * 86_400, "0000000000000000000000000000000000000000"),
-        (7200, "1111111111111111111111111111111111111111"),
-    ] {
-        let ev = Event::new(
-            w.c.now - age,
-            "sendmeter",
-            Some(2300),
-            "flaky-retried",
-            json!({"sha": sha, "part": "gates", "tests": [test], "run": 0}),
-        )
-        .passive();
-        append(&w.c.state, &ev).unwrap();
-    }
+    let head1 = opened(&w, &r, (&flaky_body(test), 1));
+    seed_older_flakes(&w.c, test);
 
     w.c.now += 3600;
-    assert!(checks::queue(&w.c, "sendmeter", &head1).unwrap());
-    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head1]);
-    assert_eq!(code, 0, "{out}");
+    check_green(&w.c, &r, &head1);
     assert!(
         flaky::quarantined(&w.c, "sendmeter").unwrap().is_empty(),
         "an 8-day-old flake plus 2 recent ones must not quarantine"
@@ -199,49 +233,26 @@ fn flaky_three_times_in_seven_days_quarantines_and_updates_issue_once() {
 
     let tracker = LocalTracker::new(&w.c, "sendmeter", 2300);
     let title = format!("flaky: {test}");
-    let open_after_first: Vec<_> = tracker
-        .all("open")
-        .unwrap()
-        .into_iter()
-        .filter(|i| i.title == title)
-        .collect();
+    let open_after_first = open_titled(&tracker, &title);
     assert_eq!(open_after_first.len(), 1);
-    let flaky_issue = open_after_first[0].number;
+    let flaky_issue = open_after_first[0];
 
     w.c.now += 3600;
     let head2 = push_rev(&w, "issue-2300", "flake 3");
-    assert!(checks::queue(&w.c, "sendmeter", &head2).unwrap());
-    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head2]);
-    assert_eq!(code, 0, "{out}");
+    check_green(&w.c, &r, &head2);
 
-    let open_after_second: Vec<_> = tracker
-        .all("open")
-        .unwrap()
-        .into_iter()
-        .filter(|i| i.title == title)
-        .collect();
+    let open_after_second = open_titled(&tracker, &title);
     assert_eq!(
         open_after_second.len(),
         1,
         "subsequent flake updates instead of duplicating"
     );
-    assert_eq!(open_after_second[0].number, flaky_issue);
+    assert_eq!(open_after_second[0], flaky_issue);
     assert!(
         tracker.comments(flaky_issue).unwrap().len() >= 2,
         "subsequent flake and quarantine should comment on the existing issue"
     );
-
-    let quar = flaky::quarantined(&w.c, "sendmeter").unwrap();
-    assert_eq!(quar.len(), 1);
-    assert_eq!(quar[0].test, test);
-    assert_eq!(quar[0].issue, flaky_issue);
-
-    let (code, pr_out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
-    assert_eq!(code, 0, "{pr_out}");
-    assert!(
-        pr_out.contains(&format!("quarantined: {test} (#{flaky_issue})")),
-        "PR check line must name quarantined test and issue: {pr_out}"
-    );
+    assert_quarantined_and_named(&w.c, &r, test, flaky_issue);
 }
 
 #[test]

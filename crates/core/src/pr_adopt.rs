@@ -241,7 +241,6 @@ pub fn planned(ctx: &Ctx, cfg: &Config, r: &dyn Runner, k: (&str, u64, &str), dr
     crate::spawn::plan(ctx, cfg, k.0, k.1, k.2)
 }
 
-/// An impl lane's branch is on the forge: its worktree starts at `origin/<branch>`.
-pub fn on_origin(ctx: &Ctx, f: &Fleet, r: &dyn Runner, p: &crate::spawn::Plan) -> bool {
+pub(crate) fn on_origin(ctx: &Ctx, f: &Fleet, r: &dyn Runner, p: &crate::spawn::Plan) -> bool {
     p.family == "impl" && f.forge(ctx, r).branch_head(&p.branch).is_ok()
 }

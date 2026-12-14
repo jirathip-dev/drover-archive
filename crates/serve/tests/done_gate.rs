@@ -1088,9 +1088,8 @@ fn turn_done_runs_all_failing_cheap_static_gates_and_refuses_once_with_findings_
     assert!(ran.contains("core/arch") && ran.contains("rust/fmt"), "{ran}");
 }
 
-#[test]
-fn turn_done_skips_daily_cheap_static_gates_on_normal_prs_and_keeps_them_on_cleanup_prs() {
-    let at = repo("done-cheap-static-daily");
+fn daily_duplication_repo(name: &str) -> (Repo, String, PathBuf) {
+    let at = repo(name);
     let seed = at.dir.join("seed");
     g(&seed, &["checkout", "-q", "staging"]);
     std::fs::create_dir_all(seed.join(".drover")).unwrap();
@@ -1102,7 +1101,6 @@ fn turn_done_skips_daily_cheap_static_gates_on_normal_prs_and_keeps_them_on_clea
     g(&at.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
     g(&at.wt, &["push", "-q", "origin", "issue-12"]);
     let head = g(&at.wt, &["rev-parse", "HEAD"]);
-
     let log = at.dir.join("gk.log");
     let list = at.dir.join("list.json");
     std::fs::write(&list, sample_gatekeeper_list()).unwrap();
@@ -1117,6 +1115,12 @@ fn turn_done_skips_daily_cheap_static_gates_on_normal_prs_and_keeps_them_on_clea
         list.display()
     );
     install_gatekeeper(&at.wt, &script);
+    (at, head, log)
+}
+
+#[test]
+fn turn_done_skips_daily_cheap_static_gates_on_normal_prs_and_keeps_them_on_cleanup_prs() {
+    let (at, head, log) = daily_duplication_repo("done-cheap-static-daily");
     let (c, _sh) = lane(&at);
     let r = fake(&head);
     let (code, out) = run(&c, &GitSh::new(&r), &["turn", "done"]);
@@ -1124,32 +1128,7 @@ fn turn_done_skips_daily_cheap_static_gates_on_normal_prs_and_keeps_them_on_clea
     let ran = std::fs::read_to_string(&log).unwrap();
     assert!(!ran.contains("core/duplication"), "daily gate must be skipped: {ran}");
 
-    let cleanup = repo("done-cheap-static-daily-cleanup");
-    let cseed = cleanup.dir.join("seed");
-    g(&cseed, &["checkout", "-q", "staging"]);
-    std::fs::create_dir_all(cseed.join(".drover")).unwrap();
-    std::fs::write(cseed.join(".drover/tiers.toml"), "daily = [\"core/duplication\"]\n").unwrap();
-    g(&cseed, &["add", "-A"]);
-    g(&cseed, &["commit", "-qm", "mark core/duplication daily"]);
-    g(&cseed, &["push", "-q", "origin", "staging"]);
-    g(&cleanup.wt, &["fetch", "-q", "origin"]);
-    g(&cleanup.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
-    g(&cleanup.wt, &["push", "-q", "origin", "issue-12"]);
-    let chead = g(&cleanup.wt, &["rev-parse", "HEAD"]);
-    let clog = cleanup.dir.join("gk.log");
-    let clist = cleanup.dir.join("list.json");
-    std::fs::write(&clist, sample_gatekeeper_list()).unwrap();
-    let cscript = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
-         if [ \"$3\" = \"core/duplication\" ]; then\n\
-           printf 'FAIL core/duplication\\n  a.rs:1: duplicate block\\n  fix: extract helper\\n'\n\
-           exit 1\n\
-         fi\n\
-         exit 0\n",
-        clog.display(),
-        clist.display()
-    );
-    install_gatekeeper(&cleanup.wt, &cscript);
+    let (cleanup, chead, _) = daily_duplication_repo("done-cheap-static-daily-cleanup");
     let (cc, _csh) = lane(&cleanup);
     append(
         &cc.state,

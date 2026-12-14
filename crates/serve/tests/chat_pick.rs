@@ -698,21 +698,45 @@ fn switching_to_a_catalog_acp_agent_clears_harness_and_shows_the_agent_in_thread
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    assert_pick_shows_agent_in_new_thread_header(&s, &cookie);
+    assert_cli_thread_new_runs_on_the_acp_agent(&c, &s, &cli, &cookie);
+    assert_switching_t2_runs_on_the_acp_agent(&c, &s, &cli, &cookie);
+    assert_stale_thread_role_clears_harness(&c);
+}
 
-    let new = screen(&s, "/screens/threads/new/sendmeter", &cookie).to_string();
+fn assert_acp_start(st: &Event) {
+    assert_eq!(st.str("harness"), Some(""));
+    assert_eq!(st.str("acp"), Some("antigravity-acp"));
+    assert_eq!(st.str("vendor"), Some("antigravity"));
+}
+
+fn assert_t2_ds_starts(s: &Server, cookie: &str, want: &str) {
+    let page = chat(s, cookie);
+    assert!(thread(&page, "t2")["ds"].as_str().unwrap().starts_with(want), "{page}");
+}
+
+fn assert_pick_shows_agent_in_new_thread_header(s: &Server, cookie: &str) {
+    let new = screen(s, "/screens/threads/new/sendmeter", cookie).to_string();
     assert!(new.contains("sendmeter · claude · opus"), "{new}");
 
     let pick = json!({"repo": "sendmeter", "agent": "antigravity-acp", "req": "r1"});
     let a = json!({"screen": "thread-new-sendmeter", "block": "say", "action": "thread-pick", "values": pick});
-    let res = req(&s, "/action", &a.to_string(), &cookie);
+    let res = req(s, "/action", &a.to_string(), cookie);
     assert!(res.contains("sendmeter · antigravity-acp"), "{res}");
     assert!(!res.contains("sendmeter · claude"), "{res}");
 
     let pick = json!({"repo": "sendmeter", "agent": "antigravity-acp", "model": "gemini-4-neon", "req": "r1"});
     let a = json!({"screen": "thread-new-sendmeter", "block": "say", "action": "thread-pick", "values": pick});
-    let res = req(&s, "/action", &a.to_string(), &cookie);
+    let res = req(s, "/action", &a.to_string(), cookie);
     assert!(res.contains("sendmeter · antigravity-acp · gemini-4-neon"), "{res}");
+}
 
+fn assert_cli_thread_new_runs_on_the_acp_agent(
+    c: &drover::Ctx,
+    s: &Server,
+    cli: &common::fake_shed::Cli<'_>,
+    cookie: &str,
+) {
     let args = [
         "thread",
         "new",
@@ -723,70 +747,56 @@ fn switching_to_a_catalog_acp_agent_clears_harness_and_shows_the_agent_in_thread
         "--model",
         "gemini-4-neon",
     ];
-    let (code, out) = run(&c, &cli, &args);
+    let (code, out) = run(c, cli, &args);
     assert_eq!((code, out.as_str()), (0, "t1\n"));
-    let t1_new = &kind(&c, "thread-new")[0];
+    let t1_new = &kind(c, "thread-new")[0];
     assert_eq!(t1_new.str("harness"), Some(""));
     assert_eq!(t1_new.str("acp"), Some("antigravity-acp"));
-    let page = chat(&s, &cookie);
+    let page = chat(s, cookie);
     assert_eq!(thread(&page, "t1")["ds"], "sendmeter · antigravity-acp · gemini-4-neon");
-    let t1_screen = screen(&s, "/screens/threads/t1", &cookie).to_string();
+    let t1_screen = screen(s, "/screens/threads/t1", cookie).to_string();
     assert!(
         t1_screen.contains("sendmeter · antigravity-acp · gemini-4-neon"),
         "{t1_screen}"
     );
     assert!(!t1_screen.contains("sendmeter · claude"), "{t1_screen}");
 
-    assert_eq!(run(&c, &cli, &["thread", "say", "t1", "hi"]).0, 0);
-    let st1 = &kind(&c, "orchestrator-start")[0];
-    assert_eq!(st1.str("harness"), Some(""));
-    assert_eq!(st1.str("acp"), Some("antigravity-acp"));
-    assert_eq!(st1.str("vendor"), Some("antigravity"));
+    assert_eq!(run(c, cli, &["thread", "say", "t1", "hi"]).0, 0);
+    let st1 = &kind(c, "orchestrator-start")[0];
+    assert_acp_start(st1);
+}
 
-    let res = thread_op(
-        &s,
-        "new",
-        &json!({"repo": "sendmeter", "text": "Claude first"}),
-        &cookie,
-    );
+fn assert_switching_t2_runs_on_the_acp_agent(
+    c: &drover::Ctx,
+    s: &Server,
+    cli: &common::fake_shed::Cli<'_>,
+    cookie: &str,
+) {
+    let res = thread_op(s, "new", &json!({"repo": "sendmeter", "text": "Claude first"}), cookie);
     assert!(res.contains(r#""toast":"t2 started""#), "{res}");
-    let page = chat(&s, &cookie);
-    assert!(
-        thread(&page, "t2")["ds"]
-            .as_str()
-            .unwrap()
-            .starts_with("sendmeter · claude · opus"),
-        "{page}"
-    );
+    assert_t2_ds_starts(s, cookie, "sendmeter · claude · opus");
     let res = thread_op(
-        &s,
+        s,
         "model",
         &json!({"thread": "t2", "agent": "antigravity-acp", "model": "gemini-4-neon"}),
-        &cookie,
+        cookie,
     );
     assert!(res.contains(r#""toast":"picked""#), "{res}");
-    let page = chat(&s, &cookie);
-    assert!(
-        thread(&page, "t2")["ds"]
-            .as_str()
-            .unwrap()
-            .starts_with("sendmeter · antigravity-acp · gemini-4-neon"),
-        "{page}"
-    );
-    let t2_screen = screen(&s, "/screens/threads/t2", &cookie).to_string();
+    assert_t2_ds_starts(s, cookie, "sendmeter · antigravity-acp · gemini-4-neon");
+    let t2_screen = screen(s, "/screens/threads/t2", cookie).to_string();
     assert!(
         t2_screen.contains("sendmeter · antigravity-acp · gemini-4-neon"),
         "{t2_screen}"
     );
-    assert_eq!(run(&c, &cli, &["thread", "say", "t2", "switched"]).0, 0);
-    let st2 = kind(&c, "orchestrator-start")
+    assert_eq!(run(c, cli, &["thread", "say", "t2", "switched"]).0, 0);
+    let st2 = kind(c, "orchestrator-start")
         .into_iter()
         .rfind(|e| e.str("thread") == Some("t2"))
         .unwrap();
-    assert_eq!(st2.str("harness"), Some(""));
-    assert_eq!(st2.str("acp"), Some("antigravity-acp"));
-    assert_eq!(st2.str("vendor"), Some("antigravity"));
+    assert_acp_start(&st2);
+}
 
+fn assert_stale_thread_role_clears_harness(c: &drover::Ctx) {
     let cfg = Config::load(&c.config).unwrap();
     let stale = Event::new(
         T,

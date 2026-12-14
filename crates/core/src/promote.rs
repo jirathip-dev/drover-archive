@@ -7,7 +7,7 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `drover promote <fleet> [--force --reason <text>]`: fast-forward `main` to the integration head when nightly checks are green.
 #[derive(clap::Args)]
@@ -104,31 +104,9 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
             ),
         );
     }
-    let reason = if let Some(raw) = opts.force_reason {
-        let text = raw.trim();
-        if text.is_empty() || text.contains(['\n', '\r', '\0']) {
-            return gate::refused("BAD_VALUE", "`--reason` must be a non-empty single-line text");
-        }
-        Some(text.to_string())
-    } else {
-        None
-    };
-    let (dir, prefix, is_local) = if let Some(dir) = f.forge_dir() {
-        anyhow::ensure!(dir.exists(), "{fleet}'s local forge {} does not exist", dir.display());
-        (dir, "refs/heads/", true)
-    } else {
-        let dir = f.local_path();
-        anyhow::ensure!(dir.exists(), "{fleet}'s local clone {} does not exist", dir.display());
-        crate::clone::fetch_branches(ctx, r, &dir)?;
-        (dir, "refs/remotes/origin/", false)
-    };
-    let target_sha = match opts.sha {
-        Some(s) => git::commit_at(r, &dir, s).map_err(|e| anyhow::anyhow!("{fleet}: cannot resolve `{s}`: {e}"))?,
-        None => git::commit_at(r, &dir, &format!("{prefix}{}", f.integration))
-            .map_err(|e| anyhow::anyhow!("{fleet}: cannot resolve `{}`: {e}", f.integration))?,
-    };
-    let main_sha = git::commit_at(r, &dir, &format!("{prefix}main"))
-        .map_err(|e| anyhow::anyhow!("{fleet}: cannot resolve `main`: {e}"))?;
+    let reason = force_reason(opts)?;
+    let (dir, prefix, is_local) = promote_dir(ctx, r, fleet, f)?;
+    let (target_sha, main_sha) = resolve(r, (fleet, f), &dir, prefix, opts.sha)?;
     if main_sha == target_sha {
         return Ok(Promoted {
             prev_main: main_sha.into_string(),
@@ -151,16 +129,84 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
     if reason.is_none() {
         guard(ctx, r, fleet, f, &dir, target_sha.as_str())?;
     }
-    if is_local {
-        let opt = reason.as_deref().map(|t| format!("force-promote={t}"));
-        let target = dir.to_string_lossy();
-        git::push_main(r, &dir, target.as_ref(), target_sha.as_str(), opt.as_deref())?;
-    } else {
-        git::push_main(r, &dir, "origin", target_sha.as_str(), None)?;
-        git::point_branch(r, &dir, "main", target_sha.as_str()).ok();
-    }
+    push(r, (&dir, is_local), target_sha.as_str(), reason.as_deref())?;
     let forced = reason.is_some();
-    if let Some(ref why) = reason {
+    emit_promoted(
+        ctx,
+        cfg,
+        (fleet, f),
+        opts,
+        (main_sha.as_str(), target_sha.as_str()),
+        reason.as_deref(),
+    )?;
+    Ok(Promoted {
+        prev_main: main_sha.into_string(),
+        sha: target_sha.into_string(),
+        already_at_sha: false,
+        forced,
+    })
+}
+
+fn resolve(
+    r: &dyn Runner,
+    (fleet, f): (&str, &Fleet),
+    dir: &Path,
+    prefix: &str,
+    sha: Option<&str>,
+) -> Result<(git::Oid, git::Oid)> {
+    let target_sha = match sha {
+        Some(s) => git::commit_at(r, dir, s).map_err(|e| anyhow::anyhow!("{fleet}: cannot resolve `{s}`: {e}"))?,
+        None => git::commit_at(r, dir, &format!("{prefix}{}", f.integration))
+            .map_err(|e| anyhow::anyhow!("{fleet}: cannot resolve `{}`: {e}", f.integration))?,
+    };
+    let main_sha = git::commit_at(r, dir, &format!("{prefix}main"))
+        .map_err(|e| anyhow::anyhow!("{fleet}: cannot resolve `main`: {e}"))?;
+    Ok((target_sha, main_sha))
+}
+
+fn push(r: &dyn Runner, (dir, is_local): (&Path, bool), target_sha: &str, reason: Option<&str>) -> Result<()> {
+    if is_local {
+        let opt = reason.map(|t| format!("force-promote={t}"));
+        let target = dir.to_string_lossy();
+        git::push_main(r, dir, target.as_ref(), target_sha, opt.as_deref())?;
+    } else {
+        git::push_main(r, dir, "origin", target_sha, None)?;
+        git::point_branch(r, dir, "main", target_sha).ok();
+    }
+    Ok(())
+}
+
+fn force_reason(opts: PromoteOpts<'_>) -> Result<Option<String>> {
+    let Some(raw) = opts.force_reason else {
+        return Ok(None);
+    };
+    let text = raw.trim();
+    if text.is_empty() || text.contains(['\n', '\r', '\0']) {
+        return gate::refused("BAD_VALUE", "`--reason` must be a non-empty single-line text");
+    }
+    Ok(Some(text.to_string()))
+}
+
+fn promote_dir(ctx: &Ctx, r: &dyn Runner, fleet: &str, f: &Fleet) -> Result<(PathBuf, &'static str, bool)> {
+    if let Some(dir) = f.forge_dir() {
+        anyhow::ensure!(dir.exists(), "{fleet}'s local forge {} does not exist", dir.display());
+        return Ok((dir, "refs/heads/", true));
+    }
+    let dir = f.local_path();
+    anyhow::ensure!(dir.exists(), "{fleet}'s local clone {} does not exist", dir.display());
+    crate::clone::fetch_branches(ctx, r, &dir)?;
+    Ok((dir, "refs/remotes/origin/", false))
+}
+
+fn emit_promoted(
+    ctx: &Ctx,
+    cfg: &Config,
+    (fleet, f): (&str, &Fleet),
+    opts: PromoteOpts<'_>,
+    (main_sha, target_sha): (&str, &str),
+    reason: Option<&str>,
+) -> Result<()> {
+    if let Some(why) = reason {
         let ov = Event::new(
             ctx.now,
             fleet,
@@ -171,20 +217,20 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
                 "action": "promote",
                 "by": opts.by,
                 "reason": why,
-                "from": main_sha.as_str(),
-                "to": target_sha.as_str(),
+                "from": main_sha,
+                "to": target_sha,
             }),
         );
         emit(&ctx.state, cfg, ov)?;
     }
     let mut data = json!({
         "branch": f.integration,
-        "from": main_sha.as_str(),
-        "to": target_sha.as_str(),
+        "from": main_sha,
+        "to": target_sha,
         "by": opts.by,
-        "forced": forced,
+        "forced": reason.is_some(),
     });
-    if let Some(ref why) = reason {
+    if let Some(why) = reason {
         data.put("reason", json!(why));
     }
     emit(
@@ -192,12 +238,7 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
         cfg,
         Event::new(ctx.now, fleet, None, "promoted", data).passive(),
     )?;
-    Ok(Promoted {
-        prev_main: main_sha.into_string(),
-        sha: target_sha.into_string(),
-        already_at_sha: false,
-        forced,
-    })
+    Ok(())
 }
 
 /// Run `drover promote`.

@@ -13,7 +13,7 @@ paths = [
     "templates/**",
     "scripts/chrome.sh",
     "crates/serve/tests/page.rs",
-    "crates/serve/tests/suite_ui_webkit.rs",
+    "crates/serve/tests/suite.rs",
     "crates/serve/tests/ui/**",
 ]
-run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test ui_webkit -E 'test(/^page::/)'"
+run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test suite -E 'test(/^page::/)'"

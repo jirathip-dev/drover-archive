@@ -124,8 +124,7 @@ pub fn of<'a>(ctx: &Ctx, r: &'a dyn Runner, m: &'a Mirror) -> Option<Ci<'a>> {
     })
 }
 
-/// Dispatch the configured nightly workflow on named CI mirror `mirror_name` for `f.integration`.
-pub fn dispatch_nightly(ctx: &Ctx, r: &dyn Runner, f: &Fleet, mirror_name: &str) -> Result<()> {
+pub(crate) fn dispatch_nightly(ctx: &Ctx, r: &dyn Runner, f: &Fleet, mirror_name: &str) -> Result<()> {
     let m = f
         .mirror
         .iter()
@@ -405,8 +404,7 @@ fn reach(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, m): (&str, &Mirro
     crate::gh::store(&path, &all)
 }
 
-/// Whether `fleet` #`n` is a watch's issue still waiting for a green run: its merge leaves it open.
-pub fn awaits_green(events: &[Event], fleet: &str, n: u64) -> bool {
+pub(crate) fn awaits_green(events: &[Event], fleet: &str, n: u64) -> bool {
     let mut last: BTreeMap<&str, &str> = BTreeMap::new();
     for e in of_kind(events, &["watch-red", "watch-green"]) {
         if e.fleet == fleet && e.issue == Some(n) {
@@ -543,8 +541,7 @@ pub fn report(ctx: &Ctx, out: &mut dyn Write, fleet: &str, f: &Fleet) -> Result<
     Ok(0)
 }
 
-/// Whether `fleet` has seen a green scheduled run under the nightly watch: no `sweep-red` hold before that baseline.
-pub fn green_night(log: &[Event], fleet: &str) -> bool {
+pub(crate) fn green_night(log: &[Event], fleet: &str) -> bool {
     of_kind(log, &["watch-run"]).into_iter().any(|e| {
         e.fleet == fleet
             && e.str("watch") == Some(nightly::NIGHTLY.name)

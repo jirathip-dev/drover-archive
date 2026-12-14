@@ -307,8 +307,7 @@ fn expired<'a>(f: &'a str, src: &'a str, today: &'a str) -> impl Iterator<Item =
     })
 }
 
-/// The frozen and the generated globs of `text`, an arch.toml (none when it is empty).
-pub fn frozen_and_generated(text: &str) -> Result<(Vec<String>, Vec<String>)> {
+pub(crate) fn frozen_and_generated(text: &str) -> Result<(Vec<String>, Vec<String>)> {
     if text.trim().is_empty() {
         return Ok((vec![], vec![]));
     }

@@ -56,8 +56,7 @@ fn error_line(l: &str) -> bool {
     low.contains("error") || low.contains("panicked at") || low.starts_with("fatal:") || low.contains(" failed:")
 }
 
-/// A red job's log read: infra when a registry, network or runner failure shows before any error of its own, else code.
-pub fn classify(log: &str, step: Option<String>) -> Cause {
+pub(crate) fn classify(log: &str, step: Option<String>) -> Cause {
     let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
         return Cause::Infra("the job ended with no log".into());

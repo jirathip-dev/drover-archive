@@ -275,6 +275,12 @@ fn watch_mem(h: &Handover, ctx: &Ctx, r: &dyn Runner) {
     }
 }
 
+type Bound = Option<std::result::Result<TcpListener, (String, std::io::Error)>>;
+
+fn bind_next(addr: Option<String>, got: &mut std::vec::IntoIter<TcpListener>) -> Bound {
+    addr.map(|a| got.next().map_or_else(|| TcpListener::bind(&a), Ok).map_err(|e| (a, e)))
+}
+
 /// `serve`; `handover`: take over a predecessor's listeners and hand them to a successor (`drover_server::handover`).
 pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: bool) -> Result<()> {
     let mut got = if handover {
@@ -290,17 +296,11 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
     let mode = if read_only { "read-only view" } else { "phone page" };
     drover_core::stderr!("drover serve: {mode} on http://{}/", l.local_addr()?);
     let hooks = Config::kept(ctx).map(|c| c.serve.hooks_addr()).unwrap_or_default();
-    let hooks = (!read_only && !hooks.is_empty()).then(|| {
-        got.next()
-            .map_or_else(|| TcpListener::bind(&hooks), Ok)
-            .map_err(|e| (hooks, e))
-    });
+    let hooks = bind_next((!read_only && !hooks.is_empty()).then_some(hooks), &mut got);
     let device = Config::kept(ctx)
         .ok()
         .and_then(|c| c.serve.device_addr().map(String::from));
-    let device = device
-        .filter(|_| !read_only)
-        .map(|d| got.next().map_or_else(|| TcpListener::bind(&d), Ok).map_err(|e| (d, e)));
+    let device = bind_next(device.filter(|_| !read_only), &mut got);
     drop(got);
     let ls: Vec<_> = std::iter::once(&l)
         .chain(hooks.as_ref().and_then(|h| h.as_ref().ok()))
@@ -310,9 +310,34 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
     let ho = handover
         .then(|| Handover::new(handover_host(ctx, port), &ls, inherited))
         .transpose()?;
-    let ho = ho.as_ref();
+    serve_scoped(ctx, r, l, read_only, ho.as_ref(), &hooks, device)
+}
+
+fn scene_device(device: Bound) -> Result<Option<TcpListener>> {
+    Ok(match device {
+        Some(Ok(d)) => {
+            drover_core::stderr!("drover serve: scene device on http://{}/screens/scene", d.local_addr()?);
+            Some(d)
+        }
+        Some(Err((a, e))) => {
+            drover_core::stderr!("drover serve: no scene device: {a}: {e}");
+            None
+        }
+        None => None,
+    })
+}
+
+fn serve_scoped(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    l: TcpListener,
+    read_only: bool,
+    ho: Option<&Handover>,
+    hooks: &Bound,
+    device: Bound,
+) -> Result<()> {
     std::thread::scope(|sc| {
-        match &hooks {
+        match hooks {
             Some(Ok(h)) => {
                 drover_core::stderr!("drover serve: webhooks on http://{}/hooks/github", h.local_addr()?);
                 sc.spawn(move || {
@@ -326,17 +351,7 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
         if let Some(h) = ho {
             sc.spawn(move || watch_mem(h, ctx, r));
         }
-        let device = match device {
-            Some(Ok(d)) => {
-                drover_core::stderr!("drover serve: scene device on http://{}/screens/scene", d.local_addr()?);
-                Some(d)
-            }
-            Some(Err((a, e))) => {
-                drover_core::stderr!("drover serve: no scene device: {a}: {e}");
-                None
-            }
-            None => None,
-        };
+        let device = scene_device(device)?;
         serve_with(ctx, r, l, read_only, ho, device.as_ref())
     })
 }

@@ -87,8 +87,7 @@ pub fn nh_at_owner(events: &[Event], nh: &Event) -> bool {
             .any(|e| e.seq > nh.seq && e.fleet == nh.fleet && e.issue == nh.issue)
 }
 
-/// Orchestrator extensions on `fleet` #`issue` since the last owner action, merge or close.
-pub fn triage_count(events: &[Event], fleet: &str, issue: u64) -> u32 {
+pub(crate) fn triage_count(events: &[Event], fleet: &str, issue: u64) -> u32 {
     let mut n = 0_u32;
     for e in events.iter().filter(|e| e.fleet == fleet && e.issue == Some(issue)) {
         match e.kind.as_str() {
@@ -247,8 +246,7 @@ fn needs_human_row(
     Ok(text)
 }
 
-/// Promote routed `needs-human` on `fleet` #`issue` to the owner card once; optionally posts one line in thread `id`.
-pub fn promote_needs_human(
+pub(crate) fn promote_needs_human(
     ctx: &Ctx,
     cfg: &Config,
     id: &str,
@@ -286,8 +284,7 @@ pub fn promote_needs_human(
     Ok(true)
 }
 
-/// One fail-safe timer: promote routed lane asks and routed needs-human cards unhandled past `escalate_minutes` to the owner once.
-pub fn escalate_timeouts(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: Option<&str>) -> Result<()> {
+pub(crate) fn escalate_timeouts(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: Option<&str>) -> Result<()> {
     let mins = cfg.limits.escalate_minutes;
     let wait = mins * 60;
     if wait == 0 {
@@ -319,25 +316,7 @@ fn escalate_ask_timeouts(
         return Ok(());
     }
     let min_ts = open.iter().map(|a| a.ts).min().unwrap_or(0);
-    let mut rows: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
-    if has_threads && open.iter().any(|a| a.str("routed").is_none()) {
-        for e in crate::events::since(&ctx.state, &["thread-msg"], min_ts)? {
-            if let (Some(id), Some(t)) = (e.str("lane_ask"), e.str("thread")) {
-                rows.entry((e.fleet.clone(), id.to_string()))
-                    .or_insert_with(|| t.to_string());
-            }
-        }
-    }
-    let routed: Vec<(&Event, String)> = open
-        .iter()
-        .filter_map(|a| {
-            let t = a.str("routed").map(String::from).or_else(|| {
-                a.str("id")
-                    .and_then(|id| rows.get(&(a.fleet.clone(), id.to_string())).cloned())
-            })?;
-            Some((*a, t))
-        })
-        .collect();
+    let routed = routed_asks(ctx, &open, has_threads, min_ts)?;
     if routed.is_empty() {
         return Ok(());
     }
@@ -356,11 +335,44 @@ fn escalate_ask_timeouts(
     if due.is_empty() {
         return Ok(());
     }
+    ask_to_owner(ctx, cfg, out, events, &due, mins)
+}
+
+fn routed_asks<'a>(ctx: &Ctx, open: &[&'a Event], has_threads: bool, min_ts: u64) -> Result<Vec<(&'a Event, String)>> {
+    let mut rows: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
+    if has_threads && open.iter().any(|a| a.str("routed").is_none()) {
+        for e in crate::events::since(&ctx.state, &["thread-msg"], min_ts)? {
+            if let (Some(id), Some(t)) = (e.str("lane_ask"), e.str("thread")) {
+                rows.entry((e.fleet.clone(), id.to_string()))
+                    .or_insert_with(|| t.to_string());
+            }
+        }
+    }
+    Ok(open
+        .iter()
+        .filter_map(|a| {
+            let t = a.str("routed").map(String::from).or_else(|| {
+                a.str("id")
+                    .and_then(|id| rows.get(&(a.fleet.clone(), id.to_string())).cloned())
+            })?;
+            Some((*a, t))
+        })
+        .collect())
+}
+
+fn ask_to_owner(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    events: &crate::events::Log,
+    due: &[(&Event, String)],
+    mins: u64,
+) -> Result<()> {
     for (a, t) in due {
         let q = a.str("id").unwrap_or("?");
         let why = format!("unanswered by desk {t} after {mins}m");
-        if to_owner_by(ctx, cfg, &t, a, None, &why, Some("timeout"))? {
-            if let Ok(te) = find(events, &t) {
+        if to_owner_by(ctx, cfg, t, a, None, &why, Some("timeout"))? {
+            if let Ok(te) = find(events, t) {
                 let line = format!("lane ask {q} went to the owner ({why})");
                 log(ctx, cfg, te, "system", (&line, &[]))?;
             }
@@ -427,8 +439,7 @@ pub fn to_owner(ctx: &Ctx, cfg: &Config, id: &str, a: &Event, rec: Option<u64>, 
     to_owner_by(ctx, cfg, id, a, rec, why, None).map(drop)
 }
 
-/// `to_owner`, optionally recording `by` (e.g. `timeout`); returns whether a new `ask-owner` event was emitted.
-pub fn to_owner_by(
+pub(crate) fn to_owner_by(
     ctx: &Ctx,
     cfg: &Config,
     id: &str,
@@ -469,8 +480,7 @@ pub fn flow(ctx: &Ctx, cfg: &Config, id: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// A card's settle line into thread `id` as `system`, typed into its orchestrator.
-pub fn tell(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, line: &str) {
+pub(crate) fn tell(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, line: &str) {
     say(ctx, cfg, r, (id, line, &[]), ("system", false)).ok();
 }
 

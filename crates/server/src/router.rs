@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 type Res = (&'static str, &'static str, Vec<u8>);
+type Reply = (String, &'static str, Vec<u8>, String, &'static str);
 
 pub(crate) struct Facts<'e> {
     engine: &'e dyn Engine,
@@ -165,7 +166,7 @@ impl Edge {
         (head, body): (&str, &str),
         (method, path, query): (&str, &str, &str),
         now: u64,
-    ) -> (String, &'static str, Vec<u8>, String, &'static str) {
+    ) -> Reply {
         let text = |s: &str| s.as_bytes().to_vec();
         let fail = |e: anyhow::Error| {
             (
@@ -175,7 +176,6 @@ impl Edge {
             )
         };
         let res = |(s, c, b): Res| (s.to_string(), c, b);
-        let mut extra = String::new();
         let (status, ctype, out) = match (method, path) {
             ("POST", _) if self.addr.is_none() => {
                 res(("405 Method Not Allowed", "text/plain", text("read-only: GET only\n")))
@@ -204,60 +204,18 @@ impl Edge {
                 text(&SW.replace("@V", &format!("{:08x}", build()))),
             )),
             ("GET", p) => match asset(p) {
-                Some((f, cache)) => return ("200 OK".into(), f.1, f.2.to_vec(), extra, cache),
+                Some((f, cache)) => return ("200 OK".into(), f.1, f.2.to_vec(), String::new(), cache),
                 None => res(("404 Not Found", "text/plain", text("not found\n"))),
             },
-            ("POST", "/pair/request") => {
-                let (status, raw) = facts.call("POST", "pair/request", "");
-                let b: Value = serde_json::from_slice(&raw).unwrap_or_default();
-                let got = |k: &str| b.at(k).as_str().unwrap_or_default().to_string();
-                if status.starts_with("200") {
-                    let max = b.at("max_age").as_u64().unwrap_or(600);
-                    extra = format!(
-                        "Set-Cookie: hd={}; Path=/; Max-Age={max}; HttpOnly; Secure; SameSite=Strict\r\n",
-                        got("token")
-                    );
-                    let body = format!("{}\n{}", got("code"), got("hint"));
-                    (status, "text/plain", body.into_bytes())
-                } else {
-                    (status, "text/plain", raw)
-                }
-            }
-            ("POST", "/pair/claim") => {
-                let (status, b) = facts.json("POST", "pair/claim", "");
-                match b.at("paired").as_bool() {
-                    Some(true) => {
-                        let hd = header(head, "cookie")
-                            .unwrap_or_default()
-                            .split(';')
-                            .map(str::trim)
-                            .find(|c| c.starts_with("hd="))
-                            .unwrap_or_default();
-                        let max = b.at("max_age").as_u64().unwrap_or_default();
-                        extra =
-                            format!("Set-Cookie: {hd}; Path=/; Max-Age={max}; HttpOnly; Secure; SameSite=Strict\r\n");
-                        let label = b.at("label").as_str().unwrap_or_default();
-                        (
-                            "200 OK".into(),
-                            "text/plain",
-                            format!("paired as {label}\n").into_bytes(),
-                        )
-                    }
-                    Some(false) => res((
-                        "403 Forbidden",
-                        "text/plain",
-                        text("not approved yet: `drover serve approve <code>` on the Mac\n"),
-                    )),
-                    None => (status, "text/plain", serde_json::to_vec(&b).unwrap_or_default()),
-                }
-            }
+            ("POST", "/pair/request") => return pair_request(facts),
+            ("POST", "/pair/claim") => return pair_claim(facts, head),
             ("POST", "/push/subscribe") => {
                 let (status, b) = facts.call("POST", "push/subscribe", body);
                 (status, "text/plain", b)
             }
             _ => res(("404 Not Found", "text/plain", text("not found\n"))),
         };
-        (status, ctype, out, extra, "no-store")
+        (status, ctype, out, String::new(), "no-store")
     }
 
     fn allowed(&self, facts: &Facts<'_>, head: &str) -> bool {
@@ -267,6 +225,60 @@ impl Edge {
         let origin =
             header(head, "origin").map(|o| o.strip_prefix("https://").or(o.strip_prefix("http://")).unwrap_or("\0"));
         hosts.iter().any(|h| names(h, host)) && origin.is_none_or(|o| hosts.iter().any(|h| names(h, o)))
+    }
+}
+
+fn pair_request(facts: &Facts<'_>) -> Reply {
+    let (status, raw) = facts.call("POST", "pair/request", "");
+    if !status.starts_with("200") {
+        return (status, "text/plain", raw, String::new(), "no-store");
+    }
+    let b: Value = serde_json::from_slice(&raw).unwrap_or_default();
+    let got = |k: &str| b.at(k).as_str().unwrap_or_default().to_string();
+    let max = b.at("max_age").as_u64().unwrap_or(600);
+    let cookie = format!(
+        "Set-Cookie: hd={}; Path=/; Max-Age={max}; HttpOnly; Secure; SameSite=Strict\r\n",
+        got("token")
+    );
+    let body = format!("{}\n{}", got("code"), got("hint"));
+    (status, "text/plain", body.into_bytes(), cookie, "no-store")
+}
+
+fn pair_claim(facts: &Facts<'_>, head: &str) -> Reply {
+    let (status, b) = facts.json("POST", "pair/claim", "");
+    match b.at("paired").as_bool() {
+        Some(true) => {
+            let hd = header(head, "cookie")
+                .unwrap_or_default()
+                .split(';')
+                .map(str::trim)
+                .find(|c| c.starts_with("hd="))
+                .unwrap_or_default();
+            let max = b.at("max_age").as_u64().unwrap_or_default();
+            let cookie = format!("Set-Cookie: {hd}; Path=/; Max-Age={max}; HttpOnly; Secure; SameSite=Strict\r\n");
+            let label = b.at("label").as_str().unwrap_or_default();
+            (
+                "200 OK".into(),
+                "text/plain",
+                format!("paired as {label}\n").into_bytes(),
+                cookie,
+                "no-store",
+            )
+        }
+        Some(false) => (
+            "403 Forbidden".into(),
+            "text/plain",
+            b"not approved yet: `drover serve approve <code>` on the Mac\n".to_vec(),
+            String::new(),
+            "no-store",
+        ),
+        None => (
+            status,
+            "text/plain",
+            serde_json::to_vec(&b).unwrap_or_default(),
+            String::new(),
+            "no-store",
+        ),
     }
 }
 

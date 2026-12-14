@@ -21,8 +21,7 @@ pub struct Release {
 }
 
 impl Release {
-    /// True while the release is neither completed nor aborted.
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         !matches!(self.phase, Phase::Done { .. } | Phase::Aborted { .. })
     }
 }
@@ -81,131 +80,113 @@ impl FailStep {
 pub fn fold(events: &[Event], fleet: &str) -> Option<Release> {
     let mut cur: Option<Release> = None;
     for e in events.iter().filter(|e| e.fleet == fleet) {
-        match e.kind.as_str() {
-            "cut-started" => {
-                let Some(issue) = e.issue else { continue };
-                let Some(bump) = e.str("bump").and_then(Bump::parse) else {
-                    continue;
-                };
-                let Some(prev) = e.str("prev").and_then(|s| Version::parse_bare(s).ok()) else {
-                    continue;
-                };
-                let Some(next) = e.str("next").and_then(|s| Version::parse_bare(s).ok()) else {
-                    continue;
-                };
-                let Some(tag) = e.str("tag").map(String::from) else {
-                    continue;
-                };
-                let Some(branch) = e.str("branch").map(String::from) else {
-                    continue;
-                };
-                let Some(pr) = e.val("pr").as_u64() else {
-                    continue;
-                };
-                let head_sha = e.str("sha").unwrap_or_default().to_string();
-                let channel = e.str("channel").unwrap_or("stable").to_string();
-                cur = Some(Release {
-                    fleet: fleet.to_string(),
-                    channel,
-                    bump,
-                    prev,
-                    next,
-                    tag,
-                    branch,
-                    issue,
-                    pr,
-                    head_sha,
-                    merge_sha: None,
-                    phase: Phase::BumpPr,
-                });
+        if e.kind == "cut-started" {
+            if let Some(rel) = started(e, fleet) {
+                cur = Some(rel);
             }
-            "cut-resumed" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                let step = e.str("step").and_then(FailStep::parse);
-                if let Some(sha) = e.str("sha").filter(|s| !s.is_empty()) {
-                    match step {
-                        Some(FailStep::Promote | FailStep::Tag) => {
-                            r.merge_sha = Some(sha.to_string());
-                        }
-                        _ => {
-                            r.head_sha = sha.to_string();
-                        }
-                    }
-                }
-                if let Some(step) = step {
-                    r.phase = match step {
-                        FailStep::BumpPr => Phase::BumpPr,
-                        FailStep::Promote => Phase::Promote,
-                        FailStep::Tag => Phase::Tag,
-                    };
-                }
-            }
-            "merged" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                if let Some(sha) = e.str("merge_sha").filter(|s| !s.is_empty()) {
-                    r.merge_sha = Some(sha.to_string());
-                }
-                if matches!(r.phase, Phase::BumpPr) {
-                    r.phase = Phase::Promote;
-                }
-            }
-            "cut-promoted" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                if let Some(sha) = e.str("merge_sha").filter(|s| !s.is_empty()) {
-                    r.merge_sha = Some(sha.to_string());
-                }
-                r.phase = Phase::Tag;
-            }
-            "cut-tagged" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                if let Some(sha) = e.str("sha").filter(|s| !s.is_empty()) {
-                    r.merge_sha = Some(sha.to_string());
-                }
-            }
-            "cut-done" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                let sha = e
-                    .str("sha")
-                    .map(String::from)
-                    .or_else(|| r.merge_sha.clone())
-                    .unwrap_or_default();
-                r.phase = Phase::Done { sha };
-            }
-            "cut-failed" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                let step = e.str("step").and_then(FailStep::parse).unwrap_or(match r.phase {
-                    Phase::BumpPr => FailStep::BumpPr,
-                    Phase::Promote | Phase::Done { .. } | Phase::Aborted { .. } => FailStep::Promote,
-                    Phase::Tag => FailStep::Tag,
-                    Phase::Failed { step, .. } => step,
-                });
-                let code = e.str("code").unwrap_or("FAILED").to_string();
-                let reason = e.str("reason").unwrap_or_default().to_string();
-                r.phase = Phase::Failed { step, code, reason };
-            }
-            "cut-aborted" => {
-                let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) else {
-                    continue;
-                };
-                let reason = e.str("reason").unwrap_or("aborted").to_string();
-                r.phase = Phase::Aborted { reason };
-            }
-            _ => {}
+            continue;
+        }
+        if let Some(r) = cur.as_mut().filter(|r| Some(r.issue) == e.issue) {
+            apply(r, e);
         }
     }
     cur
+}
+
+fn started(e: &Event, fleet: &str) -> Option<Release> {
+    let issue = e.issue?;
+    let bump = e.str("bump").and_then(Bump::parse)?;
+    let prev = e.str("prev").and_then(|s| Version::parse_bare(s).ok())?;
+    let next = e.str("next").and_then(|s| Version::parse_bare(s).ok())?;
+    let tag = e.str("tag").map(String::from)?;
+    let branch = e.str("branch").map(String::from)?;
+    let pr = e.val("pr").as_u64()?;
+    let head_sha = e.str("sha").unwrap_or_default().to_string();
+    let channel = e.str("channel").unwrap_or("stable").to_string();
+    Some(Release {
+        fleet: fleet.to_string(),
+        channel,
+        bump,
+        prev,
+        next,
+        tag,
+        branch,
+        issue,
+        pr,
+        head_sha,
+        merge_sha: None,
+        phase: Phase::BumpPr,
+    })
+}
+
+fn apply(r: &mut Release, e: &Event) {
+    match e.kind.as_str() {
+        "cut-resumed" => resumed(r, e),
+        "merged" => {
+            set_merge_sha(r, e, "merge_sha");
+            if matches!(r.phase, Phase::BumpPr) {
+                r.phase = Phase::Promote;
+            }
+        }
+        "cut-promoted" => {
+            set_merge_sha(r, e, "merge_sha");
+            r.phase = Phase::Tag;
+        }
+        "cut-tagged" => set_merge_sha(r, e, "sha"),
+        "cut-done" => {
+            let sha = e
+                .str("sha")
+                .map(String::from)
+                .or_else(|| r.merge_sha.clone())
+                .unwrap_or_default();
+            r.phase = Phase::Done { sha };
+        }
+        "cut-failed" => failed(r, e),
+        "cut-aborted" => {
+            let reason = e.str("reason").unwrap_or("aborted").to_string();
+            r.phase = Phase::Aborted { reason };
+        }
+        _ => {}
+    }
+}
+
+fn set_merge_sha(r: &mut Release, e: &Event, key: &str) {
+    if let Some(sha) = e.str(key).filter(|s| !s.is_empty()) {
+        r.merge_sha = Some(sha.to_string());
+    }
+}
+
+fn resumed(r: &mut Release, e: &Event) {
+    let step = e.str("step").and_then(FailStep::parse);
+    if let Some(sha) = e.str("sha").filter(|s| !s.is_empty()) {
+        match step {
+            Some(FailStep::Promote | FailStep::Tag) => {
+                r.merge_sha = Some(sha.to_string());
+            }
+            _ => {
+                r.head_sha = sha.to_string();
+            }
+        }
+    }
+    if let Some(step) = step {
+        r.phase = match step {
+            FailStep::BumpPr => Phase::BumpPr,
+            FailStep::Promote => Phase::Promote,
+            FailStep::Tag => Phase::Tag,
+        };
+    }
+}
+
+fn failed(r: &mut Release, e: &Event) {
+    let step = e.str("step").and_then(FailStep::parse).unwrap_or(match r.phase {
+        Phase::BumpPr => FailStep::BumpPr,
+        Phase::Promote | Phase::Done { .. } | Phase::Aborted { .. } => FailStep::Promote,
+        Phase::Tag => FailStep::Tag,
+        Phase::Failed { step, .. } => step,
+    });
+    let code = e.str("code").unwrap_or("FAILED").to_string();
+    let reason = e.str("reason").unwrap_or_default().to_string();
+    r.phase = Phase::Failed { step, code, reason };
 }
 
 /// Active (non-terminal) release for `fleet`, if any.
@@ -213,8 +194,7 @@ pub fn active(events: &[Event], fleet: &str) -> Option<Release> {
     fold(events, fleet).filter(Release::is_active)
 }
 
-/// True when `(fleet, issue)` is the tracking issue of an active release.
-pub fn is_bump_issue(events: &[Event], fleet: &str, issue: u64) -> bool {
+pub(crate) fn is_bump_issue(events: &[Event], fleet: &str, issue: u64) -> bool {
     active(events, fleet).is_some_and(|r| r.issue == issue)
 }
 
@@ -223,65 +203,61 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn ev(ts: u64, kind: &str, data: serde_json::Value) -> Event {
+        Event::new(ts, "drover", Some(500), kind, data)
+    }
+
+    fn started_patch() -> Event {
+        ev(
+            10,
+            "cut-started",
+            json!({
+                "channel": "stable",
+                "bump": "patch",
+                "prev": "0.2.4",
+                "next": "0.2.5",
+                "tag": "v0.2.5",
+                "branch": "release/v0.2.5",
+                "pr": 501,
+                "sha": "1111111111111111111111111111111111111111",
+                "by": "owner"
+            }),
+        )
+    }
+
     #[test]
     fn folds_full_release_lifecycle_and_resume() {
-        let ev = vec![
-            Event::new(
-                10,
-                "drover",
-                Some(500),
-                "cut-started",
-                json!({
-                    "channel": "stable",
-                    "bump": "patch",
-                    "prev": "0.2.4",
-                    "next": "0.2.5",
-                    "tag": "v0.2.5",
-                    "branch": "release/v0.2.5",
-                    "pr": 501,
-                    "sha": "1111111111111111111111111111111111111111",
-                    "by": "owner"
-                }),
-            ),
-            Event::new(
+        let events = vec![
+            started_patch(),
+            ev(
                 20,
-                "drover",
-                Some(500),
                 "cut-failed",
                 json!({"step": "bump-pr", "code": "CI_RED", "reason": "clippy failed"}),
             ),
-            Event::new(
+            ev(
                 30,
-                "drover",
-                Some(500),
                 "cut-resumed",
                 json!({"step": "bump-pr", "sha": "2222222222222222222222222222222222222222", "by": "owner"}),
             ),
-            Event::new(
+            ev(
                 40,
-                "drover",
-                Some(500),
                 "merged",
                 json!({"merge_sha": "3333333333333333333333333333333333333333"}),
             ),
-            Event::new(
+            ev(
                 50,
-                "drover",
-                Some(500),
                 "cut-promoted",
                 json!({"tag": "v0.2.5", "merge_sha": "3333333333333333333333333333333333333333", "prev_main": "0000000000000000000000000000000000000000", "forced": false}),
             ),
-            Event::new(
+            ev(
                 60,
-                "drover",
-                Some(500),
                 "cut-done",
                 json!({"tag": "v0.2.5", "sha": "3333333333333333333333333333333333333333", "channel": "stable"}),
             ),
         ];
-        assert!(is_bump_issue(&ev[..3], "drover", 500));
-        assert_eq!(active(&ev[..4], "drover").map(|r| r.phase), Some(Phase::Promote));
-        let done = fold(&ev, "drover").unwrap_or_else(|| unreachable!());
+        assert!(is_bump_issue(&events[..3], "drover", 500));
+        assert_eq!(active(&events[..4], "drover").map(|r| r.phase), Some(Phase::Promote));
+        let done = fold(&events, "drover").unwrap_or_else(|| unreachable!());
         assert!(!done.is_active());
         assert_eq!(
             done.phase,
@@ -294,23 +270,7 @@ mod tests {
     #[test]
     fn resume_at_promote_preserves_head_sha_and_sets_merge_sha() {
         let ev = vec![
-            Event::new(
-                10,
-                "drover",
-                Some(500),
-                "cut-started",
-                json!({
-                    "channel": "stable",
-                    "bump": "patch",
-                    "prev": "0.2.4",
-                    "next": "0.2.5",
-                    "tag": "v0.2.5",
-                    "branch": "release/v0.2.5",
-                    "pr": 501,
-                    "sha": "1111111111111111111111111111111111111111",
-                    "by": "owner"
-                }),
-            ),
+            started_patch(),
             Event::new(
                 20,
                 "drover",

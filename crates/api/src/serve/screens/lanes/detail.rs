@@ -212,47 +212,23 @@ impl<'a> Parts<'a> {
     }
 }
 
-pub(super) fn brief(ctx: &Ctx, agent: &str, spawn: Option<&Event>, issue: Option<Tap>, open: bool) -> Vec<k::Block> {
-    let Ok(b) = std::fs::read_to_string(crate::spawn::brief_copy(ctx, agent)) else {
-        let none = text(
-            "brief-none",
-            "no stored brief: this lane was spawned before drover kept one",
-        );
-        return vec![side("brief", "brief", vec![none]).block()];
-    };
-    let size = format!(
-        "drover's copy of .brief.md, stored at spawn · {} KB",
-        b.len().div_ceil(1024)
-    );
-    let rest = |md: &str| {
-        let s = side(
-            "brief-rest",
-            "brief · role, rules and contract",
-            vec![prose("brief-rest-p", md)],
-        );
-        s.fold(SectionFold { open }).footer(size.as_str()).block()
-    };
-    let Some(p) = Parts::of(&b) else {
-        return vec![rest(&b)];
-    };
+fn spec_mark(ctx: &Ctx, agent: &str, spawn: Option<&Event>, issue: Option<Tap>) -> Option<k::Block> {
     let changed = spawn.and_then(|e| {
         let n = e.issue?;
         let now = crate::spawn::spec_sha(ctx, &e.fleet, n)?;
         (crate::spawn::briefed_spec(ctx, agent)? != now).then_some(n)
     });
-    let mark = changed.map(|n| {
+    changed.map(|n| {
         let row = titled("changed", "Spec changed since spawn")
             .badge(label("changed", Tone::Warn))
             .subtitle(toned(format!("#{n} changed after this lane was briefed"), Tone::Warn))
             .value("open issue");
         rows_list("brief-changed", vec![issue.map_or(row.clone(), |t| row.tap(t)).block()])
-    });
-    let mut out = vec![side(
-        "brief-issue",
-        &format!("brief · {}", p.head),
-        mark.into_iter().chain([prose("brief-issue-p", &p.issue)]).collect(),
-    )
-    .block()];
+    })
+}
+
+fn brief_extras(p: &Parts<'_>) -> Vec<k::Block> {
+    let mut out = vec![];
     if let Some(a) = p.amendments {
         let a = if a.is_empty() {
             text("brief-amend-t", "none")
@@ -281,6 +257,40 @@ pub(super) fn brief(ctx: &Ctx, agent: &str, spawn: Option<&Event>, issue: Option
             .block(),
         );
     }
+    out
+}
+
+pub(super) fn brief(ctx: &Ctx, agent: &str, spawn: Option<&Event>, issue: Option<Tap>, open: bool) -> Vec<k::Block> {
+    let Ok(b) = std::fs::read_to_string(crate::spawn::brief_copy(ctx, agent)) else {
+        let none = text(
+            "brief-none",
+            "no stored brief: this lane was spawned before drover kept one",
+        );
+        return vec![side("brief", "brief", vec![none]).block()];
+    };
+    let size = format!(
+        "drover's copy of .brief.md, stored at spawn · {} KB",
+        b.len().div_ceil(1024)
+    );
+    let rest = |md: &str| {
+        let s = side(
+            "brief-rest",
+            "brief · role, rules and contract",
+            vec![prose("brief-rest-p", md)],
+        );
+        s.fold(SectionFold { open }).footer(size.as_str()).block()
+    };
+    let Some(p) = Parts::of(&b) else {
+        return vec![rest(&b)];
+    };
+    let mark = spec_mark(ctx, agent, spawn, issue);
+    let mut out = vec![side(
+        "brief-issue",
+        &format!("brief · {}", p.head),
+        mark.into_iter().chain([prose("brief-issue-p", &p.issue)]).collect(),
+    )
+    .block()];
+    out.extend(brief_extras(&p));
     out.push(rest(&p.folded));
     out
 }

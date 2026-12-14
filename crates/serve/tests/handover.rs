@@ -250,18 +250,8 @@ fn a_serve_over_its_memory_limit_hands_over_with_no_failed_request() {
         std::fs::write(&c.config, cfg).unwrap();
     };
     limit(1);
-    let high = || {
-        read(&c.state)
-            .unwrap()
-            .iter()
-            .filter(|e| e.kind == "serve-mem-high")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let t = Instant::now();
-    while high().is_empty() && t.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let high = || mem_high(&c.state);
+    until(30, || !high().is_empty());
     limit(100_000);
     let t = Instant::now();
     while log.lock().unwrap().matches("drover serve: phone page on").count() < 2
@@ -346,6 +336,15 @@ fn a_serve_that_starts_over_its_memory_limit_logs_once_and_keeps_serving() {
         "a fresh copy would start over it too: {high:?}"
     );
     assert!(still.is_none() && !log.contains("phone page on"), "no handover: {log}");
+}
+
+fn mem_high(state: &std::path::Path) -> Vec<Event> {
+    read(state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "serve-mem-high")
+        .cloned()
+        .collect()
 }
 
 fn serve(c: &drover::Ctx, addr: &str) -> std::process::Child {
@@ -549,18 +548,8 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
     }
     std::thread::sleep(Duration::from_millis(3_000));
     std::fs::write(&c.config, cfg(1)).unwrap();
-    let high = || {
-        read(&c.state)
-            .unwrap()
-            .iter()
-            .filter(|e| e.kind == "serve-mem-high")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let t = Instant::now();
-    while high().is_empty() && t.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let high = || mem_high(&c.state);
+    until(30, || !high().is_empty());
     std::fs::write(&c.config, cfg(100_000)).unwrap();
     let t = Instant::now();
     while log.lock().unwrap().matches("phone page on").count() < 5 && t.elapsed() < Duration::from_secs(60) {

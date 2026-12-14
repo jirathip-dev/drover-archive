@@ -278,11 +278,7 @@ fn why_on_a_line_says_what_drover_why_prints_for_it() {
     assert!(one.contains("· base"), "{one}");
 }
 
-#[test]
-fn the_log_pages_newest_first_and_a_commit_opens_its_message_and_files() {
-    let repo = repo("code-log");
-    let c = board(&repo);
-    merged(&repo, &c);
+fn push_many_steps(repo: &Repo) {
     g(&repo.seed, &["checkout", "-qb", "many"]);
     for i in 0..55 {
         g(
@@ -298,22 +294,24 @@ fn the_log_pages_newest_first_and_a_commit_opens_its_message_and_files() {
     }
     g(&repo.seed, &["push", "-q", "origin", "many"]);
     g(&repo.local, &["fetch", "-q", "origin"]);
-    let f = fake();
-    let r = Git(&f);
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    let l = api(&s, "log?ref=many");
-    let subjects: Vec<&str> = (l["commits"].as_array().unwrap().iter())
+}
+
+fn subjects(v: &Value) -> Vec<&str> {
+    (v["commits"].as_array().unwrap().iter())
         .map(|c| c["subject"].as_str().unwrap())
-        .collect();
+        .collect()
+}
+
+fn assert_log_pages(s: &Server) {
+    let l = api(s, "log?ref=many");
+    let first = subjects(&l);
     assert_eq!(
-        (subjects.len(), subjects[0], l["more"].clone()),
+        (first.len(), first[0], l["more"].clone()),
         (50, "step 54 (#254)", json!(50))
     );
     assert_eq!(l["commits"][0]["issue"], json!(254));
-    let next = api(&s, "log?ref=many&skip=50");
-    let rest: Vec<&str> = (next["commits"].as_array().unwrap().iter())
-        .map(|c| c["subject"].as_str().unwrap())
-        .collect();
+    let next = api(s, "log?ref=many&skip=50");
+    let rest = subjects(&next);
     assert_eq!(
         (&rest[..6], rest.len(), next["more"].clone()),
         (
@@ -329,29 +327,42 @@ fn the_log_pages_newest_first_and_a_commit_opens_its_message_and_files() {
             Value::Null
         )
     );
-    let file = api(&s, "log?path=a.rs");
-    let of: Vec<&str> = (file["commits"].as_array().unwrap().iter())
-        .map(|c| c["subject"].as_str().unwrap())
-        .collect();
-    assert_eq!(of, ["meter: count sends", "base"]);
-    let show = api(&s, &format!("commit/{}", repo.head));
+    let file = api(s, "log?path=a.rs");
+    assert_eq!(subjects(&file), ["meter: count sends", "base"]);
+}
+
+fn assert_commit_opens(s: &Server, repo: &Repo) {
+    let show = api(s, &format!("commit/{}", repo.head));
     assert_eq!(
         show["message"],
         json!("meter: count sends\n\nEvery send once, retries included.")
     );
     assert_eq!(show["files"], json!([{"path": "a.rs", "adds": 1, "dels": 1}]));
-    let (_, body) = get(&s, "/screens/desk/code/sendmeter/log?ref=many");
+    let (_, body) = get(s, "/screens/desk/code/sendmeter/log?ref=many");
     assert!(
         body.contains("step 54 (#254)") && body.contains("older commits") && body.contains("skip=50"),
         "{body}"
     );
-    let (_, sheet) = get(&s, &format!("/screens/desk/code/sendmeter/commit/{}", repo.head));
+    let (_, sheet) = get(s, &format!("/screens/desk/code/sendmeter/commit/{}", repo.head));
     assert!(
         sheet.contains("Every send once, retries included.") && sheet.contains("\"a.rs\""),
         "{sheet}"
     );
     let at = format!("/screens/desk/code/sendmeter?ref={}&path=a.rs&view=file", repo.head);
     assert!(sheet.contains(&at), "{sheet}");
+}
+
+#[test]
+fn the_log_pages_newest_first_and_a_commit_opens_its_message_and_files() {
+    let repo = repo("code-log");
+    let c = board(&repo);
+    merged(&repo, &c);
+    push_many_steps(&repo);
+    let f = fake();
+    let r = Git(&f);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    assert_log_pages(&s);
+    assert_commit_opens(&s, &repo);
 }
 
 #[test]

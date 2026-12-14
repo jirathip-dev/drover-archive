@@ -111,6 +111,9 @@ impl Tail {
     }
 }
 
+type LiveRead<'a> = (&'a lanes::Lane, usize, Option<Cursor>);
+type ArchRead<'a> = (&'a lanes::Lane, usize);
+
 /// Each lane's last lines, numbered and masked, fed in the background; a lane sheet reads only these.
 #[derive(Default)]
 pub struct Tails {
@@ -210,6 +213,38 @@ impl Tails {
                 .any(|t| t.read_at == 0 || t.watched(now) && (!t.archived && t.read_at < now || !t.deep))
     }
 
+    fn due<'a>(&self, all: &'a [lanes::Lane], now: u64) -> (Vec<LiveRead<'a>>, Vec<ArchRead<'a>>) {
+        let names: std::collections::HashSet<&str> = all.iter().map(|l| l.name.as_str()).collect();
+        let mut live: Vec<LiveRead<'a>> = vec![];
+        let mut arch: Vec<ArchRead<'a>> = vec![];
+        let mut m = lock(&self.lanes);
+        m.retain(|k, _| names.contains(k.as_str()));
+        for l in all {
+            let t = m.entry(l.name.clone()).or_default();
+            let w = t.watched(now);
+            let due = if l.session.is_some() {
+                t.read_at == 0 || w && (t.read_at < now || !t.deep)
+            } else {
+                t.read_at == 0 || !t.archived || w && !t.deep
+            };
+            if !due {
+                continue;
+            }
+            let n = if w && (!t.deep || l.session.is_none() && !t.archived) {
+                DEEP
+            } else {
+                200
+            };
+            if let Some(s) = &l.session {
+                let since = ((!w || t.deep) && t.pid == s.pid).then_some(t.cursor).flatten();
+                live.push((l, n, since));
+            } else {
+                arch.push((l, n));
+            }
+        }
+        (live, arch)
+    }
+
     fn bound(m: &mut BTreeMap<String, Tail>, now: u64) {
         for t in m.values_mut() {
             t.trim(now);
@@ -248,38 +283,18 @@ impl Server<'_> {
             return;
         };
         let all = crate::snapshot::lanes(&ctx, &cfg, (&ev, &ev.states), &list);
-        let names: std::collections::HashSet<&str> = all.iter().map(|l| l.name.as_str()).collect();
-        let mut live: Vec<(&lanes::Lane, usize, Option<Cursor>)> = vec![];
-        let mut arch: Vec<(&lanes::Lane, usize)> = vec![];
-        let mut m = lock(&self.tails.lanes);
-        m.retain(|k, _| names.contains(k.as_str()));
-        for l in &all {
-            let t = m.entry(l.name.clone()).or_default();
-            let w = t.watched(now);
-            let due = if l.session.is_some() {
-                t.read_at == 0 || w && (t.read_at < now || !t.deep)
-            } else {
-                t.read_at == 0 || !t.archived || w && !t.deep
-            };
-            if !due {
-                continue;
-            }
-            let n = if w && (!t.deep || l.session.is_none() && !t.archived) {
-                DEEP
-            } else {
-                200
-            };
-            if let Some(s) = &l.session {
-                let since = ((!w || t.deep) && t.pid == s.pid).then_some(t.cursor).flatten();
-                live.push((l, n, since));
-            } else {
-                arch.push((l, n));
-            }
-        }
-        drop(m);
+        let (live, arch) = self.tails.due(&all, now);
         if live.is_empty() && arch.is_empty() {
             return;
         }
+        let changed = self.read_due(&ctx, live, arch, now);
+        if changed {
+            self.hub.kick();
+        }
+        Tails::bound(&mut lock(&self.tails.lanes), now);
+    }
+
+    fn read_due(&self, ctx: &Ctx, live: Vec<LiveRead<'_>>, arch: Vec<ArchRead<'_>>, now: u64) -> bool {
         let reqs: Vec<(&str, Option<Cursor>, Option<usize>)> = live
             .iter()
             .filter_map(|(l, n, c)| Some((l.session.as_ref()?.name.as_str(), *c, Some(*n))))
@@ -296,12 +311,9 @@ impl Server<'_> {
         for (l, n) in arch {
             changed |= self
                 .tails
-                .put_one(&l.name, archived(&ctx, &l.name), n, now, Source::Archived);
+                .put_one(&l.name, archived(ctx, &l.name), n, now, Source::Archived);
         }
-        if changed {
-            self.hub.kick();
-        }
-        Tails::bound(&mut lock(&self.tails.lanes), now);
+        changed
     }
 
     pub(super) fn tick(&self) {

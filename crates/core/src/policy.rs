@@ -5,8 +5,7 @@ use crate::Ctx;
 use anyhow::Result;
 use std::path::PathBuf;
 
-/// The most bytes of owner or repo text a brief carries.
-pub const MAX_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_BYTES: usize = 16 * 1024;
 
 const DEFAULT: &str = include_str!("../roles/orchestrator/policy.md");
 

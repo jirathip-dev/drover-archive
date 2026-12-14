@@ -8,12 +8,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-fn env_lock() -> MutexGuard<'static, ()> {
+pub(crate) fn env_lock() -> MutexGuard<'static, ()> {
     static ENV: Mutex<()> = Mutex::new(());
     ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn clear_lane() {
+pub(crate) fn clear_lane() {
     std::env::remove_var("DROVER_LANE");
     std::env::remove_var("FLEET_LANE");
 }
@@ -26,7 +26,7 @@ struct Repo {
     staging_sha: String,
 }
 
-fn write_file(root: &Path, rel: &str, text: &str) {
+pub(crate) fn write_file(root: &Path, rel: &str, text: &str) {
     let p = root.join(rel);
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent).unwrap();
@@ -65,7 +65,7 @@ fn setup_local_repo(name: &str, staging_files: &[(&str, &str)]) -> Repo {
     }
 }
 
-fn setup_bare_mirror(dir: &Path, name: &str, seed_from: &Path) -> PathBuf {
+pub(crate) fn setup_bare_mirror(dir: &Path, name: &str, seed_from: &Path) -> PathBuf {
     let m = dir.join(format!("{name}.git"));
     std::fs::create_dir_all(&m).unwrap();
     g(&m, &["init", "--bare", "-q"]);
@@ -76,7 +76,7 @@ fn setup_bare_mirror(dir: &Path, name: &str, seed_from: &Path) -> PathBuf {
     m
 }
 
-fn local_config(forge: &Path, work: &Path, extra_fleet: &str, extra_toml: &str) -> String {
+pub(crate) fn local_config(forge: &Path, work: &Path, extra_fleet: &str, extra_toml: &str) -> String {
     format!(
         "{}\n{extra_toml}",
         CONFIG
@@ -120,7 +120,7 @@ fn install_promote_guard(forge: &Path, audit_log: &Path) {
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn events_of(c: &Ctx, kind: &str) -> Vec<Event> {
+pub(crate) fn events_of(c: &Ctx, kind: &str) -> Vec<Event> {
     read(&c.state)
         .unwrap()
         .to_vec()
@@ -197,6 +197,24 @@ fn promotion_pipeline_blocks_until_green_at_staging_head_then_promotes_and_pushe
     assert_eq!(events_of(&c, "promoted").len(), 1);
 }
 
+fn alias(forge: &Path, mirror: &Path, url: &str) {
+    let key = format!("url.{}.insteadOf", mirror.display());
+    g(forge, &["config", &key, url]);
+}
+
+fn record_nightly_watch(c: &Ctx, ts: u64, run: &str, sha: &str, jobs: &serde_json::Value) {
+    let data = json!({
+        "watch": "nightly",
+        "mirror": "gl",
+        "branch": "staging",
+        "run": run,
+        "sha": sha,
+        "url": format!("https://gitlab.com/group/app/-/pipelines/{run}"),
+        "jobs": jobs
+    });
+    append(&c.state, &Event::new(ts, "sendmeter", None, "watch-run", data)).unwrap();
+}
+
 #[test]
 fn cloud_nightly_guard_enforces_green_watch_run_on_staging() {
     let _g = env_lock();
@@ -204,22 +222,8 @@ fn cloud_nightly_guard_enforces_green_watch_run_on_staging() {
     let repo = setup_local_repo("promote-cloud-nightly", &[]);
     let ci_mirror = setup_bare_mirror(&repo.dir, "gitlab", &repo.forge);
     let code_mirror = setup_bare_mirror(&repo.dir, "github", &repo.forge);
-    g(
-        &repo.forge,
-        &[
-            "config",
-            &format!("url.{}.insteadOf", ci_mirror.display()),
-            "git@gitlab.com:group/app.git",
-        ],
-    );
-    g(
-        &repo.forge,
-        &[
-            "config",
-            &format!("url.{}.insteadOf", code_mirror.display()),
-            "https://github.com/owner/app.git",
-        ],
-    );
+    alias(&repo.forge, &ci_mirror, "git@gitlab.com:group/app.git");
+    alias(&repo.forge, &code_mirror, "https://github.com/owner/app.git");
     let conf = local_config(
         &repo.forge,
         &repo.work,
@@ -233,49 +237,20 @@ fn cloud_nightly_guard_enforces_green_watch_run_on_staging() {
     assert_eq!(code, 3, "unseen cloud nightly must block: {out}");
     assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
 
-    append(
-        &c.state,
-        &Event::new(
-            100,
-            "sendmeter",
-            None,
-            "watch-run",
-            json!({
-                "watch": "nightly",
-                "mirror": "gl",
-                "branch": "staging",
-                "run": "10",
-                "sha": repo.staging_sha,
-                "url": "https://gitlab.com/group/app/-/pipelines/10",
-                "jobs": {"e2e": "red", "unit": "green"}
-            }),
-        ),
-    )
-    .unwrap();
+    record_nightly_watch(
+        &c,
+        100,
+        "10",
+        &repo.staging_sha,
+        &json!({"e2e": "red", "unit": "green"}),
+    );
     let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
     assert_eq!(code, 3, "red cloud nightly must block: {out}");
     assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
     assert!(out.contains("e2e"), "out={out}");
 
-    append(
-        &c.state,
-        &Event::new(
-            200,
-            "sendmeter",
-            None,
-            "watch-run",
-            json!({
-                "watch": "nightly",
-                "mirror": "gl",
-                "branch": "staging",
-                "run": "11",
-                "sha": repo.staging_sha,
-                "url": "https://gitlab.com/group/app/-/pipelines/11",
-                "jobs": {"e2e": "green", "lint": "skipped"}
-            }),
-        ),
-    )
-    .unwrap();
+    let jobs = json!({"e2e": "green", "lint": "skipped"});
+    record_nightly_watch(&c, 200, "11", &repo.staging_sha, &jobs);
     let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
     assert_eq!(code, 0, "green cloud nightly must pass: out={out}");
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);

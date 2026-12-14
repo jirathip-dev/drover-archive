@@ -180,30 +180,26 @@ fn side(v: &Value) -> Vec<String> {
     side.map(|b| b["id"].as_str().unwrap().to_string()).collect()
 }
 
-#[test]
-fn an_impl_lane_view_shows_its_figures_the_latest_verdict_and_its_stored_brief_beside_the_transcript() {
-    let (c, r) = fixture("lane-view");
-    keep_brief(&c, IMPL, &brief());
-    spec(&c, 12, "AC: the meter works, in bytes.");
+fn seed_two_fail_verdicts(c: &drover::Ctx) {
     verdict(
-        &c,
+        c,
         12,
         ("FAIL", 1, "/wt/old/verdict.md"),
         "FAIL\n\n- blocking [ac] a.rs:1: first",
         T - 900,
     );
     verdict(
-        &c,
+        c,
         12,
         ("FAIL", 2, "/wt/sendmeter-rev-12-r2/verdict.md"),
         "FAIL\n\n## Blocking\n\n- blocking [ac] src/meter.rs:4: off by one",
         T - 600,
     );
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    let (v, _) = view(&s, &c, IMPL);
-    assert_eq!((&v["type"], &v["title"]), (&json!("screen"), &json!(IMPL)), "{v}");
+}
+
+fn assert_impl_tiles_and_side(v: &Value) {
     assert_eq!(
-        tiles(&v),
+        tiles(v),
         [
             "tok/s · last turn 42",
             "tok/s · session 38",
@@ -219,7 +215,7 @@ fn an_impl_lane_view_shows_its_figures_the_latest_verdict_and_its_stored_brief_b
         ]
     );
     assert_eq!(
-        side(&v),
+        side(v),
         [
             "verdict",
             "brief-issue",
@@ -231,16 +227,22 @@ fn an_impl_lane_view_shows_its_figures_the_latest_verdict_and_its_stored_brief_b
         "Verdict over the Brief, in the side column: {v}"
     );
     assert!(
-        find(&v, "transcript").unwrap().get("side").is_none(),
+        find(v, "transcript").unwrap().get("side").is_none(),
         "the transcript is the main column"
     );
-    let verdict = find(&v, "verdict").unwrap();
+}
+
+fn assert_latest_verdict(v: &Value) {
+    let verdict = find(v, "verdict").unwrap();
     assert_eq!(verdict["header"], "verdict · latest for #12");
     assert_eq!(find(verdict, "verdict-head").unwrap()["title"], "review 2 · FAIL");
     assert!(find(verdict, "verdict-body").unwrap()["parts"]
         .to_string()
         .contains("off by one"));
-    let issue = find(&v, "brief-issue").unwrap();
+}
+
+fn assert_brief_parts(v: &Value) {
+    let issue = find(v, "brief-issue").unwrap();
     assert_eq!(issue["header"], "brief · Issue #12: Fix the meter");
     assert_eq!(find(issue, "changed").unwrap()["title"], "Spec changed since spawn");
     let parts = find(issue, "brief-issue-p").unwrap()["parts"]
@@ -255,13 +257,16 @@ fn an_impl_lane_view_shows_its_figures_the_latest_verdict_and_its_stored_brief_b
         !issue.to_string().contains("Architecture:"),
         "the ADR line is its own part"
     );
-    assert!(find(&v, "brief-amend-p").unwrap().to_string().contains("count bytes"));
-    assert!(find(&v, "brief-findings-p").unwrap().to_string().contains("off by one"));
-    assert!(find(&v, "brief-adr-p")
+    assert!(find(v, "brief-amend-p").unwrap().to_string().contains("count bytes"));
+    assert!(find(v, "brief-findings-p").unwrap().to_string().contains("off by one"));
+    assert!(find(v, "brief-adr-p")
         .unwrap()
         .to_string()
         .contains("docs/architecture/meter/"));
-    let rest = find(&v, "brief-rest").unwrap();
+}
+
+fn assert_brief_rest_folds_read_only(v: &Value) {
+    let rest = find(v, "brief-rest").unwrap();
     assert_eq!(
         rest["fold"],
         json!({"open": false}),
@@ -273,13 +278,28 @@ fn an_impl_lane_view_shows_its_figures_the_latest_verdict_and_its_stored_brief_b
         .as_str()
         .unwrap()
         .starts_with("drover's copy of .brief.md, stored at spawn"));
-    for id in side(&v) {
-        let text = find(&v, &id).unwrap().to_string();
+    for id in side(v) {
+        let text = find(v, &id).unwrap().to_string();
         assert!(
             !text.contains("\"button\"") && !text.contains("\"action\""),
             "read-only: {id}"
         );
     }
+}
+
+#[test]
+fn an_impl_lane_view_shows_its_figures_the_latest_verdict_and_its_stored_brief_beside_the_transcript() {
+    let (c, r) = fixture("lane-view");
+    keep_brief(&c, IMPL, &brief());
+    spec(&c, 12, "AC: the meter works, in bytes.");
+    seed_two_fail_verdicts(&c);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let (v, _) = view(&s, &c, IMPL);
+    assert_eq!((&v["type"], &v["title"]), (&json!("screen"), &json!(IMPL)), "{v}");
+    assert_impl_tiles_and_side(&v);
+    assert_latest_verdict(&v);
+    assert_brief_parts(&v);
+    assert_brief_rest_folds_read_only(&v);
 }
 
 #[test]

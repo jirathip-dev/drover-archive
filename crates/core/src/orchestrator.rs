@@ -59,8 +59,7 @@ pub fn fleet_of<'a>(events: &'a [Event], id: &str) -> Result<&'a str> {
     Ok(&find(events, id)?.fleet)
 }
 
-/// Whether thread `id` covers `fleet` (same fleet, or the `all` desk).
-pub fn covers_fleet(events: &[Event], id: &str, fleet: &str) -> Result<bool> {
+pub(crate) fn covers_fleet(events: &[Event], id: &str, fleet: &str) -> Result<bool> {
     let f = fleet_of(events, id)?;
     Ok(f == fleet || f == "all")
 }
@@ -421,8 +420,7 @@ pub fn drop_uploads(ctx: &Ctx, cfg: &Config, id: &str, files: &[Value]) {
     }
 }
 
-/// Delete `uploads/` folders of threads archived longer than `keep_days`; returns the number of files deleted.
-pub fn prune_uploads(ctx: &Ctx, cfg: &Config, now: u64, keep_days: u64) -> Result<usize> {
+pub(crate) fn prune_uploads(ctx: &Ctx, cfg: &Config, now: u64, keep_days: u64) -> Result<usize> {
     let Ok(entries) = std::fs::read_dir(dir(ctx, cfg, "")) else {
         return Ok(0);
     };
@@ -859,52 +857,20 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Resu
         .as_ref()
         .filter(|a| a.status().is_none() || a.hollow() || (!a.acp && a.status() == Some(Status::Done)))
     {
-        let was = if ended.hollow() {
-            "hollow"
-        } else {
-            ended.status().map_or("exited", Status::word)
-        };
-        crate::session::transcript::archive(r, ctx, agent).ok();
-        let w = r.shed().context(crate::config::NO_RUNTIME)?.wire;
-        let target = json!(crate::shed::proto::Target { name: agent.into() });
-        crate::shed::call(r, &w, crate::shed::proto::Method::Kill, target.clone()).ok();
-        crate::shed::call(r, &w, crate::shed::proto::Method::Rm, target)?;
+        let was = remove_ended(ctx, r, agent, ended)?;
         return start(ctx, cfg, r, (t, Some(was)), &events, line);
     }
     let agents: Vec<Session> = found.into_iter().collect();
     let begun = of(&events, id).rfind(|e| e.kind == "orchestrator-start");
-    let model = runnable(cfg, r, &events, t)?.1.model;
-    let picked = begun.is_some_and(|s| {
-        s.data.get("model").is_some_and(|m| m.as_str() != model.as_deref())
-            || of(&events, id).any(|e| e.kind == "thread-model" && e.seq > s.seq)
-    });
+    let picked = model_picked(cfg, r, &events, t, begun)?;
     if last.is_some_and(|l| l.kind != "orchestrator-start") && !agents.is_empty() && !picked {
-        let mut was = begun.map(|s| s.data.clone()).unwrap_or_default();
-        was.remove("replaced");
-        let mut d = Value::Object(was);
-        d.put("thread", json!(id))
-            .put("agent", json!(agent))
-            .put("resumed", json!(true));
-        started(ctx, cfg, t, d)?;
+        resumed(ctx, cfg, t, agent, begun)?;
         return once(ctx, cfg, r, t, line);
     }
     let awake = last.filter(|s| s.kind == "orchestrator-start" && !agents.is_empty());
     let stuck = awake.and(hung(ctx, cfg, &events, &agents, id));
     let Some(s) = awake.filter(|_| !picked && stuck.is_none()) else {
-        match (awake, stuck) {
-            (Some(s), Some((_, quiet))) => end(ctx, cfg, r, (t, s), json!({"why": "hung", "quiet_secs": quiet}))?,
-            (Some(s), None) => {
-                close(ctx, r, s)?;
-                let d = json!({"thread": id, "agent": s.str("agent"), "why": "model"});
-                emit(
-                    &ctx.state,
-                    cfg,
-                    Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
-                )?;
-            }
-            (None, _) if !agents.is_empty() => term::close(ctx, r, agent).map(drop)?,
-            _ => {}
-        }
+        retire(ctx, cfg, r, t, (awake, stuck), (agent, !agents.is_empty()))?;
         return start(ctx, cfg, r, (t, None), &working(&ctx.state)?, line);
     };
     let agent = s.str("agent").unwrap_or_default();
@@ -912,6 +878,67 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Resu
     crate::shed::prompt_with(r, agent, &line.text, &files)?;
     held(ctx, cfg, r, t, &events, agents.first())?;
     Ok(agent.into())
+}
+
+fn remove_ended(ctx: &Ctx, r: &dyn Runner, agent: &str, ended: &Session) -> Result<&'static str> {
+    let was = if ended.hollow() {
+        "hollow"
+    } else {
+        ended.status().map_or("exited", Status::word)
+    };
+    crate::session::transcript::archive(r, ctx, agent).ok();
+    let w = r.shed().context(crate::config::NO_RUNTIME)?.wire;
+    let target = json!(crate::shed::proto::Target { name: agent.into() });
+    crate::shed::call(r, &w, crate::shed::proto::Method::Kill, target.clone()).ok();
+    crate::shed::call(r, &w, crate::shed::proto::Method::Rm, target)?;
+    Ok(was)
+}
+
+fn model_picked(cfg: &Config, r: &dyn Runner, events: &[Event], t: &Event, begun: Option<&Event>) -> Result<bool> {
+    let id = t.str("thread").unwrap_or_default();
+    let model = runnable(cfg, r, events, t)?.1.model;
+    Ok(begun.is_some_and(|s| {
+        s.data.get("model").is_some_and(|m| m.as_str() != model.as_deref())
+            || of(events, id).any(|e| e.kind == "thread-model" && e.seq > s.seq)
+    }))
+}
+
+fn resumed(ctx: &Ctx, cfg: &Config, t: &Event, agent: &str, begun: Option<&Event>) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    let mut was = begun.map(|s| s.data.clone()).unwrap_or_default();
+    was.remove("replaced");
+    let mut d = Value::Object(was);
+    d.put("thread", json!(id))
+        .put("agent", json!(agent))
+        .put("resumed", json!(true));
+    started(ctx, cfg, t, d)?;
+    Ok(())
+}
+
+fn retire(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    t: &Event,
+    (awake, stuck): (Option<&Event>, Option<(&Event, u64)>),
+    (agent, live): (&str, bool),
+) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    match (awake, stuck) {
+        (Some(s), Some((_, quiet))) => end(ctx, cfg, r, (t, s), json!({"why": "hung", "quiet_secs": quiet}))?,
+        (Some(s), None) => {
+            close(ctx, r, s)?;
+            let d = json!({"thread": id, "agent": s.str("agent"), "why": "model"});
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
+            )?;
+        }
+        (None, _) if live => term::close(ctx, r, agent).map(drop)?,
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Thread `id`'s awake ACP conductor reporting `working` with no CPU and no output for `stall_minutes`: its start and quiet seconds.
@@ -978,8 +1005,7 @@ pub fn role<'a>(cfg: &'a Config, repo: &str) -> Result<(&'a str, &'a Role)> {
     }
 }
 
-/// A fleet's default orchestrator: its impl role on `lane-orchestrator`, without its MCP.
-pub fn of_impl(r: &Role) -> Role {
+pub(crate) fn of_impl(r: &Role) -> Role {
     let mut o = Role {
         profile: Some("lane-orchestrator".into()),
         mcp: Some(vec![]),
@@ -1078,8 +1104,7 @@ fn on_agent(cfg: &Config, fleet: &str, mut r: Role, a: Option<&str>) -> Role {
     r
 }
 
-/// The shed account orchestrator role `r` of fleet `fleet` runs on: the orchestrator role's when it runs the same ACP agent, else the one a fleet role on that agent pins, else shed's pick.
-pub fn account_of(cfg: &Config, fleet: &str, r: &Role) -> crate::config::Account {
+pub(crate) fn account_of(cfg: &Config, fleet: &str, r: &Role) -> crate::config::Account {
     let agent = crate::models::agent(cfg, fleet, r);
     let same = |x: &Role| crate::models::agent(cfg, fleet, x) == agent;
     if role(cfg, fleet).is_ok_and(|o| same(o.1)) {
@@ -1584,51 +1609,81 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
         };
         let a = a.as_ref();
         let ls = all.get_or_init(|| crate::accounts::ls(ctx, cfg, r));
-        if let (Some(a), Some((h, acct)), Some(ls)) = (a, account(s), ls.as_deref()) {
-            let seen = crate::accounts::saw(ctx, cfg, ls, events, &h, a)?.is_some();
-            let events = working(&ctx.state)?;
-            let runs = |x: &crate::shed::proto::Account| x.provider == h && a.account.as_deref() == Some(&x.name);
-            let marked = crate::accounts::marked(ls.to_vec(), &events);
-            let off = marked.iter().any(|x| runs(x) && !crate::accounts::ready(x));
-            let held = crate::accounts::of(&marked, &h, &acct)
-                .filter(|h| matches!(h.why, crate::accounts::Why::SignedOut | crate::accounts::Why::Drifted));
-            if seen || off || held.is_some() {
-                signed_out(
-                    ctx,
-                    cfg,
-                    r,
-                    (t, s),
-                    crate::accounts::pick(ls, &events, &h, &acct),
-                    a.account.as_deref(),
-                )?;
-                continue;
-            }
+        if account_off(ctx, cfg, r, (t, s), a, ls.as_deref(), events)? {
+            continue;
         }
         if a.is_some() && pending(events, id).is_some() {
             continue;
         }
-        let dead = a.is_none_or(|a| !a.running() || (a.status() == Some(Status::Failed) && !a.limit_hit()));
-        if dead && !replied(events, id, s.seq) {
-            stopped(ctx, cfg, r, t, a)?;
-        }
-        if !dead && (!quiet || a.is_some_and(Session::busy)) {
-            continue;
-        }
-        if a.is_some() {
-            close(ctx, r, s)?;
-        }
-        let why = match (a, dead) {
-            (None, _) => "gone",
-            (Some(_), true) => "exited",
-            (Some(_), false) => "idle",
-        };
-        let d = json!({"thread": id, "agent": s.str("agent"), "why": why});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
-        )?;
+        sleep_one(ctx, cfg, r, events, (t, s), a, quiet)?;
     }
+    Ok(())
+}
+
+fn account_off(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (t, s): (&Event, &Event),
+    a: Option<&Session>,
+    ls: Option<&[crate::shed::proto::Account]>,
+    events: &[Event],
+) -> Result<bool> {
+    let (Some(a), Some((h, acct)), Some(ls)) = (a, account(s), ls) else {
+        return Ok(false);
+    };
+    let seen = crate::accounts::saw(ctx, cfg, ls, events, &h, a)?.is_some();
+    let events = working(&ctx.state)?;
+    let runs = |x: &crate::shed::proto::Account| x.provider == h && a.account.as_deref() == Some(&x.name);
+    let marked = crate::accounts::marked(ls.to_vec(), &events);
+    let off = marked.iter().any(|x| runs(x) && !crate::accounts::ready(x));
+    let held = crate::accounts::of(&marked, &h, &acct)
+        .filter(|h| matches!(h.why, crate::accounts::Why::SignedOut | crate::accounts::Why::Drifted));
+    if !(seen || off || held.is_some()) {
+        return Ok(false);
+    }
+    signed_out(
+        ctx,
+        cfg,
+        r,
+        (t, s),
+        crate::accounts::pick(ls, &events, &h, &acct),
+        a.account.as_deref(),
+    )?;
+    Ok(true)
+}
+
+fn sleep_one(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    events: &[Event],
+    (t, s): (&Event, &Event),
+    a: Option<&Session>,
+    quiet: bool,
+) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    let dead = a.is_none_or(|a| !a.running() || (a.status() == Some(Status::Failed) && !a.limit_hit()));
+    if dead && !replied(events, id, s.seq) {
+        stopped(ctx, cfg, r, t, a)?;
+    }
+    if !dead && (!quiet || a.is_some_and(Session::busy)) {
+        return Ok(());
+    }
+    if a.is_some() {
+        close(ctx, r, s)?;
+    }
+    let why = match (a, dead) {
+        (None, _) => "gone",
+        (Some(_), true) => "exited",
+        (Some(_), false) => "idle",
+    };
+    let d = json!({"thread": id, "agent": s.str("agent"), "why": why});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
+    )?;
     Ok(())
 }
 
@@ -1858,29 +1913,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         held(ctx, cfg, r, t, events, a)?;
         let due = pending(events, id).filter(|h| h.val("at").as_u64().is_some_and(|at| ctx.now >= at) || ready(h));
         if let Some(h) = due {
-            let kept =
-                (of(events, id).find(|m| Some(m.seq) == h.val("held").as_u64())).filter(|_| account(h).is_some());
-            let files = kept
-                .and_then(|m| m.val("files").as_array().cloned())
-                .unwrap_or_default();
-            let line = kept.map_or(Line::from(crate::limit::CONTINUE), |m| Line {
-                text: owner_line(id, m.str("from").unwrap_or_default(), m.str("text").unwrap_or_default()),
-                files: vec![],
-                handles: files
-                    .iter()
-                    .filter_map(|f| f["handle"].as_str().map(String::from))
-                    .collect(),
-            });
-            let sent = deliver(ctx, cfg, r, t, &line).is_ok();
-            if sent && kept.is_some_and(human) {
-                log(ctx, cfg, t, "system", ("your kept message is sent", &[]))?;
-            }
-            let d = json!({"thread": id, "held": h.seq, "sent": sent});
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, &t.fleet, None, "thread-continued", d),
-            )?;
+            continue_held(ctx, cfg, r, t, events, h)?;
         }
         let Some(m) = of(events, id).rfind(|e| human(e)) else {
             continue;
@@ -1889,12 +1922,45 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         if ctx.now < m.ts + cfg.limits.orchestrator_reply_minutes * 60 || since(events, id, m.seq, "noreply") {
             continue;
         }
-        let shows = a.map_or("asleep".into(), |a| {
-            let word = a.status().map_or("gone", crate::session::Status::word);
-            a.note.as_deref().map_or(word.to_string(), |n| format!("{word}: {n}"))
-        });
-        let d = json!({"thread": id, "from": "system", "text": format!("no reply yet: the orchestrator is {shows}"), "noreply": m.seq});
-        emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
+        no_reply(ctx, cfg, t, m, a)?;
     }
+    Ok(())
+}
+
+fn continue_held(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, events: &[Event], h: &Event) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    let kept = (of(events, id).find(|m| Some(m.seq) == h.val("held").as_u64())).filter(|_| account(h).is_some());
+    let files = kept
+        .and_then(|m| m.val("files").as_array().cloned())
+        .unwrap_or_default();
+    let line = kept.map_or(Line::from(crate::limit::CONTINUE), |m| Line {
+        text: owner_line(id, m.str("from").unwrap_or_default(), m.str("text").unwrap_or_default()),
+        files: vec![],
+        handles: files
+            .iter()
+            .filter_map(|f| f["handle"].as_str().map(String::from))
+            .collect(),
+    });
+    let sent = deliver(ctx, cfg, r, t, &line).is_ok();
+    if sent && kept.is_some_and(human) {
+        log(ctx, cfg, t, "system", ("your kept message is sent", &[]))?;
+    }
+    let d = json!({"thread": id, "held": h.seq, "sent": sent});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, &t.fleet, None, "thread-continued", d),
+    )?;
+    Ok(())
+}
+
+fn no_reply(ctx: &Ctx, cfg: &Config, t: &Event, m: &Event, a: Option<&Session>) -> Result<()> {
+    let id = t.str("thread").unwrap_or_default();
+    let shows = a.map_or("asleep".into(), |a| {
+        let word = a.status().map_or("gone", crate::session::Status::word);
+        a.note.as_deref().map_or(word.to_string(), |n| format!("{word}: {n}"))
+    });
+    let d = json!({"thread": id, "from": "system", "text": format!("no reply yet: the orchestrator is {shows}"), "noreply": m.seq});
+    emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
     Ok(())
 }

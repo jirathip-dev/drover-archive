@@ -316,44 +316,9 @@ pub fn set(
     if wanted.is_empty() {
         bail!("nothing to set: pass --agent, --harness, --model, --profile or --effort");
     }
-    if let Some((k, v)) = wanted
-        .iter()
-        .find(|(_, v)| v.is_empty() || v.chars().any(|c| c == '"' || c == '\\' || c.is_control()))
-    {
-        return gate::refused(
-            "BAD_VALUE",
-            format!("{k} {v:?}: empty, or has a quote, backslash or control char"),
-        );
-    }
-    let lanes = providers::lane_names();
-    if let Some((_, h)) = wanted
-        .iter()
-        .find(|(k, h)| *k == "harness" && !lanes.contains(&h.as_str()))
-    {
-        return gate::refused("BAD_VALUE", format!("harness {h:?} is not one of {lanes:?}"));
-    }
-    if let Some((_, m)) = wanted.iter().find(|(k, _)| *k == "model") {
-        let mut to = cur.clone();
-        for (k, v) in &wanted {
-            match *k {
-                "agent" => to.agent = Some(v.clone()),
-                "harness" => to.harness.clone_from(v),
-                _ => {}
-            }
-        }
-        models::Seen::read(r).for_role(&cfg, fleet, role, &to).check(m)?;
-    }
+    check_wanted(r, &cfg, (fleet, role), &cur, &wanted)?;
     if let Some((_, agent)) = wanted.iter().find(|(k, _)| *k == "agent") {
-        let lacks = crate::tools::for_role(&cfg, fleet, role, &cur).and_then(|t| crate::tools::missing(r, agent, &t));
-        match lacks {
-            Ok(m) if m.is_empty() => {}
-            Ok(m) => writeln!(
-                out,
-                "warning: {agent} cannot load {fleet}'s {role} tools: {}\n{role} spawns refuse TOOLS_MISSING until it is fixed",
-                crate::tools::say(&m)
-            )?,
-            Err(e) => writeln!(out, "warning: cannot check {agent} against {fleet}'s {role} tools: {e:#}")?,
-        }
+        warn_tools(r, out, &cfg, (fleet, role), &cur, agent)?;
     }
     let mut new = text.clone();
     let mut changes = vec![];
@@ -378,6 +343,64 @@ pub fn set(
     }
     for c in changes {
         emit(&ctx.state, &new_cfg, Event::new(ctx.now, fleet, None, "set", c))?;
+    }
+    Ok(())
+}
+
+fn check_wanted(
+    r: &dyn Runner,
+    cfg: &Config,
+    (fleet, role): (&str, &str),
+    cur: &config::Role,
+    wanted: &[(&str, String)],
+) -> Result<()> {
+    if let Some((k, v)) = wanted
+        .iter()
+        .find(|(_, v)| v.is_empty() || v.chars().any(|c| c == '"' || c == '\\' || c.is_control()))
+    {
+        return gate::refused(
+            "BAD_VALUE",
+            format!("{k} {v:?}: empty, or has a quote, backslash or control char"),
+        );
+    }
+    let lanes = providers::lane_names();
+    if let Some((_, h)) = wanted
+        .iter()
+        .find(|(k, h)| *k == "harness" && !lanes.contains(&h.as_str()))
+    {
+        return gate::refused("BAD_VALUE", format!("harness {h:?} is not one of {lanes:?}"));
+    }
+    if let Some((_, m)) = wanted.iter().find(|(k, _)| *k == "model") {
+        let mut to = cur.clone();
+        for (k, v) in wanted {
+            match *k {
+                "agent" => to.agent = Some(v.clone()),
+                "harness" => to.harness.clone_from(v),
+                _ => {}
+            }
+        }
+        models::Seen::read(r).for_role(cfg, fleet, role, &to).check(m)?;
+    }
+    Ok(())
+}
+
+fn warn_tools(
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    cfg: &Config,
+    (fleet, role): (&str, &str),
+    cur: &config::Role,
+    agent: &str,
+) -> Result<()> {
+    let lacks = crate::tools::for_role(cfg, fleet, role, cur).and_then(|t| crate::tools::missing(r, agent, &t));
+    match lacks {
+        Ok(m) if m.is_empty() => {}
+        Ok(m) => writeln!(
+            out,
+            "warning: {agent} cannot load {fleet}'s {role} tools: {}\n{role} spawns refuse TOOLS_MISSING until it is fixed",
+            crate::tools::say(&m)
+        )?,
+        Err(e) => writeln!(out, "warning: cannot check {agent} against {fleet}'s {role} tools: {e:#}")?,
     }
     Ok(())
 }
@@ -435,15 +458,7 @@ pub fn ask(
     (q, opts): (&str, &[String]),
     (rec, thread): (Option<usize>, Option<&str>),
 ) -> Result<()> {
-    if thread.is_none() || fleet != "all" {
-        cfg.fleet(fleet)?;
-    }
-    if q.trim().is_empty() || opts.len() > 4 || rec.is_some_and(|n| n == 0 || n > opts.len()) {
-        return gate::refused(
-            "BAD_VALUE",
-            "an ask is a non-empty question, at most 4 options, --recommend one of them",
-        );
-    }
+    ask_valid(cfg, (fleet, thread), (q, opts), rec)?;
     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
     let from_lane = thread.is_none()
         && lane
@@ -458,24 +473,8 @@ pub fn ask(
         );
     }
     let events = working(&ctx.state)?;
-    if let Some(t) = thread {
-        let home = orchestrator::fleet_of(&events, t)?;
-        if home != fleet {
-            let on = if home == "all" { "all repos" } else { home };
-            return gate::refused("BAD_VALUE", format!("{t} is on {on}; its asks go on {home}"));
-        }
-    }
-    let at = |e: &Event| {
-        format!(
-            "{}:{}:{}",
-            e.fleet,
-            e.issue.map_or("-".into(), |n| n.to_string()),
-            e.str("role").unwrap_or_default()
-        )
-    };
-    let starts = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "spawn-started");
-    let spawned = events.iter().rev().filter(starts).find(|e| at(e) == lane);
-    let (a, h) = spawned.map_or((None, None), |e| (e.str("agent"), e.str("host")));
+    ask_thread_home(&events, fleet, thread)?;
+    let (a, h) = lane_spawn(&events, &lane);
     let mut d = json!({"question": q, "options": opts, "recommend": rec, "agent": a, "host": h, "kind": "owner"});
     if let Some(t) = thread {
         d.put("thread", json!(t));
@@ -499,6 +498,49 @@ pub fn ask(
         owner_gate::reach(ctx, cfg, r, t, &ev)?;
     }
     Ok(writeln!(out, "{}", ev.str("id").unwrap_or_default())?)
+}
+
+fn ask_valid(
+    cfg: &Config,
+    (fleet, thread): (&str, Option<&str>),
+    (q, opts): (&str, &[String]),
+    rec: Option<usize>,
+) -> Result<()> {
+    if thread.is_none() || fleet != "all" {
+        cfg.fleet(fleet)?;
+    }
+    if q.trim().is_empty() || opts.len() > 4 || rec.is_some_and(|n| n == 0 || n > opts.len()) {
+        return gate::refused(
+            "BAD_VALUE",
+            "an ask is a non-empty question, at most 4 options, --recommend one of them",
+        );
+    }
+    Ok(())
+}
+
+fn lane_spawn<'a>(events: &'a [Event], lane: &str) -> (Option<&'a str>, Option<&'a str>) {
+    let at = |e: &Event| {
+        format!(
+            "{}:{}:{}",
+            e.fleet,
+            e.issue.map_or("-".into(), |n| n.to_string()),
+            e.str("role").unwrap_or_default()
+        )
+    };
+    let starts = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "spawn-started");
+    let spawned = events.iter().rev().filter(starts).find(|e| at(e) == lane);
+    spawned.map_or((None, None), |e| (e.str("agent"), e.str("host")))
+}
+
+fn ask_thread_home(events: &[Event], fleet: &str, thread: Option<&str>) -> Result<()> {
+    if let Some(t) = thread {
+        let home = orchestrator::fleet_of(events, t)?;
+        if home != fleet {
+            let on = if home == "all" { "all repos" } else { home };
+            return gate::refused("BAD_VALUE", format!("{t} is on {on}; its asks go on {home}"));
+        }
+    }
+    Ok(())
 }
 
 /// How long the owner may change a conductor's answer, in seconds (the board reads it).

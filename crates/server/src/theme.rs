@@ -1,7 +1,7 @@
 use crate::assets::{ASSETS, FILES};
 use crate::json::Json;
 use blocks::theme::Scheme;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -31,32 +31,39 @@ type Check<'a> = &'a dyn Fn(&serde_json::Value) -> bool;
 
 /// A theme.json against the contract (docs/themes.md); the first problem in words.
 pub fn validate(j: &[u8]) -> Result<serde_json::Value, String> {
-    use serde_json::Value;
     let v: Value = serde_json::from_slice(j).map_err(|e| format!("not JSON ({e})"))?;
     let o = v.as_object().ok_or("not a JSON object")?;
+    maps(o)?;
+    rules(o)?;
+    Ok(v)
+}
+
+fn narrow(x: &Value) -> bool {
+    x.as_str().is_some_and(|t| {
+        t.lines().count() <= 3
+            && t.lines().all(|l| {
+                l.chars().count() <= 8
+                    && l.chars()
+                        .all(|c| matches!(u32::from(c), 0x20..=0x7e | 0xa0..=0x10ff | 0x1160..=0x2e7f))
+            })
+    })
+}
+
+fn moment(x: &Value) -> bool {
+    x.as_object().is_some_and(|m| {
+        m.iter().all(|(k, y)| match (k.as_str(), y.as_str()) {
+            ("sprite", Some(_)) => true,
+            ("anim", Some(a)) => ["hop", "shake", "pulse"].contains(&a),
+            _ => false,
+        })
+    })
+}
+
+fn maps(o: &serde_json::Map<String, Value>) -> Result<(), String> {
     let acts: Vec<&str> = ACTS.iter().map(|a| a.0).collect();
     let rows = [&acts[..], &["queued", "needs", "merged", "fail"]].concat();
     let id = |x: &Value| x.is_string();
-    let moment = |x: &Value| {
-        x.as_object().is_some_and(|m| {
-            m.iter().all(|(k, y)| match (k.as_str(), y.as_str()) {
-                ("sprite", Some(_)) => true,
-                ("anim", Some(a)) => ["hop", "shake", "pulse"].contains(&a),
-                _ => false,
-            })
-        })
-    };
     let icon = |x: &Value| x.as_str().is_some_and(|f| f.starts_with("icon-") && THEME.contains(&f));
-    let narrow = |x: &Value| {
-        x.as_str().is_some_and(|t| {
-            t.lines().count() <= 3
-                && t.lines().all(|l| {
-                    l.chars().count() <= 8
-                        && l.chars()
-                            .all(|c| matches!(u32::from(c), 0x20..=0x7e | 0xa0..=0x10ff | 0x1160..=0x2e7f))
-                })
-        })
-    };
     let line = |x: &Value, n| narrow(x) && x.as_str().is_some_and(|t| !t.contains('\n') && t.chars().count() <= n);
     let (row, load) = (|x: &Value| line(x, 3), |x: &Value| line(x, 5));
     let maps: [(&str, &[&str], Check, &str); 12] = [
@@ -107,46 +114,56 @@ pub fn validate(j: &[u8]) -> Result<serde_json::Value, String> {
             return Err(format!("`{k}.{x}` must be {want}{of}"));
         }
     }
-    let look = |x: &Value| {
-        x.as_object()
-            .is_some_and(|m| m.iter().all(|(k, y)| k.starts_with("--") && y.is_string()))
-    };
-    let levels = |x: &Value| {
-        x.as_object().is_some_and(|m| {
+    Ok(())
+}
+
+fn look(x: &Value) -> bool {
+    x.as_object()
+        .is_some_and(|m| m.iter().all(|(k, y)| k.starts_with("--") && y.is_string()))
+}
+
+fn levels(x: &Value) -> bool {
+    x.as_object().is_some_and(|m| {
+        m.iter()
+            .all(|(k, y)| ["calm", "busy", "held"].contains(&k.as_str()) && y.is_string())
+    })
+}
+
+fn species(x: &Value) -> bool {
+    x["id"].is_string()
+        && x.as_object().is_some_and(|m| {
             m.iter()
-                .all(|(k, y)| ["calm", "busy", "held"].contains(&k.as_str()) && y.is_string())
+                .all(|(k, y)| (k == "id" || k.starts_with("--")) && y.is_string())
         })
-    };
-    let species = |x: &Value| {
-        x["id"].is_string()
-            && x.as_object().is_some_and(|m| {
-                m.iter()
-                    .all(|(k, y)| (k == "id" || k.starts_with("--")) && y.is_string())
-            })
-    };
-    let scheme = |x: &Value| {
-        x.is_string()
-            || x.as_object().is_some_and(|m| {
-                m.len() == 2
-                    && ["light", "dark"]
-                        .iter()
-                        .all(|k| m.get(*k).is_some_and(Value::is_string))
-            })
-    };
-    let ls = |x: &Value| {
-        ["weather", "heat", "light", "sign", "none"].contains(&x["kind"].as_str().unwrap_or_default())
-            && x.get("levels").is_none_or(levels)
-    };
-    let modes = |x: &Value| {
-        x.as_array().is_some_and(|a| {
-            let m: BTreeSet<&str> = a
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|m| ["scene", "ascii", "glyph"].contains(m))
-                .collect();
-            !a.is_empty() && m.len() == a.len()
+}
+
+fn scheme(x: &Value) -> bool {
+    x.is_string()
+        || x.as_object().is_some_and(|m| {
+            m.len() == 2
+                && ["light", "dark"]
+                    .iter()
+                    .all(|k| m.get(*k).is_some_and(Value::is_string))
         })
-    };
+}
+
+fn ls(x: &Value) -> bool {
+    ["weather", "heat", "light", "sign", "none"].contains(&x["kind"].as_str().unwrap_or_default())
+        && x.get("levels").is_none_or(levels)
+}
+
+fn modes(x: &Value) -> bool {
+    x.as_array().is_some_and(|a| {
+        let m: BTreeSet<&str> = a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|m| ["scene", "ascii", "glyph"].contains(m))
+            .collect();
+        !a.is_empty() && m.len() == a.len()
+    })
+}
+
+fn rules(o: &serde_json::Map<String, Value>) -> Result<(), String> {
     let rules: [(&str, Check, &str); 7] = [
         ("scene", &Value::is_object, "an object"),
         (
@@ -156,12 +173,12 @@ pub fn validate(j: &[u8]) -> Result<serde_json::Value, String> {
         ),
         (
             "species",
-            &|x| x.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(species)),
+            &|x: &Value| x.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(species)),
             "a list of {\"id\": suffix, \"--var\": \"value\"} objects",
         ),
         (
             "looks",
-            &|x| x.as_array().is_some_and(|a| a.iter().all(look)),
+            &|x: &Value| x.as_array().is_some_and(|a| a.iter().all(look)),
             "a list of {\"--var\": \"value\"} objects",
         ),
         (
@@ -178,7 +195,7 @@ pub fn validate(j: &[u8]) -> Result<serde_json::Value, String> {
     ];
     match rules.iter().find(|r| o.get(r.0).is_some_and(|x| !r.1(x))) {
         Some((k, _, want)) => Err(format!("`{k}` must be {want}")),
-        None => Ok(v),
+        None => Ok(()),
     }
 }
 

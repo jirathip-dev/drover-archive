@@ -11,10 +11,8 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::sync::LazyLock;
 
-/// `landing` on an open PR whose issue is queued `--fast` and fits: it merges on its fast tier.
-pub const LANDING: &str = "fast";
-/// The one check a fast PR lands on: `gh::required` reads it as the rollup's fast-tier parts plus any red part.
-pub const TIER: &str = "fast tier";
+pub(crate) const LANDING: &str = "fast";
+pub(crate) const TIER: &str = "fast tier";
 const VERIFIED: &str = "fast-verified";
 const REVERTED: &str = "fast-reverted";
 const LOCKS: [&str; 8] = [
@@ -150,8 +148,7 @@ pub fn note(ev: &[Event], fleet: &str, n: u64) -> Option<String> {
     open.then(|| format!("merged (fast) · {} running", full_at(head)))
 }
 
-/// `full tier at <sha7>`: what an unverified fast merge waits on.
-pub fn full_at(sha: &str) -> String {
+pub(crate) fn full_at(sha: &str) -> String {
     format!("full tier at {sha:.7}")
 }
 
@@ -210,36 +207,12 @@ fn revert(
     };
     let scratch = ctx.state.with_file_name(format!("fast-revert-{fleet}"));
     std::fs::remove_dir_all(&scratch).ok();
-    let pushed = (|| -> Result<String> {
-        git::clone_branch(r, &home, &scratch, &f.integration)?;
-        let parents = crate::overlap::git(r, &scratch, &["log", "-1", "--format=%P", sha])?;
-        let mainline: &[&str] = if parents.split_whitespace().count() > 1 {
-            &["-m", "1"]
-        } else {
-            &[]
-        };
-        let who = ["-c", "user.name=drover", "-c", "user.email=drover@localhost"];
-        crate::overlap::git(
-            r,
-            &scratch,
-            &[&who[..], &["revert", "--no-edit", sha], mainline].concat(),
-        )?;
-        git::push_head(r, &scratch, "origin", &f.integration)?;
-        Ok(git::rev_parse(r, &scratch, "HEAD")?.into_string())
-    })();
+    let pushed = push_revert(r, (home.as_path(), scratch.as_path()), &f.integration, sha);
     std::fs::remove_dir_all(&scratch).ok();
     let reason = format!("{} red: {} (log {})", full_at(head), s.name, s.log_path);
     let to = match pushed {
         Ok(to) => to,
-        Err(e) => {
-            writeln!(out, "{fleet} #{n} revert of fast merge {sha:.7} failed: {e:#}")?;
-            let told = |x: &Event| x.is("revert-failed", fleet, n) && x.str("culprit") == Some(sha);
-            if !working(&ctx.state)?.iter().any(told) {
-                let d = json!({"culprit": sha, "reason": format!("revert of fast merge {sha:.7} failed"), "error": format!("{e:#}")});
-                emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "revert-failed", d))?;
-            }
-            return Ok(());
-        }
+        Err(e) => return revert_failed(ctx, cfg, out, (fleet, n), sha, &e),
     };
     writeln!(out, "{fleet} #{n} fast merge {sha:.7} reverted by {to:.7}: {reason}")?;
     let t = f.tracker(ctx, r);
@@ -254,6 +227,52 @@ fn revert(
     let d =
         json!({"merge_sha": sha, "sha": head, "revert_sha": to, "part": s.name, "log": s.log_path, "reason": reason});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), REVERTED, d).push())?;
+    requeue_slow(ctx, cfg, fleet, n)?;
+    crate::forge::mirror::start(ctx, cfg, r, out, fleet);
+    Ok(())
+}
+
+fn push_revert(
+    r: &dyn Runner,
+    (home, scratch): (&std::path::Path, &std::path::Path),
+    integration: &str,
+    sha: &str,
+) -> Result<String> {
+    git::clone_branch(r, home, scratch, integration)?;
+    let parents = crate::overlap::git(r, scratch, &["log", "-1", "--format=%P", sha])?;
+    let mainline: &[&str] = if parents.split_whitespace().count() > 1 {
+        &["-m", "1"]
+    } else {
+        &[]
+    };
+    let who = ["-c", "user.name=drover", "-c", "user.email=drover@localhost"];
+    crate::overlap::git(
+        r,
+        scratch,
+        &[&who[..], &["revert", "--no-edit", sha], mainline].concat(),
+    )?;
+    git::push_head(r, scratch, "origin", integration)?;
+    Ok(git::rev_parse(r, scratch, "HEAD")?.into_string())
+}
+
+fn revert_failed(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+    sha: &str,
+    e: &anyhow::Error,
+) -> Result<()> {
+    writeln!(out, "{fleet} #{n} revert of fast merge {sha:.7} failed: {e:#}")?;
+    let told = |x: &Event| x.is("revert-failed", fleet, n) && x.str("culprit") == Some(sha);
+    if !working(&ctx.state)?.iter().any(told) {
+        let d = json!({"culprit": sha, "reason": format!("revert of fast merge {sha:.7} failed"), "error": format!("{e:#}")});
+        emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "revert-failed", d))?;
+    }
+    Ok(())
+}
+
+fn requeue_slow(ctx: &Ctx, cfg: &Config, fleet: &str, n: u64) -> Result<()> {
     crate::queue_change(
         ctx,
         cfg,
@@ -264,7 +283,6 @@ fn revert(
     let mut off = crate::queue::op("set", &[n], false, None, None, None);
     off.put("fast", json!(["off"]));
     crate::queue_change(ctx, cfg, fleet, off, None)?;
-    crate::forge::mirror::start(ctx, cfg, r, out, fleet);
     Ok(())
 }
 
@@ -314,8 +332,7 @@ pub fn tail(what: &str) -> Option<&str> {
     what.get(at..)
 }
 
-/// `waits on: fast tier` or `waits on: full tier` for a row `rows` wrote.
-pub fn waits_on(what: &str) -> Option<String> {
+pub(crate) fn waits_on(what: &str) -> Option<String> {
     let on = if what.contains(ON_FAST) {
         "fast tier"
     } else if what.contains(MERGED) {

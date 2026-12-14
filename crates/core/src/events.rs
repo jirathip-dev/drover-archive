@@ -402,47 +402,18 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
 /// One human-readable line, e.g. `api #N merged → staging 8ed4a06 (PR #M)`.
 pub fn plain(ev: &Event) -> String {
     let who = ev.issue.map_or(ev.fleet.clone(), |n| format!("{} #{n}", ev.fleet));
+    if let Some(line) = plain_cut(ev, &who) {
+        return line;
+    }
     let s = |k: &str| ev.str(k).unwrap_or("?");
     match ev.kind.as_str() {
         "merged" => {
             let sha: String = s("merge_sha").chars().take(7).collect();
             format!("{who} merged → {} {sha} (PR #{})", s("into"), s("pr"))
         }
-        "epic-landed" => {
-            let n = |k: &str| ev.val(k).as_array().map_or(0, Vec::len);
-            let d = if n("dropped") > 0 {
-                format!(" · {} dropped", n("dropped"))
-            } else {
-                String::new()
-            };
-            format!("{who} {} landed: {} issues{d}", s("title"), n("merged"))
-        }
+        "epic-landed" => plain_epic(ev, &who),
         "blocked" => format!("{who} blocked {}: {}", s("code"), s("reason")),
-        "needs-decision" | "ask-owner" => {
-            let rec = ev.val("recommend").as_u64();
-            let opts: String = ev
-                .val("options")
-                .as_array()
-                .into_iter()
-                .flatten()
-                .zip(1..)
-                .map(|(o, n)| {
-                    format!(
-                        "\n  {n}) {}{}",
-                        o.as_str().unwrap_or("?"),
-                        if rec == Some(n) { " (recommended)" } else { "" }
-                    )
-                })
-                .collect();
-            format!(
-                "{who} needs you ({} asks {}): {}{opts}\n  drover answer {} {} <n|\"text\">",
-                s("agent"),
-                s("id"),
-                s("question"),
-                ev.fleet,
-                s("id")
-            )
-        }
+        "needs-decision" | "ask-owner" => plain_ask(ev, &who),
         "host-busy" => format!("host-busy {}: {}", s("host"), s("reason")),
         "spawn-failing" => format!("spawn-failing {}#{}: {}", ev.fleet, ev.issue.unwrap_or(0), s("error")),
         "decision" => format!("{who} decision {} by {}: {}", s("id"), s("by"), s("choice")),
@@ -467,11 +438,57 @@ pub fn plain(ev: &Event) -> String {
             };
             format!("{who} promoted main {:.7} -> {:.7}{forced}", s("from"), s("to"))
         }
+        k => match ev.str("reason") {
+            Some(r) => format!("{who} {k}: {r}"),
+            None => format!("{who} {k}"),
+        },
+    }
+}
+
+fn plain_epic(ev: &Event, who: &str) -> String {
+    let s = |k: &str| ev.str(k).unwrap_or("?");
+    let n = |k: &str| ev.val(k).as_array().map_or(0, Vec::len);
+    let d = if n("dropped") > 0 {
+        format!(" · {} dropped", n("dropped"))
+    } else {
+        String::new()
+    };
+    format!("{who} {} landed: {} issues{d}", s("title"), n("merged"))
+}
+
+fn plain_ask(ev: &Event, who: &str) -> String {
+    let s = |k: &str| ev.str(k).unwrap_or("?");
+    let rec = ev.val("recommend").as_u64();
+    let opts: String = ev
+        .val("options")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .zip(1..)
+        .map(|(o, n)| {
+            format!(
+                "\n  {n}) {}{}",
+                o.as_str().unwrap_or("?"),
+                if rec == Some(n) { " (recommended)" } else { "" }
+            )
+        })
+        .collect();
+    format!(
+        "{who} needs you ({} asks {}): {}{opts}\n  drover answer {} {} <n|\"text\">",
+        s("agent"),
+        s("id"),
+        s("question"),
+        ev.fleet,
+        s("id")
+    )
+}
+
+fn plain_cut(ev: &Event, who: &str) -> Option<String> {
+    let s = |k: &str| ev.str(k).unwrap_or("?");
+    let tag = || ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
+    Some(match ev.kind.as_str() {
         "cut-started" => format!("{who} release {} started ({} -> {})", s("tag"), s("prev"), s("next")),
-        "cut-resumed" => {
-            let tag = ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
-            format!("{who} release{tag} resumed at {}", s("step"))
-        }
+        "cut-resumed" => format!("{who} release{} resumed at {}", tag(), s("step")),
         "cut-promoted" => format!(
             "{who} release {} promoted main {:.7} -> {:.7}",
             s("tag"),
@@ -480,24 +497,16 @@ pub fn plain(ev: &Event) -> String {
         ),
         "cut-tagged" => format!("{who} release {} tagged at {:.7}", s("tag"), s("sha")),
         "cut-done" => format!("{who} release {} done", s("tag")),
-        "cut-failed" => {
-            let tag = ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
-            format!(
-                "{who} release{tag} failed at {} ({}): {}",
-                s("step"),
-                s("code"),
-                s("reason")
-            )
-        }
-        "cut-aborted" => {
-            let tag = ev.str("tag").map(|t| format!(" {t}")).unwrap_or_default();
-            format!("{who} release{tag} aborted: {}", s("reason"))
-        }
-        k => match ev.str("reason") {
-            Some(r) => format!("{who} {k}: {r}"),
-            None => format!("{who} {k}"),
-        },
-    }
+        "cut-failed" => format!(
+            "{who} release{} failed at {} ({}): {}",
+            tag(),
+            s("step"),
+            s("code"),
+            s("reason")
+        ),
+        "cut-aborted" => format!("{who} release{} aborted: {}", tag(), s("reason")),
+        _ => return None,
+    })
 }
 
 fn run_notifier(l: &crate::config::Limits, cmd: &str, payload: &str) -> Result<()> {
@@ -1320,84 +1329,48 @@ pub(crate) fn fold_step(m: &mut States, e: &Event) {
         state: "queued".into(),
         ..Default::default()
     });
+    fold_worktrees(s, e);
+    if !admits(phase(&s.state), class(e)) || !fold_design(s, e) {
+        return;
+    }
+    s.last_ts = e.ts;
+    s.last_event.clone_from(&e.kind);
+    fold_kind(s, e);
+}
+
+fn fold_worktrees(s: &mut IssueState, e: &Event) {
     match (e.kind.as_str(), e.str("worktree")) {
         ("clean" | "clean-settled", Some(w)) => drop(s.worktrees.remove(w)),
         ("spawn", w) => s.worktrees.extend(w.or(e.str("agent")).map(String::from)),
         (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
         _ => {}
     }
-    if !admits(phase(&s.state), class(e)) {
-        return;
+}
+
+fn fold_design(s: &mut IssueState, e: &Event) -> bool {
+    if !design(e) {
+        return true;
     }
-    if design(e) {
-        if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
-            s.lanes.insert(r.into(), a.into());
-        }
-        if !(DESIGN.contains(&s.state.as_str()) || s.state == "needs-human")
-            || e.str("branch")
-                .is_none_or(|b| b.starts_with(&format!("{}-", e.str("role").unwrap_or_default())))
-        {
-            return;
-        }
-        (s.state, s.lane) = ("design".into(), e.str("agent").map(String::from));
+    if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
+        s.lanes.insert(r.into(), a.into());
     }
-    s.last_ts = e.ts;
-    s.last_event.clone_from(&e.kind);
+    if !(DESIGN.contains(&s.state.as_str()) || s.state == "needs-human")
+        || e.str("branch")
+            .is_none_or(|b| b.starts_with(&format!("{}-", e.str("role").unwrap_or_default())))
+    {
+        return false;
+    }
+    (s.state, s.lane) = ("design".into(), e.str("agent").map(String::from));
+    true
+}
+
+fn fold_kind(s: &mut IssueState, e: &Event) {
     match e.kind.as_str() {
         "spawn" if design(e) => {}
-        "spawn" => {
-            s.lane = e.str("agent").map(String::from);
-            s.effort = e.str("effort").map(String::from);
-            if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
-                s.lanes.insert(r.into(), a.into());
-            }
-            let role = e.str("role").unwrap_or_default();
-            let rev = checks(e);
-            s.stage = e.str("stage").unwrap_or(role).into();
-            *if rev { &mut s.check } else { &mut s.build } = Some(role.into());
-            if !rev {
-                s.branch = e.str("branch").map(String::from).or(s.branch.take());
-                s.updating = e.data.get("update") == Some(&Value::Bool(true));
-            }
-            let u = if s.updating {
-                format!("+u{}", s.updates + 1)
-            } else {
-                String::new()
-            };
-            let n = s.stage_rounds.get(&s.stage).copied().unwrap_or_default();
-            s.state = match (rev, s.rounds) {
-                (true, _) => format!("review({}){u}", n + u32::from(!s.updating)),
-                (false, 0) => "impl".into(),
-                (false, n) => format!("fix({n}{}){u}", s.form_mark()),
-            };
-        }
+        "spawn" => fold_spawn(s, e),
         "cut-started" | "cut-resumed" => fold_cut(s, e),
         "pr-adopted" => s.branch = e.str("branch").map(String::from),
-        "verdict" => {
-            let sha = e.str("sha").unwrap_or_default();
-            let form = e.data.get("form_only") == Some(&Value::Bool(true));
-            let v = e.str("verdict").unwrap_or_default().to_string() + if form { FORM } else { "" };
-            let new = u32::from(!s.reviewed(sha));
-            let lp = e.str("loop").or(e.str("stage")).unwrap_or("rev").to_string();
-            let mine = |x: &(String, String, String)| x.0.eq_ignore_ascii_case(sha) && x.2 == lp;
-            let new_here = u32::from(!s.verdicts.iter().any(mine));
-            if !(form || s.updating && v == "PASS") {
-                *s.stage_rounds.entry(lp.clone()).or_default() += new_here;
-            }
-            s.form += new_here * u32::from(form);
-            *if s.updating && v == "PASS" {
-                &mut s.updates
-            } else {
-                &mut s.rounds
-            } += new;
-            s.updating = false;
-            s.verdicts.push((sha.into(), v.clone(), lp));
-            s.state = if v == "PASS" {
-                "ready".into()
-            } else {
-                format!("fix({}{})", s.rounds, s.form_mark())
-            };
-        }
+        "verdict" => fold_verdict(s, e),
         "verify-skipped" | "verify-no-recipe" => {
             let (sha, stage) = (e.str("sha").unwrap_or_default(), e.str("stage").unwrap_or("verify"));
             s.verdicts.push((sha.into(), "PASS".into(), stage.into()));
@@ -1422,38 +1395,97 @@ pub(crate) fn fold_step(m: &mut States, e: &Event) {
         "reverted" | "land-fix" | "watch-refix" => s.state = format!("fix({})", s.rounds),
         "base-red-cleared" if s.state == "needs-human" => s.state = format!("fix({})", s.rounds),
         "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
-        "round-extended" => {
-            let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
-            if s.state == "needs-human" && on("update") && on("spawn") {
-                s.state = "ready".into();
-            } else if s.state == "needs-human" && on("queued") {
-                s.state = "queued".into();
-            } else if s.state == "needs-human" {
-                s.state = if s.verdicts.is_empty() {
-                    "impl".into()
-                } else {
-                    format!("fix({})", s.rounds)
-                };
-            }
-        }
+        "round-extended" => fold_extended(s, e),
         crate::pending::REQUEUED if s.state != "parked" => s.state = "queued".into(),
         "clean" if e.str("why") != Some("merged") => s.state = "closed".into(),
         "lane-killed" if e.str("role").and_then(|r| s.lanes.get(r)).map(String::as_str) == e.str("agent") => {
-            let role = e.str("role").unwrap_or_default();
-            let chk = s.check.as_deref() == Some(role);
-            s.lanes.remove(role);
-            s.lane = None;
-            if s.build.as_deref() == Some(role) && s.state == "impl" || chk && s.state.starts_with("review") {
-                s.state = if s.rounds > 0 {
-                    format!("fix({})", s.rounds)
-                } else if chk {
-                    "impl".into()
-                } else {
-                    "queued".into()
-                };
-            }
+            fold_killed(s, e);
         }
         _ => {}
+    }
+}
+
+fn fold_spawn(s: &mut IssueState, e: &Event) {
+    s.lane = e.str("agent").map(String::from);
+    s.effort = e.str("effort").map(String::from);
+    if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
+        s.lanes.insert(r.into(), a.into());
+    }
+    let role = e.str("role").unwrap_or_default();
+    let rev = checks(e);
+    s.stage = e.str("stage").unwrap_or(role).into();
+    *if rev { &mut s.check } else { &mut s.build } = Some(role.into());
+    if !rev {
+        s.branch = e.str("branch").map(String::from).or(s.branch.take());
+        s.updating = e.data.get("update") == Some(&Value::Bool(true));
+    }
+    let u = if s.updating {
+        format!("+u{}", s.updates + 1)
+    } else {
+        String::new()
+    };
+    let n = s.stage_rounds.get(&s.stage).copied().unwrap_or_default();
+    s.state = match (rev, s.rounds) {
+        (true, _) => format!("review({}){u}", n + u32::from(!s.updating)),
+        (false, 0) => "impl".into(),
+        (false, n) => format!("fix({n}{}){u}", s.form_mark()),
+    };
+}
+
+fn fold_verdict(s: &mut IssueState, e: &Event) {
+    let sha = e.str("sha").unwrap_or_default();
+    let form = e.data.get("form_only") == Some(&Value::Bool(true));
+    let v = e.str("verdict").unwrap_or_default().to_string() + if form { FORM } else { "" };
+    let new = u32::from(!s.reviewed(sha));
+    let lp = e.str("loop").or(e.str("stage")).unwrap_or("rev").to_string();
+    let mine = |x: &(String, String, String)| x.0.eq_ignore_ascii_case(sha) && x.2 == lp;
+    let new_here = u32::from(!s.verdicts.iter().any(mine));
+    if !(form || s.updating && v == "PASS") {
+        *s.stage_rounds.entry(lp.clone()).or_default() += new_here;
+    }
+    s.form += new_here * u32::from(form);
+    *if s.updating && v == "PASS" {
+        &mut s.updates
+    } else {
+        &mut s.rounds
+    } += new;
+    s.updating = false;
+    s.verdicts.push((sha.into(), v.clone(), lp));
+    s.state = if v == "PASS" {
+        "ready".into()
+    } else {
+        format!("fix({}{})", s.rounds, s.form_mark())
+    };
+}
+
+fn fold_extended(s: &mut IssueState, e: &Event) {
+    let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
+    if s.state == "needs-human" && on("update") && on("spawn") {
+        s.state = "ready".into();
+    } else if s.state == "needs-human" && on("queued") {
+        s.state = "queued".into();
+    } else if s.state == "needs-human" {
+        s.state = if s.verdicts.is_empty() {
+            "impl".into()
+        } else {
+            format!("fix({})", s.rounds)
+        };
+    }
+}
+
+fn fold_killed(s: &mut IssueState, e: &Event) {
+    let role = e.str("role").unwrap_or_default();
+    let chk = s.check.as_deref() == Some(role);
+    s.lanes.remove(role);
+    s.lane = None;
+    if s.build.as_deref() == Some(role) && s.state == "impl" || chk && s.state.starts_with("review") {
+        s.state = if s.rounds > 0 {
+            format!("fix({})", s.rounds)
+        } else if chk {
+            "impl".into()
+        } else {
+            "queued".into()
+        };
     }
 }
 
@@ -1696,9 +1728,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn fold_events_matches_full_fold_on_raw_and_cached_logs() {
-        let evs = vec![
+    fn fold_fixture() -> Vec<Event> {
+        vec![
             Event::new(1, "f", None, "queue", json!({"op": "add", "issues": [1, 2]})),
             Event::new(
                 2,
@@ -1728,30 +1759,35 @@ mod tests {
                 json!({"role": "impl", "agent": "f-impl-2"}),
             ),
             Event::new(11, "f", Some(3), "driven", json!({})),
-        ];
-        let full = fold(&evs);
-        let check = |got: &States, label: &str| {
-            for id in [1u64, 2] {
-                let a = &full[&("f".into(), id)];
-                let b = &got[&("f".into(), id)];
-                assert_eq!(
-                    (&a.state, &a.worktrees, a.active_lane(), &a.last_event, a.last_ts),
-                    (&b.state, &b.worktrees, b.active_lane(), &b.last_event, b.last_ts),
-                    "{label} issue {id}"
-                );
-            }
-            assert_eq!(
-                full.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
-                got.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
-                "{label} active lane count"
-            );
-        };
+        ]
+    }
 
+    fn assert_same_fold(full: &States, got: &States, label: &str) {
+        for id in [1u64, 2] {
+            let a = &full[&("f".into(), id)];
+            let b = &got[&("f".into(), id)];
+            assert_eq!(
+                (&a.state, &a.worktrees, a.active_lane(), &a.last_event, a.last_ts),
+                (&b.state, &b.worktrees, b.active_lane(), &b.last_event, b.last_ts),
+                "{label} issue {id}"
+            );
+        }
+        assert_eq!(
+            full.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
+            got.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
+            "{label} active lane count"
+        );
+    }
+
+    #[test]
+    fn fold_events_matches_full_fold_on_raw_and_cached_logs() {
+        let evs = fold_fixture();
+        let full = fold(&evs);
         let mut from_raw = States::new();
         for e in fold_events(&evs) {
             fold_step(&mut from_raw, e);
         }
-        check(&from_raw, "raw");
+        assert_same_fold(&full, &from_raw, "raw");
 
         let dir = std::env::temp_dir().join(format!("drover-fold-events-{}", crate::runner::pid()));
         std::fs::remove_dir_all(&dir).ok();
@@ -1766,6 +1802,6 @@ mod tests {
             fold_step(&mut from_cached, e);
         }
         std::fs::remove_dir_all(&dir).ok();
-        check(&from_cached, "cached");
+        assert_same_fold(&full, &from_cached, "cached");
     }
 }

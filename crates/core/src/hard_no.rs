@@ -6,8 +6,7 @@ pub struct HardNo {
     pub says: &'static str,
 }
 
-/// The hard nos: their topics, trigger words and the refusal codes that enforce them.
-pub const HARD_NOS: &[HardNo] = &[
+pub(crate) const HARD_NOS: &[HardNo] = &[
     HardNo {
         topic: "spend",
         words: "spend spends spending spent cost costs costly billing",
@@ -40,8 +39,7 @@ pub const HARD_NOS: &[HardNo] = &[
     },
 ];
 
-/// A repo's own orchestrator file, read at its integration head; a PR that changes it merges only on the owner's approve.
-pub const REPO_FILE: &str = ".drover/orchestrator.md";
+pub(crate) const REPO_FILE: &str = ".drover/orchestrator.md";
 
 /// The hard-no topic `text` names, which `--gate` never decides; a `$` names spend.
 pub fn named(text: &str) -> Option<&'static str> {

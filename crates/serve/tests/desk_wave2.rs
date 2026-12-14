@@ -322,12 +322,11 @@ fn steps_world(name: &str) -> drover::Ctx {
     c
 }
 
-#[test]
-fn activity_shows_every_lane_step_opens_its_subject_and_filters_by_repo() {
-    let c = steps_world("desk-activity");
-    let f = Fake::default();
-    let s = Server::new(&c, &f, Some(ADDR.into()));
-    let api = get(&s, "/api/v1/events?step=all&n=50");
+fn act_seq(api: &Value, i: usize) -> u64 {
+    api["list"][i]["seq"].as_u64().unwrap()
+}
+
+fn assert_activity_api(api: &Value) {
     let steps: Vec<&str> = api["list"]
         .as_array()
         .unwrap()
@@ -358,12 +357,13 @@ fn activity_shows_every_lane_step_opens_its_subject_and_filters_by_repo() {
     let mut fails = vec![];
     crate::contract_v1::check("events", &sample, &mut fails);
     assert!(fails.is_empty(), "{fails:#?}");
+}
 
-    let screen = get(&s, "/screens/desk/activity");
+fn assert_activity_rows_open_subjects(s: &Server, api: &Value) {
+    let screen = get(s, "/screens/desk/activity");
     let list = by_id(&screen, "act-list").unwrap();
     assert_eq!(list["rows"].as_array().unwrap().len(), 9);
-    let seq = |i: usize| api["list"][i]["seq"].as_u64().unwrap();
-    let row = |i: usize| by_id(&screen, &format!("act-{}", seq(i))).unwrap().clone();
+    let row = |i: usize| by_id(&screen, &format!("act-{}", act_seq(api, i))).unwrap().clone();
     assert_eq!(
         row(1)["tap"],
         json!({"sheet": "/screens/desk/commit/sendmeter/abc1234"}),
@@ -377,23 +377,35 @@ fn activity_shows_every_lane_step_opens_its_subject_and_filters_by_repo() {
     assert_eq!(row(5)["tap"], json!({"sheet": "/screens/gates/sendmeter/7"}));
     assert_eq!(row(2)["tap"], json!({"thread": "t6"}));
     assert_eq!(row(0)["subtitle"], "acme#5", "each row names its repo");
+}
 
-    let acme = get(&s, "/screens/desk/activity?fleet=acme");
+fn assert_activity_filters_and_pages(s: &Server, api: &Value) {
+    let acme = get(s, "/screens/desk/activity?fleet=acme");
     let rows = by_id(&acme, "act-list").unwrap()["rows"].as_array().unwrap().clone();
     assert_eq!(rows.len(), 1, "one repo: {rows:?}");
     assert_eq!(by_id(&acme, "act-repo").unwrap()["selected"], json!(["acme"]));
-
-    let page = get(&s, "/api/v1/events?step=all&n=3");
+    let page = get(s, "/api/v1/events?step=all&n=3");
     assert_eq!(page["list"].as_array().unwrap().len(), 3);
     let more = page["more"].as_str().unwrap().to_string();
-    assert_eq!(more, format!("before={}&step=all&n=3", seq(2)));
-    let back = get(&s, &format!("/api/v1/events?{more}"));
-    assert_eq!(back["list"][0]["seq"], json!(seq(3)), "paging back");
-    let screen3 = get(&s, "/screens/desk/activity?n=3");
+    assert_eq!(more, format!("before={}&step=all&n=3", act_seq(api, 2)));
+    let back = get(s, &format!("/api/v1/events?{more}"));
+    assert_eq!(back["list"][0]["seq"], json!(act_seq(api, 3)), "paging back");
+    let screen3 = get(s, "/screens/desk/activity?n=3");
     assert_eq!(
         by_id(&screen3, "act-list").unwrap()["more"],
-        format!("/screens/desk/activity?before={}&n=3", seq(2))
+        format!("/screens/desk/activity?before={}&n=3", act_seq(api, 2))
     );
+}
+
+#[test]
+fn activity_shows_every_lane_step_opens_its_subject_and_filters_by_repo() {
+    let c = steps_world("desk-activity");
+    let f = Fake::default();
+    let s = Server::new(&c, &f, Some(ADDR.into()));
+    let api = get(&s, "/api/v1/events?step=all&n=50");
+    assert_activity_api(&api);
+    assert_activity_rows_open_subjects(&s, &api);
+    assert_activity_filters_and_pages(&s, &api);
 }
 
 fn local(name: &str) -> drover::Ctx {
@@ -414,11 +426,7 @@ fn queued(c: &drover::Ctx, pipeline: &str, (sha, at): (&str, &str)) -> u64 {
     id
 }
 
-#[test]
-fn gates_show_integration_and_pr_heads_a_runs_steps_and_rerun_through_v1_is_logged() {
-    let c = local("desk-gates");
-    let f = Fake::default();
-    let (head, pr) = ("a".repeat(40), "b".repeat(40));
+fn seed_gates_world(c: &drover::Ctx, pr: &str) {
     append(
         &c.state,
         &Event::new(
@@ -440,15 +448,17 @@ fn gates_show_integration_and_pr_heads_a_runs_steps_and_rerun_through_v1_is_logg
         &Event::new(T - 400, "sendmeter", Some(77), "job-filed", filed),
     )
     .unwrap();
+}
 
-    let check = queued(&c, "check", (&head, "staging"));
-    assert!(runs::claim(&c, check, "host_a").unwrap());
-    let r = runs::get(&c, check).unwrap().unwrap();
-    assert!(runs::finish(&c, &r, ("host_a", 0), "failure", "gates red").unwrap());
-    let deploy = queued(&c, "deploy", (&head, "staging"));
-    assert!(runs::end(&c, deploy, "error", "no file").unwrap());
-    let at_pr = queued(&c, "check", (&pr, ""));
-    let done = kinds(&c, "run-done");
+fn end_gate_runs(c: &drover::Ctx, head: &str, pr: &str) -> (u64, u64) {
+    let check = queued(c, "check", (head, "staging"));
+    assert!(runs::claim(c, check, "host_a").unwrap());
+    let r = runs::get(c, check).unwrap().unwrap();
+    assert!(runs::finish(c, &r, ("host_a", 0), "failure", "gates red").unwrap());
+    let deploy = queued(c, "deploy", (head, "staging"));
+    assert!(runs::end(c, deploy, "error", "no file").unwrap());
+    let at_pr = queued(c, "check", (pr, ""));
+    let done = kinds(c, "run-done");
     let said: Vec<(u64, &str, Option<u64>)> = (done.iter())
         .map(|e| (e.val("run").as_u64().unwrap(), e.str("state").unwrap(), e.issue))
         .collect();
@@ -457,18 +467,19 @@ fn gates_show_integration_and_pr_heads_a_runs_steps_and_rerun_through_v1_is_logg
         [(check, "failure", None), (deploy, "error", None)],
         "a check and a pipeline run end"
     );
-
-    assert!(runs::claim(&c, at_pr, "host_a").unwrap());
-    let r = runs::get(&c, at_pr).unwrap().unwrap();
-    runs::finish(&c, &r, ("host_a", 0), "success", "").unwrap();
+    assert!(runs::claim(c, at_pr, "host_a").unwrap());
+    let r = runs::get(c, at_pr).unwrap().unwrap();
+    runs::finish(c, &r, ("host_a", 0), "success", "").unwrap();
     assert_eq!(
-        kinds(&c, "run-done").last().unwrap().issue,
+        kinds(c, "run-done").last().unwrap().issue,
         Some(12),
         "the PR head's issue"
     );
+    (check, deploy)
+}
 
-    let s = Server::new(&c, &f, Some(ADDR.into()));
-    let g = get(&s, "/api/v1/gates");
+fn assert_gates_api(s: &Server, head: &str) {
+    let g = get(s, "/api/v1/gates");
     let fl = &g["fleets"][0];
     assert_eq!(fl["head"]["sha"], json!(head), "{g}");
     let states: Vec<(&str, &str)> = (fl["head"]["runs"].as_array().unwrap().iter())
@@ -478,8 +489,10 @@ fn gates_show_integration_and_pr_heads_a_runs_steps_and_rerun_through_v1_is_logg
     assert_eq!(fl["prs"][0]["pr"], 41);
     assert_eq!(fl["prs"][0]["runs"][0]["state"], "success");
     assert_eq!(fl["flaky"], json!([{"name": "tests::slow_one", "issue": 77}]));
+}
 
-    let screen = get(&s, "/screens/gates");
+fn assert_gates_screens(s: &Server, check: u64, deploy: u64) {
+    let screen = get(s, "/screens/gates");
     assert_eq!(by_id(&screen, "gate-tiles").unwrap()["items"][0]["value"], "red");
     let row = by_id(&screen, &format!("run-{check}")).unwrap();
     assert_eq!(
@@ -492,34 +505,48 @@ fn gates_show_integration_and_pr_heads_a_runs_steps_and_rerun_through_v1_is_logg
         "run-rerun"
     );
     assert_eq!(by_id(&screen, "flaky-0").unwrap()["value"], "#77");
-
-    let one = get(&s, &format!("/api/v1/gates/sendmeter/{check}"));
+    let one = get(s, &format!("/api/v1/gates/sendmeter/{check}"));
     assert_eq!(one["run"]["state"], "failure", "{one}");
-    let sheet = get(&s, &format!("/screens/gates/sendmeter/{check}"));
+    let sheet = get(s, &format!("/screens/gates/sendmeter/{check}"));
     assert_eq!(by_id(&sheet, "rerun").unwrap()["action"], "gate-rerun");
+}
 
-    let mtime = get(&s, "/api/v1/state")["mtime"].clone();
+fn assert_reruns_logged(s: &Server, c: &drover::Ctx, head: &str, (check, deploy): (u64, u64)) {
+    let mtime = get(s, "/api/v1/state")["mtime"].clone();
     let v1 = |op: &str, body: Value| {
-        let ck = pair(&s, &c, "phone", T);
+        let ck = pair(s, c, "phone", T);
         let body = body.to_string();
         let req = format!(
             "POST /api/v1/{op} HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
-        res(&s, &req)
+        res(s, &req)
     };
     let (code, v) = v1("forge-rerun", json!({"fleet": "sendmeter", "at": head, "mtime": mtime}));
     assert_eq!(code, 200, "{v}");
-    assert_eq!(runs::get(&c, check).unwrap().unwrap().state, "queued");
+    assert_eq!(runs::get(c, check).unwrap().unwrap().state, "queued");
     let (code, v) = v1(
         "pipeline-rerun",
         json!({"fleet": "sendmeter", "run": deploy, "mtime": mtime}),
     );
     assert_eq!(code, 200, "{v}");
-    assert_eq!(runs::get(&c, deploy).unwrap().unwrap().state, "queued");
-    let reruns = kinds(&c, "rerun");
+    assert_eq!(runs::get(c, deploy).unwrap().unwrap().state, "queued");
+    let reruns = kinds(c, "rerun");
     let logged: Vec<(Option<&str>, Option<&str>)> = reruns.iter().map(|e| (e.str("pipeline"), e.str("via"))).collect();
     assert_eq!(logged, [(Some("check"), Some("web")), (Some("deploy"), Some("web"))]);
+}
+
+#[test]
+fn gates_show_integration_and_pr_heads_a_runs_steps_and_rerun_through_v1_is_logged() {
+    let c = local("desk-gates");
+    let f = Fake::default();
+    let (head, pr) = ("a".repeat(40), "b".repeat(40));
+    seed_gates_world(&c, &pr);
+    let (check, deploy) = end_gate_runs(&c, &head, &pr);
+    let s = Server::new(&c, &f, Some(ADDR.into()));
+    assert_gates_api(&s, &head);
+    assert_gates_screens(&s, check, deploy);
+    assert_reruns_logged(&s, &c, &head, (check, deploy));
     let (code, _) = res(
         &s,
         &format!("GET /check/kept/sendmeter/{check}/0/../x HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"),

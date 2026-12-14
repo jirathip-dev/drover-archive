@@ -89,56 +89,81 @@ pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::wa
         let Some(step) = seen.board().step(&w.fleet, w.issue) else {
             continue;
         };
-        if step.who() != w.who || step.now.due().is_none() && w.who != "owner" && !step.backoff() {
-            w.next_cmd = None;
-        }
-        if w.next_cmd.is_none() && step.who() == "drive" {
-            w.next_cmd = Some(crate::promise::Say::Pass(String::new()).line());
-        }
-        let today = std::mem::take(&mut w.what);
-        (w.who, w.what) = (step.who(), step.said());
-        if let Some(h) = step.now.hold().filter(|h| h.why.is_empty()) {
-            let mine = |e: &&crate::events::Event| e.is("driven", &w.fleet, w.issue) && e.str("code") == Some(&h.code);
-            if let Some(r) = seen.events().iter().rev().find(mine).and_then(|e| e.str("result")) {
-                w.what = format!("{} ({})", w.what, r.split_once(": ").map_or(r, |p| p.1));
-            }
-        }
+        let today = said_head(&seen, step, w);
         let due = step.now.due().filter(|_| step.now.hold().is_none());
-        if let Some(r) = due.and_then(|a| refused(seen.events(), w, a)) {
-            w.what = format!("{}: {r}", w.what);
-        }
         let s = st.get(&(w.fleet.clone(), w.issue));
-        if let Some(code) = s.and_then(|s| facts::refused(seen.events(), s)) {
-            w.what = format!("{}: {code}", w.what);
-        }
-        let lane = s
-            .and_then(|s| s.lane.as_deref())
-            .and_then(|l| crate::events::last_spawn(seen.events(), l));
-        let down = lane.and_then(|sp| crate::breaker::says(seen.events(), crate::breaker::host(sp)));
-        if let Some(d) = down.filter(|_| due.is_some_and(table::Action::starts) || step.backoff()) {
-            w.what = format!("{}: {d}", w.what);
-        }
-        let target = s
-            .and_then(|s| crate::waiting::open_wait(seen.events(), s))
-            .and_then(|t| t.str("on"));
-        let held = today.starts_with(crate::waiting::HELD_UNTIL);
-        let handoff = due == Some(table::Action::HandOff) && today.starts_with(crate::design::HANDOFF);
-        let on = target.map(String::from).or(held.then(|| today.clone()));
-        if let Some(on) = on.filter(|_| due == Some(table::Action::AwaitTarget)) {
-            w.what = format!("{}: {on}", w.what);
-        } else if handoff {
-            w.what = format!("{}: {today}", w.what);
-        } else if let Some(at) = (today.find(crate::heavy::HEAVY_SLOT))
-            .or_else(|| today.find(&format!(" · {}", crate::pipelines::run::DISK_WAIT)))
-            .filter(|_| step.who() == "ci")
-        {
-            w.what = format!("{}{}", w.what, &today[at..]);
-        }
-        if let Some(t) = crate::fast::tail(&today) {
-            w.what += t;
-        }
+        said_refusals(&seen, s, step, w, due);
+        said_tail(seen.events(), s, step, w, (due, &today));
     }
     Ok(())
+}
+
+fn said_head(seen: &facts::Seen<'_>, step: &Step, w: &mut crate::waiting::Waiting) -> String {
+    if step.who() != w.who || step.now.due().is_none() && w.who != "owner" && !step.backoff() {
+        w.next_cmd = None;
+    }
+    if w.next_cmd.is_none() && step.who() == "drive" {
+        w.next_cmd = Some(crate::promise::Say::Pass(String::new()).line());
+    }
+    let today = std::mem::take(&mut w.what);
+    (w.who, w.what) = (step.who(), step.said());
+    if let Some(h) = step.now.hold().filter(|h| h.why.is_empty()) {
+        let mine = |e: &&crate::events::Event| e.is("driven", &w.fleet, w.issue) && e.str("code") == Some(&h.code);
+        if let Some(r) = seen.events().iter().rev().find(mine).and_then(|e| e.str("result")) {
+            w.what = format!("{} ({})", w.what, r.split_once(": ").map_or(r, |p| p.1));
+        }
+    }
+    today
+}
+
+fn said_refusals(
+    seen: &facts::Seen<'_>,
+    s: Option<&crate::events::IssueState>,
+    step: &Step,
+    w: &mut crate::waiting::Waiting,
+    due: Option<table::Action>,
+) {
+    if let Some(r) = due.and_then(|a| refused(seen.events(), w, a)) {
+        w.what = format!("{}: {r}", w.what);
+    }
+    if let Some(code) = s.and_then(|s| facts::refused(seen.events(), s)) {
+        w.what = format!("{}: {code}", w.what);
+    }
+    let lane = s
+        .and_then(|s| s.lane.as_deref())
+        .and_then(|l| crate::events::last_spawn(seen.events(), l));
+    let down = lane.and_then(|sp| crate::breaker::says(seen.events(), crate::breaker::host(sp)));
+    if let Some(d) = down.filter(|_| due.is_some_and(table::Action::starts) || step.backoff()) {
+        w.what = format!("{}: {d}", w.what);
+    }
+}
+
+fn said_tail(
+    events: &[crate::events::Event],
+    s: Option<&crate::events::IssueState>,
+    step: &Step,
+    w: &mut crate::waiting::Waiting,
+    (due, today): (Option<table::Action>, &str),
+) {
+    let target = s
+        .and_then(|s| crate::waiting::open_wait(events, s))
+        .and_then(|t| t.str("on"));
+    let held = today.starts_with(crate::waiting::HELD_UNTIL);
+    let handoff = due == Some(table::Action::HandOff) && today.starts_with(crate::design::HANDOFF);
+    let on = target.map(String::from).or(held.then(|| today.to_string()));
+    if let Some(on) = on.filter(|_| due == Some(table::Action::AwaitTarget)) {
+        w.what = format!("{}: {on}", w.what);
+    } else if handoff {
+        w.what = format!("{}: {today}", w.what);
+    } else if let Some(at) = (today.find(crate::heavy::HEAVY_SLOT))
+        .or_else(|| today.find(&format!(" · {}", crate::pipelines::run::DISK_WAIT)))
+        .filter(|_| step.who() == "ci")
+    {
+        w.what = format!("{}{}", w.what, &today[at..]);
+    }
+    if let Some(t) = crate::fast::tail(today) {
+        w.what += t;
+    }
 }
 
 fn refused(events: &[crate::events::Event], w: &crate::waiting::Waiting, a: table::Action) -> Option<String> {

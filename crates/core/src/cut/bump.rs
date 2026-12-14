@@ -42,16 +42,14 @@ pub fn plan(root: &Path, spec: &ReleaseSpec, next: Version) -> Result<Vec<Edit>>
         .collect())
 }
 
-/// Write `edits` to disk under `root`.
-pub fn write_edits(root: &Path, edits: &[Edit]) -> Result<()> {
+pub(crate) fn write_edits(root: &Path, edits: &[Edit]) -> Result<()> {
     for e in edits {
         std::fs::write(root.join(&e.path), &e.after).map_err(|err| anyhow!("cannot write {}: {err}", e.path))?;
     }
     Ok(())
 }
 
-/// Check whether `root`'s manifests already carry `want` (used on `resume` after manual edits).
-pub fn has_version(root: &Path, spec: &ReleaseSpec, want: Version) -> Result<bool> {
+pub(crate) fn has_version(root: &Path, spec: &ReleaseSpec, want: Version) -> Result<bool> {
     Ok(plan(root, spec, want)?.is_empty())
 }
 
@@ -252,12 +250,81 @@ struct CargoTargetDeps {
     build_dependencies: BTreeMap<String, toml::Spanned<CargoDep>>,
 }
 
-fn apply_cargo(root: &Path, rel: &str, next: Version, files: &mut BTreeMap<String, (String, String)>) -> Result<()> {
+type Spans = Vec<(Range<usize>, String)>;
+
+fn read_cargo(root: &Path, rel: &str) -> Result<(String, CargoManifest)> {
     let raw = std::fs::read_to_string(root.join(rel)).map_err(|e| anyhow!("cannot read {rel}: {e}"))?;
-    let parsed: CargoManifest = match toml::from_str(&raw) {
-        Ok(m) => m,
-        Err(e) => return refused("SPEC_INVALID", format!("{rel} failed to parse: {e}")),
-    };
+    match toml::from_str(&raw) {
+        Ok(m) => Ok((raw, m)),
+        Err(e) => refused("SPEC_INVALID", format!("{rel} failed to parse: {e}")),
+    }
+}
+
+fn read_cargo_members(
+    root: &Path,
+    rel: &str,
+    member_paths: &[String],
+    internal_names: &mut BTreeSet<String>,
+) -> Result<Vec<(String, String, CargoManifest)>> {
+    let mut member_manifests: Vec<(String, String, CargoManifest)> = Vec::new();
+    for mrel in member_paths {
+        if mrel == rel {
+            continue;
+        }
+        let (mraw, mparsed) = read_cargo(root, mrel)?;
+        if let Some(name) = mparsed.package.as_ref().and_then(|p| p.name.as_ref()) {
+            internal_names.insert(name.clone());
+        }
+        member_manifests.push((mrel.clone(), mraw, mparsed));
+    }
+    Ok(member_manifests)
+}
+
+fn push_package_version_span(raw: &str, parsed: &CargoManifest, next: Version, spans: &mut Spans) -> Result<()> {
+    if let Some(ver) = parsed.package.as_ref().and_then(|p| p.version.as_ref()) {
+        if let CargoPkgVersion::Str(cur) = ver.get_ref() {
+            push_toml_version_span(raw, ver.span(), cur, next, spans)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_manifest_dep_spans(
+    raw: &str,
+    parsed: &CargoManifest,
+    internal_names: &BTreeSet<String>,
+    next: Version,
+    spans: &mut Spans,
+) -> Result<()> {
+    collect_cargo_dep_spans(raw, &parsed.dependencies, internal_names, next, spans)?;
+    collect_cargo_dep_spans(raw, &parsed.dev_dependencies, internal_names, next, spans)?;
+    collect_cargo_dep_spans(raw, &parsed.build_dependencies, internal_names, next, spans)?;
+    for t in parsed.target.values() {
+        collect_cargo_dep_spans(raw, &t.dependencies, internal_names, next, spans)?;
+        collect_cargo_dep_spans(raw, &t.dev_dependencies, internal_names, next, spans)?;
+        collect_cargo_dep_spans(raw, &t.build_dependencies, internal_names, next, spans)?;
+    }
+    Ok(())
+}
+
+fn write_spans(
+    root: &Path,
+    rel: &str,
+    files: &mut BTreeMap<String, (String, String)>,
+    raw: &str,
+    spans: Spans,
+) -> Result<()> {
+    edit_file(root, rel, files, |cur| {
+        if cur == raw {
+            apply_spans(raw, spans)
+        } else {
+            Ok(cur.to_string())
+        }
+    })
+}
+
+fn apply_cargo(root: &Path, rel: &str, next: Version, files: &mut BTreeMap<String, (String, String)>) -> Result<()> {
+    let (raw, parsed) = read_cargo(root, rel)?;
 
     let base_dir = Path::new(rel).parent().unwrap_or_else(|| Path::new(""));
     let member_paths: Vec<String> = if let Some(ws) = &parsed.workspace {
@@ -270,23 +337,9 @@ fn apply_cargo(root: &Path, rel: &str, next: Version, files: &mut BTreeMap<Strin
     if let Some(name) = parsed.package.as_ref().and_then(|p| p.name.as_ref()) {
         internal_names.insert(name.clone());
     }
-    let mut member_manifests: Vec<(String, String, CargoManifest)> = Vec::new();
-    for mrel in &member_paths {
-        if mrel == rel {
-            continue;
-        }
-        let mraw = std::fs::read_to_string(root.join(mrel)).map_err(|e| anyhow!("cannot read {mrel}: {e}"))?;
-        let mparsed: CargoManifest = match toml::from_str(&mraw) {
-            Ok(m) => m,
-            Err(e) => return refused("SPEC_INVALID", format!("{mrel} failed to parse: {e}")),
-        };
-        if let Some(name) = mparsed.package.as_ref().and_then(|p| p.name.as_ref()) {
-            internal_names.insert(name.clone());
-        }
-        member_manifests.push((mrel.clone(), mraw, mparsed));
-    }
+    let member_manifests = read_cargo_members(root, rel, &member_paths, &mut internal_names)?;
 
-    let mut root_spans: Vec<(Range<usize>, String)> = Vec::new();
+    let mut root_spans: Spans = Vec::new();
     if let Some(ver) = parsed
         .workspace
         .as_ref()
@@ -295,52 +348,18 @@ fn apply_cargo(root: &Path, rel: &str, next: Version, files: &mut BTreeMap<Strin
     {
         push_toml_version_span(&raw, ver.span(), ver.get_ref(), next, &mut root_spans)?;
     }
-    if let Some(ver) = parsed.package.as_ref().and_then(|p| p.version.as_ref()) {
-        if let CargoPkgVersion::Str(cur) = ver.get_ref() {
-            push_toml_version_span(&raw, ver.span(), cur, next, &mut root_spans)?;
-        }
-    }
+    push_package_version_span(&raw, &parsed, next, &mut root_spans)?;
     if let Some(ws) = &parsed.workspace {
         collect_cargo_dep_spans(&raw, &ws.dependencies, &internal_names, next, &mut root_spans)?;
     }
-    collect_cargo_dep_spans(&raw, &parsed.dependencies, &internal_names, next, &mut root_spans)?;
-    collect_cargo_dep_spans(&raw, &parsed.dev_dependencies, &internal_names, next, &mut root_spans)?;
-    collect_cargo_dep_spans(&raw, &parsed.build_dependencies, &internal_names, next, &mut root_spans)?;
-    for t in parsed.target.values() {
-        collect_cargo_dep_spans(&raw, &t.dependencies, &internal_names, next, &mut root_spans)?;
-        collect_cargo_dep_spans(&raw, &t.dev_dependencies, &internal_names, next, &mut root_spans)?;
-        collect_cargo_dep_spans(&raw, &t.build_dependencies, &internal_names, next, &mut root_spans)?;
-    }
-    edit_file(root, rel, files, |cur| {
-        if cur == raw {
-            apply_spans(&raw, root_spans)
-        } else {
-            Ok(cur.to_string())
-        }
-    })?;
+    collect_manifest_dep_spans(&raw, &parsed, &internal_names, next, &mut root_spans)?;
+    write_spans(root, rel, files, &raw, root_spans)?;
 
     for (mrel, mraw, mparsed) in member_manifests {
-        let mut spans: Vec<(Range<usize>, String)> = Vec::new();
-        if let Some(ver) = mparsed.package.as_ref().and_then(|p| p.version.as_ref()) {
-            if let CargoPkgVersion::Str(cur) = ver.get_ref() {
-                push_toml_version_span(&mraw, ver.span(), cur, next, &mut spans)?;
-            }
-        }
-        collect_cargo_dep_spans(&mraw, &mparsed.dependencies, &internal_names, next, &mut spans)?;
-        collect_cargo_dep_spans(&mraw, &mparsed.dev_dependencies, &internal_names, next, &mut spans)?;
-        collect_cargo_dep_spans(&mraw, &mparsed.build_dependencies, &internal_names, next, &mut spans)?;
-        for t in mparsed.target.values() {
-            collect_cargo_dep_spans(&mraw, &t.dependencies, &internal_names, next, &mut spans)?;
-            collect_cargo_dep_spans(&mraw, &t.dev_dependencies, &internal_names, next, &mut spans)?;
-            collect_cargo_dep_spans(&mraw, &t.build_dependencies, &internal_names, next, &mut spans)?;
-        }
-        edit_file(root, &mrel, files, |cur| {
-            if cur == mraw {
-                apply_spans(&mraw, spans)
-            } else {
-                Ok(cur.to_string())
-            }
-        })?;
+        let mut spans: Spans = Vec::new();
+        push_package_version_span(&mraw, &mparsed, next, &mut spans)?;
+        collect_manifest_dep_spans(&mraw, &mparsed, &internal_names, next, &mut spans)?;
+        write_spans(root, &mrel, files, &mraw, spans)?;
     }
     Ok(())
 }

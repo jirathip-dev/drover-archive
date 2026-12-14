@@ -536,12 +536,9 @@ fn a_pass_drive_records_outside_ui_paths_logs_verify_skipped_and_merges() {
     assert_eq!(state(&c), "merged");
 }
 
-#[test]
-fn a_rev_pass_refused_for_want_of_verify_waits_on_verify_not_review_again() {
-    let cfg = Config::parse(&config()).unwrap();
-    let a = sha("a");
+fn rev_passed_then(a: &str, then: Vec<Event>) -> Vec<Event> {
     let e = |ts, kind, d| Event::new(ts, "sendmeter", Some(12), kind, d);
-    let evs = vec![
+    let mut evs = vec![
         e(1, "spawn", json!({"role": "impl", "agent": "sendmeter-impl-12"})),
         e(
             2,
@@ -553,12 +550,24 @@ fn a_rev_pass_refused_for_want_of_verify_waits_on_verify_not_review_again() {
             "verdict",
             json!({"verdict": "PASS", "sha": a, "stage": "rev", "loop": "rev"}),
         ),
-        e(
+    ];
+    evs.extend(then);
+    evs
+}
+
+#[test]
+fn a_rev_pass_refused_for_want_of_verify_waits_on_verify_not_review_again() {
+    let cfg = Config::parse(&config()).unwrap();
+    let a = sha("a");
+    let e = |ts, kind, d| Event::new(ts, "sendmeter", Some(12), kind, d);
+    let evs = rev_passed_then(
+        &a,
+        vec![e(
             4,
             "blocked",
             json!({"code": "STALE_VERDICT", "reason": format!("no verify PASS for head {a}")}),
-        ),
-    ];
+        )],
+    );
     assert_eq!(
         next(&cfg, &evs, &a),
         (Some("drover spawn sendmeter 12 verify".into()), Err("STALE_VERDICT"))
@@ -612,25 +621,17 @@ fn a_verified_head_a_gate_refused_names_the_gate_not_review_again() {
     let cfg = Config::parse(&config()).unwrap();
     let a = sha("a");
     let e = |ts, kind, d| Event::new(ts, "sendmeter", Some(12), kind, d);
-    let evs = vec![
-        e(1, "spawn", json!({"role": "impl", "agent": "sendmeter-impl-12"})),
-        e(
-            2,
-            "spawn",
-            json!({"role": "rev", "stage": "rev", "check": true, "agent": "r1"}),
-        ),
-        e(
-            3,
-            "verdict",
-            json!({"verdict": "PASS", "sha": a, "stage": "rev", "loop": "rev"}),
-        ),
-        e(4, "verify-skipped", json!({"sha": a, "stage": "verify", "reason": "r"})),
-        e(
-            5,
-            "blocked",
-            json!({"code": "SERIAL_UNMARKED", "reason": "touches serial paths"}),
-        ),
-    ];
+    let evs = rev_passed_then(
+        &a,
+        vec![
+            e(4, "verify-skipped", json!({"sha": a, "stage": "verify", "reason": "r"})),
+            e(
+                5,
+                "blocked",
+                json!({"code": "SERIAL_UNMARKED", "reason": "touches serial paths"}),
+            ),
+        ],
+    );
     let s = &fold(&evs)[&("sendmeter".to_string(), 12)];
     let pr: serde_json::Value = serde_json::from_str(&pr(&a)).unwrap();
     let f = cfg.fleet("sendmeter").unwrap();

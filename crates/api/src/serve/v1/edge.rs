@@ -95,22 +95,7 @@ impl Server<'_> {
             others: devices::load(ctx).iter().any(|d| d.code.is_none()),
         };
         match (method, route) {
-            ("GET", "hello") => out(
-                "200 OK",
-                &Hello {
-                    sha: crate::SHA,
-                    version: crate::VERSION,
-                    config: mtime(ctx),
-                    read_only: self.addr.is_none(),
-                    serve: ServeFacts {
-                        allowed_hosts: cfg.serve.allowed_hosts.clone(),
-                        device_hosts: cfg.serve.device_hosts.clone(),
-                        theme: cfg.serve.theme.clone().unwrap_or_else(|| "farm".into()),
-                        approve_hint: cfg.serve.approve_hint.clone().unwrap_or_default(),
-                        heartbeat_secs: crate::serve::heartbeat().as_secs().max(1),
-                    },
-                },
-            ),
+            ("GET", "hello") => self.hello(ctx, &cfg),
             ("GET", "layout") => out("200 OK", &page_places()),
             _ if busy(auth) => text("503 Service Unavailable", "board busy, retrying\n"),
             ("GET", "device") => out("200 OK", &device(None)),
@@ -133,29 +118,51 @@ impl Server<'_> {
                     Err(e) => text("500 Internal Server Error", &format!("{e:#}\n")),
                 }
             }
-            ("GET", "push/key") => {
-                let key = auth.is_ok().then(|| webpush::vapid(&ctx.state).ok()).flatten();
-                let key = key.map(|k| {
-                    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, webpush::public(&k))
-                });
-                out("200 OK", &json!({ "key": key }))
-            }
+            ("GET", "push/key") => push_key(ctx, auth),
             ("POST", "push/subscribe") if auth.is_err() => text("401 Unauthorized", "pair this device first\n"),
-            ("POST", "push/subscribe") => {
-                let sub = cfg.webpush_sub().map(String::from);
-                let got = webpush::subscribe(
-                    (&ctx.state, &ctx.limits()),
-                    &form(body.trim()),
-                    &kind(head),
-                    ctx.now,
-                    sub.as_deref(),
-                );
-                match got {
-                    Ok(msg) => text("200 OK", &format!("{msg}\n")),
-                    Err(e) => text("400 Bad Request", &format!("error: {e:#}\n")),
-                }
-            }
+            ("POST", "push/subscribe") => push_subscribe(ctx, head, body, &cfg),
             _ => text("404 Not Found", "not found\n"),
         }
+    }
+
+    fn hello(&self, ctx: &Ctx, cfg: &Config) -> Res {
+        out(
+            "200 OK",
+            &Hello {
+                sha: crate::SHA,
+                version: crate::VERSION,
+                config: mtime(ctx),
+                read_only: self.addr.is_none(),
+                serve: ServeFacts {
+                    allowed_hosts: cfg.serve.allowed_hosts.clone(),
+                    device_hosts: cfg.serve.device_hosts.clone(),
+                    theme: cfg.serve.theme.clone().unwrap_or_else(|| "farm".into()),
+                    approve_hint: cfg.serve.approve_hint.clone().unwrap_or_default(),
+                    heartbeat_secs: crate::serve::heartbeat().as_secs().max(1),
+                },
+            },
+        )
+    }
+}
+
+fn push_key(ctx: &Ctx, auth: &Auth) -> Res {
+    let key = auth.is_ok().then(|| webpush::vapid(&ctx.state).ok()).flatten();
+    let key =
+        key.map(|k| base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, webpush::public(&k)));
+    out("200 OK", &json!({ "key": key }))
+}
+
+fn push_subscribe(ctx: &Ctx, head: &str, body: &str, cfg: &Config) -> Res {
+    let sub = cfg.webpush_sub().map(String::from);
+    let got = webpush::subscribe(
+        (&ctx.state, &ctx.limits()),
+        &form(body.trim()),
+        &kind(head),
+        ctx.now,
+        sub.as_deref(),
+    );
+    match got {
+        Ok(msg) => text("200 OK", &format!("{msg}\n")),
+        Err(e) => text("400 Bad Request", &format!("error: {e:#}\n")),
     }
 }

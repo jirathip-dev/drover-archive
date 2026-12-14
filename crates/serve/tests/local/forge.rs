@@ -662,34 +662,6 @@ fn a_conflict_beside_both_sides_touching_one_folder_is_not_mergeable() {
 }
 
 #[test]
-fn clone_sh_quotes_a_forge_url_with_a_space() {
-    let d = tmpdir("forge-clone-space");
-    let forge = d.join("my forge/it's.git");
-    std::fs::create_dir_all(&forge).unwrap();
-    g(&forge, &["init", "-q", "--bare"]);
-    let seed = d.join("seed");
-    std::fs::create_dir_all(&seed).unwrap();
-    g(&seed, &["init", "-q"]);
-    std::fs::write(seed.join("a.txt"), "a\n").unwrap();
-    g(&seed, &["add", "."]);
-    g(&seed, &["commit", "-qm", "a"]);
-    g(&seed, &["push", "-q", &forge.to_string_lossy(), "staging"]);
-    let url = forge.to_string_lossy();
-    let into = d.join("lane");
-    let sh = drover::spawn::clone_sh(&url, "staging", &into.to_string_lossy());
-    assert!(sh.contains("'\\''s.git'"), "{sh}");
-    let o = Command::new("sh").args(["-c", &sh]).output().unwrap();
-    assert!(o.status.success(), "{sh}: {}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(std::fs::read_to_string(into.join("a.txt")).unwrap(), "a\n");
-    assert_eq!(
-        drover::spawn::clone_sh("https://github.com/o/r.git", "staging", "/x"),
-        "git clone --single-branch --branch 'staging' https://github.com/o/r.git '/x' && git -C '/x' config \
-         remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && git -C '/x' config --add remote.origin.fetch \
-         '^refs/heads/wip/*'"
-    );
-}
-
-#[test]
 fn forge_origin_is_forge_path_on_the_main_host() {
     let w = world("forge-origin", "staging");
     let cfg = Config::load(&w.c.config).unwrap();

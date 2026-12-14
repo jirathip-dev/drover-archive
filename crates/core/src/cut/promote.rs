@@ -64,8 +64,7 @@ pub fn on_bump_fail(
     Ok(())
 }
 
-/// Idempotently advance an active release after bump PR merge or on each drive pass.
-pub fn advance(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+pub(crate) fn advance(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let events = working(&ctx.state)?;
     let Some(rel) = state::active(&events, fleet) else {
         return Ok(());
@@ -108,8 +107,7 @@ pub fn advance(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fle
     }
 }
 
-/// Drive `Promote -> Tag -> Done` for `rel`, returning a refusal if promotion or tagging halts.
-pub fn advance_from(
+pub(crate) fn advance_from(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,

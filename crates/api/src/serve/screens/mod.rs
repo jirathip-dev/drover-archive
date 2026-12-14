@@ -35,7 +35,7 @@ pub(super) use desk::{
 };
 pub(super) use lanes::{lane_usage, said};
 pub(super) use parts::{iso, line, state, ticking, Res};
-pub use places::page_places;
+pub(super) use places::page_places;
 pub(super) use sheets::{check_file, issue_data, tap};
 
 const ACTIONS: [&str; 28] = [

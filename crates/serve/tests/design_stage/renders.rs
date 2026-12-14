@@ -327,6 +327,69 @@ fn a_design_handoff_that_keeps_timing_out_raises_one_alert_past_escalate_minutes
     );
 }
 
+fn ask_file_names(e: &Event) -> Vec<String> {
+    (e.val("files").as_array().unwrap().iter())
+        .filter_map(|f| Some(f.get("name")?.as_str()?.to_string()))
+        .collect()
+}
+
+fn push_many_renders(w: &Path) {
+    let mut many: Vec<(String, String)> = (0..120)
+        .map(|i| (format!("docs/design/meter/screen-{i:03}.png"), format!("png {i}")))
+        .collect();
+    many.push((
+        "docs/design/meter/chart.svg".into(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
+    ));
+    let files: Vec<(&str, &str)> = many.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    push(w, &files);
+}
+
+fn assert_pngs_first(shown: &[String]) {
+    assert_eq!(
+        shown.get(..3),
+        Some(
+            &[
+                "12-meter/a.png".to_string(),
+                "12-meter/b.png".into(),
+                "12-meter/screen-000.png".into()
+            ][..]
+        ),
+        "PNGs first, by name"
+    );
+    assert!(
+        shown
+            .iter()
+            .all(|f| Path::new(f).extension().is_some_and(|e| e == "png")),
+        "{shown:?}"
+    );
+}
+
+fn assert_the_store_serves_past_the_cap(c: &drover::Ctx, r: &RealGit, origin: &Path) {
+    let sha = git(origin, &["rev-parse", "design"]);
+    let s = Server::new(c, r, Some(ADDR.into())).deferring();
+    let ck = pair(&s, c, "Mozilla/5.0 (iPhone)", c.now);
+    let get = |p: &str| {
+        let req = format!("GET {p} HTTP/1.1\r\nHost: {ADDR}\r\nAccept-Encoding: gzip, deflate, br\r\n{ck}\r\n");
+        String::from_utf8_lossy(&s.respond(&req, c.now)).into_owned()
+    };
+    let at = format!("/api/v1/design/sendmeter/12-meter/{sha}/");
+    let svg = get(&format!("{at}chart.svg"));
+    assert!(
+        svg.starts_with("HTTP/1.1 200")
+            && svg.contains("Content-Type: image/svg+xml\r\n")
+            && svg.ends_with("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        "{svg}"
+    );
+    let last = get(&format!("{at}screen-119.png"));
+    assert!(last.starts_with("HTTP/1.1 200") && last.ends_with("png 119"), "{last}");
+    let cards = get("/screens/cards");
+    assert!(
+        !cards.contains(r#""src":"/design/"#),
+        "no tile for the cap's marker: {cards}"
+    );
+}
+
 #[test]
 fn a_handoff_skips_dot_folders_lists_pngs_first_and_the_store_serves_every_render_past_the_event_cap() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -350,67 +413,17 @@ fn a_handoff_skips_dot_folders_lists_pngs_first_and_the_store_serves_every_rende
         git(&origin, &["ls-tree", "-r", "--name-only", &sha]),
         "12-meter/a.png\n12-meter/b.png"
     );
-    let names = |e: &Event| -> Vec<String> {
-        (e.val("files").as_array().unwrap().iter())
-            .filter_map(|f| Some(f.get("name")?.as_str()?.to_string()))
-            .collect()
-    };
     let ask = &kinds(&c, "needs-decision")[0];
-    assert_eq!(names(ask), ["12-meter/a.png", "12-meter/b.png"]);
+    assert_eq!(ask_file_names(ask), ["12-meter/a.png", "12-meter/b.png"]);
     assert_eq!(run(&c, &r, &["answer", "sendmeter", "q1", "draw more"]).0, 0);
     drive(&c, &r);
-    let mut many: Vec<(String, String)> = (0..120)
-        .map(|i| (format!("docs/design/meter/screen-{i:03}.png"), format!("png {i}")))
-        .collect();
-    many.push((
-        "docs/design/meter/chart.svg".into(),
-        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
-    ));
-    let files: Vec<(&str, &str)> = many.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-    push(&w, &files);
+    push_many_renders(&w);
     turn_done(&c, &r, "design");
     drive(&c, &r);
     let ask = kinds(&c, "needs-decision").pop().unwrap();
-    let shown = names(&ask);
-    assert_eq!(
-        shown.get(..3),
-        Some(
-            &[
-                "12-meter/a.png".to_string(),
-                "12-meter/b.png".into(),
-                "12-meter/screen-000.png".into()
-            ][..]
-        ),
-        "PNGs first, by name"
-    );
-    assert!(
-        shown
-            .iter()
-            .all(|f| Path::new(f).extension().is_some_and(|e| e == "png")),
-        "{shown:?}"
-    );
-    let sha = git(&origin, &["rev-parse", "design"]);
-    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
-    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", c.now);
-    let get = |p: &str| {
-        let req = format!("GET {p} HTTP/1.1\r\nHost: {ADDR}\r\nAccept-Encoding: gzip, deflate, br\r\n{ck}\r\n");
-        String::from_utf8_lossy(&s.respond(&req, c.now)).into_owned()
-    };
-    let at = format!("/api/v1/design/sendmeter/12-meter/{sha}/");
-    let svg = get(&format!("{at}chart.svg"));
-    assert!(
-        svg.starts_with("HTTP/1.1 200")
-            && svg.contains("Content-Type: image/svg+xml\r\n")
-            && svg.ends_with("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
-        "{svg}"
-    );
-    let last = get(&format!("{at}screen-119.png"));
-    assert!(last.starts_with("HTTP/1.1 200") && last.ends_with("png 119"), "{last}");
-    let cards = get("/screens/cards");
-    assert!(
-        !cards.contains(r#""src":"/design/"#),
-        "no tile for the cap's marker: {cards}"
-    );
+    let shown = ask_file_names(&ask);
+    assert_pngs_first(&shown);
+    assert_the_store_serves_past_the_cap(&c, &r, &origin);
 }
 
 struct EmptyTree<'a>(&'a dyn Runner, std::sync::atomic::AtomicUsize);

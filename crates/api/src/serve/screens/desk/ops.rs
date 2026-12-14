@@ -400,9 +400,7 @@ fn step_rows(steps: &[Value], desk: Option<&str>) -> Vec<k::Block> {
         .collect()
 }
 
-pub(super) fn run_sheet(srv: &Server<'_>, ctx: &Ctx, cfg: &Config, f: &str, id: u64) -> Option<k::Block> {
-    let v = ops_part(srv, ctx, cfg, (f, &format!("runs/{id}")), &Q::new()).ok()?;
-    let run = v.at("run");
+fn run_facts(run: &Value) -> k::Block {
     let (start, end) = (run.at("started_at").as_u64(), run.at("finished_at").as_u64());
     let took = start.zip(end).map_or("—".into(), |(a, b)| {
         let d = b.saturating_sub(a);
@@ -418,35 +416,35 @@ pub(super) fn run_sheet(srv: &Server<'_>, ctx: &Ctx, cfg: &Config, f: &str, id: 
         },
         tile("took", took),
     ];
-    let steps = items(v.at("steps"));
+    k::Stat::new().id("facts").items(tiles).block()
+}
+
+fn steps_section(ctx: &Ctx, f: &str, steps: &[Value]) -> k::Block {
     let log = working(&ctx.state).unwrap_or_default();
     let desk = crate::thread::Registry::read(&log).desk(f).map(String::from);
     let waits: Vec<String> = (steps.iter())
         .filter(|st| !s(st, "card").is_empty())
         .map(|st| format!("{} waits on run card {}", s(st, "step"), s(st, "card")))
         .collect();
-    let list = k::List::new(step_rows(&steps, desk.as_deref())).id("step-list").block();
+    let list = k::List::new(step_rows(steps, desk.as_deref())).id("step-list").block();
     let mut list = k::Section::new(vec![list]).id("steps").header("steps");
     if !waits.is_empty() {
         list = list.footer(format!("{} in {f}'s desk thread: approve it there.", waits.join(", ")));
     }
-    let mut blocks = vec![k::Stat::new().id("facts").items(tiles).block(), list.block()];
-    let urls = super::gates::run(ctx, f, id).map(|g| g.steps).unwrap_or_default();
-    for (i, st) in steps.iter().enumerate() {
-        let (name, tail) = (s(st, "step"), s(st, "tail"));
-        if !tail.trim().is_empty() && s(st, "state") != "queued" {
-            let log = text(format!("log-{i}"), format!("```\n{}\n```", tail.trim_end()));
-            let sec = k::Section::new(vec![log])
-                .id(format!("tail-{i}"))
-                .header(format!("{name} · log tail"));
-            blocks.push(sec.block());
-        }
-        let kept: Vec<k::Block> = (urls
-            .get(i)
-            .map(|g| g.kept.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .enumerate())
+    list.block()
+}
+
+fn step_files(i: usize, st: &Value, kept: &[String]) -> Vec<k::Block> {
+    let mut blocks = vec![];
+    let (name, tail) = (s(st, "step"), s(st, "tail"));
+    if !tail.trim().is_empty() && s(st, "state") != "queued" {
+        let log = text(format!("log-{i}"), format!("```\n{}\n```", tail.trim_end()));
+        let sec = k::Section::new(vec![log])
+            .id(format!("tail-{i}"))
+            .header(format!("{name} · log tail"));
+        blocks.push(sec.block());
+    }
+    let kept: Vec<k::Block> = (kept.iter().enumerate())
         .map(|(j, u)| {
             let file = u.splitn(7, '/').nth(6).unwrap_or(u);
             titled(format!("k{i}-{j}"), file)
@@ -455,10 +453,22 @@ pub(super) fn run_sheet(srv: &Server<'_>, ctx: &Ctx, cfg: &Config, f: &str, id: 
                 .block()
         })
         .collect();
-        if !kept.is_empty() {
-            let header = format!("{name} · kept files");
-            blocks.push(listed(&format!("kept-{i}"), &header, kept, "").block());
-        }
+    if !kept.is_empty() {
+        let header = format!("{name} · kept files");
+        blocks.push(listed(&format!("kept-{i}"), &header, kept, "").block());
+    }
+    blocks
+}
+
+pub(super) fn run_sheet(srv: &Server<'_>, ctx: &Ctx, cfg: &Config, f: &str, id: u64) -> Option<k::Block> {
+    let v = ops_part(srv, ctx, cfg, (f, &format!("runs/{id}")), &Q::new()).ok()?;
+    let run = v.at("run");
+    let steps = items(v.at("steps"));
+    let mut blocks = vec![run_facts(run), steps_section(ctx, f, &steps)];
+    let urls = super::gates::run(ctx, f, id).map(|g| g.steps).unwrap_or_default();
+    for (i, st) in steps.iter().enumerate() {
+        let kept = urls.get(i).map(|g| g.kept.as_slice()).unwrap_or_default();
+        blocks.extend(step_files(i, st, kept));
     }
     let m = k::Modal::new(format!("{f} {} · run {id}", s(run, "pipeline")), blocks)
         .id(format!("ops-run-{f}-{id}"))

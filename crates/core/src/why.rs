@@ -152,31 +152,45 @@ pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, at: &Line<'_>) -> Result<Va
             .rsplit_once("(#")
             .and_then(|(_, t)| t.split(')').next()?.parse().ok())
     });
+    let asks = asks_of(cfg, &events, fleet, issue);
+    let issue = issue_json(ctx, r, (fleet, f), issue, merged);
+    Ok(
+        json!({"file": name, "line": line, "text": text, "commit": {"sha": sha, "subject": subject},
+        "issue": issue, "asks": asks}),
+    )
+}
+
+fn asks_of(cfg: &Config, events: &[Event], fleet: &str, issue: Option<u64>) -> Vec<Value> {
     let ask = |e: &Event| {
         let id = e.str("id")?;
         let d = events
             .iter()
             .rfind(|d| d.kind == "decision" && d.fleet == *fleet && d.str("id") == Some(id));
-        let answer = d.map(|d| json!({"choice": d.str("choice"), "by": d.str("by").map(|b| crate::orchestrator::label(cfg, &events, b)), "via": d.str("via")}));
+        let answer = d.map(|d| json!({"choice": d.str("choice"), "by": d.str("by").map(|b| crate::orchestrator::label(cfg, events, b)), "via": d.str("via")}));
         (issue.is_some() && e.issue == issue)
             .then(|| json!({"id": id, "kind": e.str("kind"), "question": e.str("question"), "answer": answer}))
     };
-    let asks: Vec<Value> = (events
+    (events
         .iter()
         .filter(|e| e.kind == "needs-decision" && e.fleet == *fleet))
     .filter_map(ask)
-    .collect();
-    let st = issue.and_then(|n| crate::events::states(&ctx.state).ok()?.remove(&(fleet.clone(), n)));
-    let issue = issue.map(|n| {
+    .collect()
+}
+
+fn issue_json(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    (fleet, f): (&str, &Fleet),
+    issue: Option<u64>,
+    merged: Option<&Event>,
+) -> Option<Value> {
+    let st = issue.and_then(|n| crate::events::states(&ctx.state).ok()?.remove(&(fleet.to_string(), n)));
+    issue.map(|n| {
         let title = gh::spec(ctx, r, f, fleet, n, false).ok().map(|v| v.at("title").clone());
         let m = |k: &str| merged.map_or(Value::Null, |e| e.val(k).clone());
         let rounds = st.as_ref().map(|s| s.rounds);
         json!({"fleet": fleet, "number": n, "title": title, "pr": m("pr"), "merge_sha": m("merge_sha"), "into": m("into"), "rounds": rounds})
-    });
-    Ok(
-        json!({"file": name, "line": line, "text": text, "commit": {"sha": sha, "subject": subject},
-        "issue": issue, "asks": asks}),
-    )
+    })
 }
 
 fn print(out: &mut dyn Write, at: &str, v: &Value) -> Result<()> {

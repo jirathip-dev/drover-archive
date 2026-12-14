@@ -1,7 +1,6 @@
 use sha2::Digest;
 
-/// The paths the page's server pipes as a stream (`Engine::follow`); every other path it does not own is one `Engine::ask`.
-pub const STREAMED: &[(&str, &str)] = &[("/stream", ""), ("/api/v1/rows/stream", ""), ("/screens/", "/stream")];
+const STREAMED: &[(&str, &str)] = &[("/stream", ""), ("/api/v1/rows/stream", ""), ("/screens/", "/stream")];
 
 /// Whether `method path` is piped as a stream.
 pub fn streamed(method: &str, path: &str) -> bool {

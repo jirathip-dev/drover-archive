@@ -23,13 +23,11 @@ impl NightlyTarget {
         }
     }
 
-    /// True when the fleet runs drover's local daily sweep (on the main host or via `runners`).
-    pub fn runs_local_sweep(&self) -> bool {
+    pub(crate) fn runs_local_sweep(&self) -> bool {
         matches!(self, NightlyTarget::Local | NightlyTarget::Runners(_))
     }
 
-    /// The overridden `runners` tag when `nightly = "runners:<tag>"`.
-    pub fn runners_tag(&self) -> Option<Platform> {
+    pub(crate) fn runners_tag(&self) -> Option<Platform> {
         match self {
             NightlyTarget::Runners(p) => Some(*p),
             _ => None,
@@ -58,8 +56,7 @@ impl Fleet {
 }
 
 impl Mirror {
-    /// Whether this mirror runs CI watch `role` (`"push"` or `"nightly"`) for fleet `f`.
-    pub fn watches_role(&self, f: &Fleet, role: &str) -> bool {
+    pub(crate) fn watches_role(&self, f: &Fleet, role: &str) -> bool {
         if crate::ci::host::project(&self.url).is_none() {
             return false;
         }

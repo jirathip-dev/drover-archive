@@ -52,10 +52,18 @@ platform = "linux"
 
 [tests]
 budget_secs = 2
-soak = ["crates/serve/tests/perf.rs", "crates/serve/tests/perf/**", "crates/serve/tests/soak.rs", "crates/serve/tests/screen_hub.rs", "crates/serve/tests/phone_timings.rs", "crates/serve/tests/handover_soak.rs", "crates/serve/tests/live.rs", "crates/serve/tests/local/dogfood.rs"]
+soak = ["crates/serve/tests/perf.rs", "crates/serve/tests/perf/**", "crates/serve/tests/soak.rs", "crates/serve/tests/screen_hub.rs", "crates/serve/tests/phone_timings.rs", "crates/serve/tests/handover_soak.rs", "crates/serve/tests/local/dogfood.rs"]
 
 [rust]
 unsafe_crates = ["drover-sys"]
+
+[rust.own_process]
+sim = "sets process-global DROVER_* env vars in its tests and is built alone in --release by `just sim`"
+perf = "re-runs its own binary as a child with DROVER_PERF_* env to measure one process's CPU, nightly --release"
+perf_gate = "re-runs its own binary per case to measure CPU and RSS alone, and is built alone at the base sha by the perf-pr gate"
+soak = "re-runs its own binary as a SOAK_CHILD to measure one process's RSS, nightly --release"
+handover_soak = "starts and SIGTERMs whole drover-serve processes for the zero-downtime handover, nightly --release"
+screen_hub = "the nightly --release 30-stream load soak; building every suite test in --release would blow its gate budget"
 
 [pin]
 version = "1.12.0"

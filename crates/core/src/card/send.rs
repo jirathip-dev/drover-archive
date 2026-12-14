@@ -131,42 +131,15 @@ fn needs_human_payload(ctx: &Ctx, events: &[Event], fleet: &str, n: u64) -> Opti
         return None;
     }
     let nh = events.iter().rfind(|e| e.is("needs-human", fleet, n));
-    let owner = nh.and_then(|c| {
-        events
-            .iter()
-            .rfind(|e| e.seq > c.seq && e.is("needs-human-owner", fleet, n))
-    });
-    let reason = nh.and_then(|e| e.str("reason")).unwrap_or("needs-human");
-    let why = match owner.and_then(|e| e.str("why")) {
-        Some(w) if !w.is_empty() => format!("{reason} ({w})"),
-        _ => reason.into(),
-    };
+    let why = needs_human_why(events, fleet, n, nh);
     let pr = crate::gh::cached_pr(ctx, fleet, n);
     let title = pr
         .at("title")
         .as_str()
         .filter(|t| !t.is_empty())
         .map_or_else(|| format!("{fleet} #{n}"), String::from);
-    let verdict_fail = events
-        .iter()
-        .rfind(|e| e.is("verdict", fleet, n) && e.str("verdict") == Some("FAIL"))
-        .and_then(|e| e.str("body"));
-    let nh_findings = nh.and_then(|e| e.str("findings"));
-    let fail = match (verdict_fail, nh_findings) {
-        (Some(v), Some(f)) if !v.contains(f) && !f.contains(v) => format!("{v}\n{f}"),
-        (Some(v), _) => v.to_string(),
-        (None, Some(f)) => f.to_string(),
-        (None, None) => String::new(),
-    };
-    let served = crate::verify::served(events, (fleet, n), None);
-    let mut images = vec![];
-    let mut shot_names = vec![];
-    for (name, path) in served {
-        if let Ok(bytes) = std::fs::read(&path) {
-            shot_names.push(name.clone());
-            images.push((name, bytes));
-        }
-    }
+    let fail = needs_human_fail(events, fleet, n, nh);
+    let (images, shot_names) = served_shots(events, fleet, n);
     let mut lines = vec![
         format!("card: needs-human (nhc-{fleet}-{n})"),
         format!("fleet: {fleet} #{n}"),
@@ -187,6 +160,46 @@ fn needs_human_payload(ctx: &Ctx, events: &[Event], fleet: &str, n: u64) -> Opti
         text: lines.join("\n"),
         images,
     })
+}
+
+fn needs_human_why(events: &[Event], fleet: &str, n: u64, nh: Option<&Event>) -> String {
+    let owner = nh.and_then(|c| {
+        events
+            .iter()
+            .rfind(|e| e.seq > c.seq && e.is("needs-human-owner", fleet, n))
+    });
+    let reason = nh.and_then(|e| e.str("reason")).unwrap_or("needs-human");
+    match owner.and_then(|e| e.str("why")) {
+        Some(w) if !w.is_empty() => format!("{reason} ({w})"),
+        _ => reason.into(),
+    }
+}
+
+fn needs_human_fail(events: &[Event], fleet: &str, n: u64, nh: Option<&Event>) -> String {
+    let verdict_fail = events
+        .iter()
+        .rfind(|e| e.is("verdict", fleet, n) && e.str("verdict") == Some("FAIL"))
+        .and_then(|e| e.str("body"));
+    let nh_findings = nh.and_then(|e| e.str("findings"));
+    match (verdict_fail, nh_findings) {
+        (Some(v), Some(f)) if !v.contains(f) && !f.contains(v) => format!("{v}\n{f}"),
+        (Some(v), _) => v.to_string(),
+        (None, Some(f)) => f.to_string(),
+        (None, None) => String::new(),
+    }
+}
+
+fn served_shots(events: &[Event], fleet: &str, n: u64) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let served = crate::verify::served(events, (fleet, n), None);
+    let mut images = vec![];
+    let mut shot_names = vec![];
+    for (name, path) in served {
+        if let Ok(bytes) = std::fs::read(&path) {
+            shot_names.push(name.clone());
+            images.push((name, bytes));
+        }
+    }
+    (images, shot_names)
 }
 
 fn ask_payload(events: &[Event], qid: &str) -> Option<CardPayload> {

@@ -256,8 +256,7 @@ pub fn bundle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &
     Ok(writeln!(out, "undo: `{undo}`")?)
 }
 
-/// The issues a `--keep-open` bundle left open for wave `w`: its merge closes them.
-pub fn kept_open(events: &[Event], fleet: &str, w: u64) -> Vec<u64> {
+pub(crate) fn kept_open(events: &[Event], fleet: &str, w: u64) -> Vec<u64> {
     (crate::events::of_kind(events, &["triage-bundle"]).into_iter())
         .filter(|e| e.fleet == fleet && e.val("keep_open") == true && e.val("wave").as_u64() == Some(w))
         .flat_map(|e| crate::queue::nums(e.val("sources")))

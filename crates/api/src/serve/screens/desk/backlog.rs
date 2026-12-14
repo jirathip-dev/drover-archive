@@ -112,66 +112,7 @@ pub(super) fn backlog(
 
     if f.group == "none" && !f.has_narrowing() {
         if let Some(c) = single_card {
-            let fl = c.name.as_str();
-            let queued: Vec<&QueueRow> = c.rows.iter().filter(|r| r.state == "queued").collect();
-            let p = page(q);
-            let from = p.saturating_mul(PAGE).min(queued.len());
-            let window = queued.get(from..).unwrap_or_default();
-            let window = window.get(..PAGE).unwrap_or(window);
-            let rows: Vec<k::Block> = (window.iter().enumerate())
-                .map(|(i, r)| {
-                    let item = items.iter().find(|x| x.fleet == fl && x.issue == r.issue);
-                    rank_row(ctx, cfg, ev, c, (from + i, r), lanes, &f, item)
-                })
-                .collect();
-            let mut rank = k::List::new(rows).id("rank");
-            rank.reorder = Some(k::Gesture {
-                action: "queue-order".into(),
-                name: "order".into(),
-                enabled: None,
-            });
-            let header = format!(
-                "queued ({}) · #{}–#{} · drag to rank",
-                queued.len(),
-                from + 1,
-                from + window.len()
-            );
-            let mut tail = vec![];
-            if from + window.len() < queued.len() {
-                let left = queued.len() - from - window.len();
-                tail.push(
-                    titled("rank-more", "Load more")
-                        .subtitle(plain(format!("{left} more queued")))
-                        .tap(open(format!("{PATH}?fleet={fl}&page={}", p + 1)))
-                        .block(),
-                );
-            }
-            if p > 0 {
-                tail.push(
-                    titled("rank-top", "Back to #1")
-                        .tap(open(format!("{PATH}?fleet={fl}")))
-                        .block(),
-                );
-            }
-            let n = c.backlog.as_ref().map_or(0, |b| b.issues.len());
-            tail.push(
-                titled("not-queued", "Not queued")
-                    .subtitle(plain(format!("{n} open issues")))
-                    .value(n.to_string())
-                    .accessory(k::Accessory::Chevron)
-                    .tap(open(format!("{PATH}/unqueued?fleet={fl}")))
-                    .block(),
-            );
-            let none = window.is_empty().then(|| text("rank-none", "Nothing queued."));
-            let rank = k::Section::new(
-                none.into_iter()
-                    .chain([rank.block(), rows_list("rank-tail", tail)])
-                    .collect::<Vec<_>>(),
-            )
-            .id("queued")
-            .header(header)
-            .footer("A drop sends the new order: drover runs one queue mv or refuses STALE.");
-            blocks.push(rank.block());
+            blocks.push(rank_section(ctx, cfg, ev, c, lanes, q, &f, &items));
             blocks.extend(projects_of(ctx, cfg, ev, c, lanes, q, false));
             return backlog_screen(&backlog_id(&f), blocks, q, &f);
         }
@@ -194,6 +135,84 @@ pub(super) fn backlog(
         blocks.extend(grouped_sections(ctx, owner, cfg, PATH, &f, &api.groups, show_fleet, q));
     }
     backlog_screen(&backlog_id(&f), blocks, q, &f)
+}
+
+fn rank_section(
+    ctx: &Ctx,
+    cfg: &Config,
+    ev: &Log,
+    c: &QueueCard,
+    lanes: &[Lane],
+    q: &Q,
+    f: &Filter,
+    items: &[DeskItem],
+) -> k::Block {
+    let fl = c.name.as_str();
+    let queued: Vec<&QueueRow> = c.rows.iter().filter(|r| r.state == "queued").collect();
+    let p = page(q);
+    let from = p.saturating_mul(PAGE).min(queued.len());
+    let window = queued.get(from..).unwrap_or_default();
+    let window = window.get(..PAGE).unwrap_or(window);
+    let rows: Vec<k::Block> = (window.iter().enumerate())
+        .map(|(i, r)| {
+            let item = items.iter().find(|x| x.fleet == fl && x.issue == r.issue);
+            rank_row(ctx, cfg, ev, c, (from + i, r), lanes, f, item)
+        })
+        .collect();
+    let mut rank = k::List::new(rows).id("rank");
+    rank.reorder = Some(k::Gesture {
+        action: "queue-order".into(),
+        name: "order".into(),
+        enabled: None,
+    });
+    let header = format!(
+        "queued ({}) · #{}–#{} · drag to rank",
+        queued.len(),
+        from + 1,
+        from + window.len()
+    );
+    let tail = rank_tail(c, p, from + window.len(), queued.len());
+    let none = window.is_empty().then(|| text("rank-none", "Nothing queued."));
+    k::Section::new(
+        none.into_iter()
+            .chain([rank.block(), rows_list("rank-tail", tail)])
+            .collect::<Vec<_>>(),
+    )
+    .id("queued")
+    .header(header)
+    .footer("A drop sends the new order: drover runs one queue mv or refuses STALE.")
+    .block()
+}
+
+fn rank_tail(c: &QueueCard, p: usize, shown: usize, total: usize) -> Vec<k::Block> {
+    let fl = c.name.as_str();
+    let mut tail = vec![];
+    if shown < total {
+        let left = total - shown;
+        tail.push(
+            titled("rank-more", "Load more")
+                .subtitle(plain(format!("{left} more queued")))
+                .tap(open(format!("{PATH}?fleet={fl}&page={}", p + 1)))
+                .block(),
+        );
+    }
+    if p > 0 {
+        tail.push(
+            titled("rank-top", "Back to #1")
+                .tap(open(format!("{PATH}?fleet={fl}")))
+                .block(),
+        );
+    }
+    let n = c.backlog.as_ref().map_or(0, |b| b.issues.len());
+    tail.push(
+        titled("not-queued", "Not queued")
+            .subtitle(plain(format!("{n} open issues")))
+            .value(n.to_string())
+            .accessory(k::Accessory::Chevron)
+            .tap(open(format!("{PATH}/unqueued?fleet={fl}")))
+            .block(),
+    );
+    tail
 }
 
 fn backlog_id(f: &Filter) -> String {
@@ -264,6 +283,44 @@ fn kid(ctx: &Ctx, ev: &[Event], c: &QueueCard, lanes: &[Lane], x: &Member) -> k:
     row.tap(sheet(format!("/screens/issue?repo={f}&issue={n}"))).block()
 }
 
+fn epic_head(f: &str, e: &Epic) -> k::Row {
+    titled(
+        format!("epic-{f}-{}", e.parent),
+        format!("#{} {}", e.parent, e.title).trim_end(),
+    )
+    .bar(bar(e))
+    .value(format!("{}/{}", e.merged(), e.total()))
+    .subtitle(plain(e.counts().join(" · ")))
+    .tap(sheet(format!("/screens/issue?repo={f}&issue={}", e.parent)))
+}
+
+fn merged_section(
+    ctx: &Ctx,
+    ev: &Log,
+    c: &QueueCard,
+    lanes: &[Lane],
+    q: &Q,
+    e: &Epic,
+    done: &[&Member],
+) -> Option<k::Block> {
+    if done.is_empty() {
+        return None;
+    }
+    let f = &c.name;
+    let merged = done.iter().filter(|x| matches!(x, Member::Merged { .. })).count();
+    let id = format!("merged-{f}-{}", e.parent);
+    let rows = done.iter().map(|x| kid(ctx, ev, c, lanes, x)).collect();
+    Some(
+        k::Section::new(vec![rows_list(&format!("{id}-list"), rows)])
+            .id(id.as_str())
+            .header(format!("✓ {merged} merged"))
+            .fold(k::SectionFold {
+                open: opened(q, &id, false),
+            })
+            .block(),
+    )
+}
+
 fn projects_of(
     ctx: &Ctx,
     cfg: &Config,
@@ -289,14 +346,7 @@ fn projects_of(
             let is_hot = kids
                 .iter()
                 .any(|x| c.rows.iter().any(|r| r.issue == x.issue() && hot(r)));
-            let head = titled(
-                format!("epic-{f}-{}", e.parent),
-                format!("#{} {}", e.parent, e.title).trim_end(),
-            )
-            .bar(bar(e))
-            .value(format!("{}/{}", e.merged(), e.total()))
-            .subtitle(plain(e.counts().join(" · ")))
-            .tap(sheet(format!("/screens/issue?repo={f}&issue={}", e.parent)));
+            let head = epic_head(f, e);
             let (live, done): (Vec<&Member>, Vec<&Member>) =
                 kids.into_iter().partition(|x| matches!(x, Member::Open { .. }));
             let mut blocks = vec![rows_list(
@@ -305,20 +355,7 @@ fn projects_of(
                     .chain(live.iter().map(|x| kid(ctx, ev, c, lanes, x)))
                     .collect(),
             )];
-            if !done.is_empty() {
-                let merged = done.iter().filter(|x| matches!(x, Member::Merged { .. })).count();
-                let id = format!("merged-{f}-{}", e.parent);
-                let rows = done.iter().map(|x| kid(ctx, ev, c, lanes, x)).collect();
-                blocks.push(
-                    k::Section::new(vec![rows_list(&format!("{id}-list"), rows)])
-                        .id(id.as_str())
-                        .header(format!("✓ {merged} merged"))
-                        .fold(k::SectionFold {
-                            open: opened(q, &id, false),
-                        })
-                        .block(),
-                );
-            }
+            blocks.extend(merged_section(ctx, ev, c, lanes, q, e, &done));
             if with_graph && !e.children.is_empty() {
                 let g = epic_graph(ctx, cfg, ev, f, e);
                 blocks.extend(diagram_blocks(&format!("epic-graph-{f}-{}", e.parent), &g));

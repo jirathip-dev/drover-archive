@@ -24,8 +24,7 @@ pub fn key(prog: &str, args: &[String]) -> String {
     format!("{prog} {}", args.join(" "))
 }
 
-/// A remote read with stdin (`shed connect`) by its command line and its requests.
-pub fn key_in(prog: &str, args: &[String], input: &str) -> String {
+pub(crate) fn key_in(prog: &str, args: &[String], input: &str) -> String {
     format!("{}\n{input}", key(prog, args))
 }
 

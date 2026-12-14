@@ -200,8 +200,7 @@ fn preflight(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, n): (&str, u64), bran
     }
 }
 
-/// Run `drover pr <fleet> <issue>`.
-pub fn pr_show(
+pub(crate) fn pr_show(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,

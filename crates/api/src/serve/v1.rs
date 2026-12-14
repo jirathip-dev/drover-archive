@@ -908,51 +908,9 @@ impl Server<'_> {
                     &super::screens::desk_graph::queue_graph(ctx, cfg, &ev, &items, &filter),
                 )
             }
-            p if p.starts_with("epics/") && p.ends_with("/graph") => {
-                let mid = p.trim_start_matches("epics/").trim_end_matches("/graph");
-                let Some((fl, n)) = mid
-                    .split_once('/')
-                    .and_then(|(fl, n)| Some((fl, n.parse::<u64>().ok()?)))
-                else {
-                    return reply("404 Not Found", "NOT_FOUND", "desk/epics/<fleet>/<parent>/graph");
-                };
-                if !cfg.fleet.contains_key(fl) {
-                    return reply("404 Not Found", "NOT_FOUND", format!("no fleet `{fl}`"));
-                }
-                let epics = crate::epic::open(ctx, &ev, &ev.states, fl);
-                let Some(epic) = epics.iter().find(|e| e.parent == n) else {
-                    return reply("404 Not Found", "NOT_FOUND", format!("no open epic #{n} in {fl}"));
-                };
-                out(
-                    "200 OK",
-                    &super::screens::desk_graph::epic_graph(ctx, cfg, &ev, fl, epic),
-                )
-            }
+            p if p.starts_with("epics/") && p.ends_with("/graph") => epic_graph_api(ctx, cfg, &ev, p),
             p if (p.starts_with("issues/") || p.starts_with("issue/")) && p.ends_with("/graph") => {
-                let mid = p
-                    .strip_prefix("issues/")
-                    .or_else(|| p.strip_prefix("issue/"))
-                    .unwrap_or_default()
-                    .trim_end_matches("/graph");
-                let Some((fl, n)) = mid
-                    .split_once('/')
-                    .and_then(|(fl, n)| Some((fl, n.parse::<u64>().ok()?)))
-                else {
-                    return reply("404 Not Found", "NOT_FOUND", "desk/issues/<fleet>/<n>/graph");
-                };
-                if !cfg.fleet.contains_key(fl) {
-                    return reply("404 Not Found", "NOT_FOUND", format!("no fleet `{fl}`"));
-                }
-                let graph = super::screens::desk_graph::issue_graph(ctx, cfg, &ev, fl, n).unwrap_or(
-                    super::screens::desk_graph::DepGraph {
-                        title: format!("Dependencies · #{n}"),
-                        selected: None,
-                        nodes: vec![],
-                        edges: vec![],
-                        cycles: vec![],
-                    },
-                );
-                out("200 OK", &graph)
+                issue_graph_api(ctx, cfg, &ev, p)
             }
             _ => reply("404 Not Found", "NOT_FOUND", format!("no desk/{rest}")),
         }
@@ -1676,4 +1634,51 @@ pub(crate) fn counts(lanes: &[Lane], only: Option<&str>) -> LaneCounts {
         waiting_owner: n(&["waiting-owner"]),
         rate_limited: n(&["rate-limited"]),
     }
+}
+
+fn epic_graph_api(ctx: &Ctx, cfg: &Config, ev: &crate::events::Log, p: &str) -> Res {
+    let mid = p.trim_start_matches("epics/").trim_end_matches("/graph");
+    let Some((fl, n)) = mid
+        .split_once('/')
+        .and_then(|(fl, n)| Some((fl, n.parse::<u64>().ok()?)))
+    else {
+        return reply("404 Not Found", "NOT_FOUND", "desk/epics/<fleet>/<parent>/graph");
+    };
+    if !cfg.fleet.contains_key(fl) {
+        return reply("404 Not Found", "NOT_FOUND", format!("no fleet `{fl}`"));
+    }
+    let epics = crate::epic::open(ctx, ev, &ev.states, fl);
+    let Some(epic) = epics.iter().find(|e| e.parent == n) else {
+        return reply("404 Not Found", "NOT_FOUND", format!("no open epic #{n} in {fl}"));
+    };
+    out(
+        "200 OK",
+        &super::screens::desk_graph::epic_graph(ctx, cfg, ev, fl, epic),
+    )
+}
+
+fn issue_graph_api(ctx: &Ctx, cfg: &Config, ev: &crate::events::Log, p: &str) -> Res {
+    let mid = p
+        .strip_prefix("issues/")
+        .or_else(|| p.strip_prefix("issue/"))
+        .unwrap_or_default()
+        .trim_end_matches("/graph");
+    let Some((fl, n)) = mid
+        .split_once('/')
+        .and_then(|(fl, n)| Some((fl, n.parse::<u64>().ok()?)))
+    else {
+        return reply("404 Not Found", "NOT_FOUND", "desk/issues/<fleet>/<n>/graph");
+    };
+    if !cfg.fleet.contains_key(fl) {
+        return reply("404 Not Found", "NOT_FOUND", format!("no fleet `{fl}`"));
+    }
+    let graph =
+        super::screens::desk_graph::issue_graph(ctx, cfg, ev, fl, n).unwrap_or(super::screens::desk_graph::DepGraph {
+            title: format!("Dependencies · #{n}"),
+            selected: None,
+            nodes: vec![],
+            edges: vec![],
+            cycles: vec![],
+        });
+    out("200 OK", &graph)
 }

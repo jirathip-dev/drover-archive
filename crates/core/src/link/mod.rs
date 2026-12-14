@@ -14,8 +14,7 @@ use frame::{Body, Frame, Watch};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Why a host's link is down while every report arrives: nothing holds a link open yet (#1309 step 2).
-pub const NO_SERVICE: &str = "no service";
+pub(crate) const NO_SERVICE: &str = "no service";
 
 /// This host's `[hosts]` name, else `local`.
 pub fn name(cfg: &Config) -> String {
@@ -56,8 +55,7 @@ pub fn look(ctx: &Ctx, cfg: &Config, r: &dyn Runner, all: bool) -> Result<view::
     poll(ctx, cfg, r, due)
 }
 
-/// This host polled now unless its link is live: after a lane starts, so the view holds its session.
-pub fn look_at(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<view::View> {
+pub(crate) fn look_at(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<view::View> {
     let v = view::View::load(ctx, cfg)?;
     poll(ctx, cfg, r, !v.live(&name(cfg)))
 }

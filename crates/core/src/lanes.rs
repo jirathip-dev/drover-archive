@@ -263,7 +263,7 @@ fn ended(events: &[Event], sessions: &Sessions, sp: &Event) -> Option<Exit> {
 
 /// Drover closed or killed the lane spawn `sp` started.
 pub fn closed(events: &[Event], sp: &Event) -> bool {
-    if !crate::events::has_any_kind(events, &["lane-closed", "lane-killed"]) {
+    if !crate::events::has_any_kind(events, &["lane-closed", "lane-killed", "pause-killed"]) {
         return false;
     }
     let shut = |e: &Event| e.kind == "lane-closed" && crate::events::ends(e, sp) && e.ts >= sp.ts;

@@ -317,6 +317,56 @@ fn says(p: &Path) -> String {
 
 const MAC: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 
+fn macos_only_signed_release(w: &World, tag: &str, sha: &str) -> PathBuf {
+    let dir = releases(w).join(tag);
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    assert_eq!(
+        sums,
+        format!(
+            "{}  {ASSET}\n{}  {SERVE_ASSET}\n",
+            sha256(&dir.join(ASSET)),
+            sha256(&dir.join(SERVE_ASSET))
+        ),
+        "macOS only"
+    );
+    assert_eq!(says(&dir.join(ASSET)), format!("drover 0.1.0 ({sha})"));
+    let signed = std::fs::read_to_string(dir.join(ASSET)).unwrap();
+    assert!(signed.ends_with("# signed\n"), "only the signed binary: {signed}");
+    assert_eq!(g(&w.forge, &["rev-parse", &format!("refs/tags/{tag}^{{commit}}")]), sha);
+    dir
+}
+
+fn linux_partial_then_published(w: &World, tag: &str) {
+    let partial = kinds(&w.c, "release-partial");
+    assert_eq!(partial.len(), 1);
+    assert_eq!(partial[0].str("step"), Some("build-linux"));
+    assert!(
+        partial[0].str("reason").unwrap().contains("no host has linux"),
+        "{partial:?}"
+    );
+    assert_eq!(kinds(&w.c, "release-published")[0].str("tag"), Some(tag));
+    assert!(kinds(&w.c, "release-failed").is_empty() && kinds(&w.c, "pipeline-failed").is_empty());
+}
+
+fn host_self_updates_from(w: &World, sha: &str, dir: &Path) {
+    let (c, live) = live_host(w, "host_a");
+    let hf = host_fake(&live);
+    let hr = Rel::new(&hf, &w.d);
+    let (code, out) = run(&c, &hr, &["self-update"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with(&format!("✓ installed {} at ", &sha[..7])), "{out}");
+    assert_eq!(says(&live), format!("drover 0.1.0 ({sha})"));
+    assert!(hr
+        .calls()
+        .iter()
+        .any(|a| a.contains(&format!("cp '{}'", dir.join(ASSET).display()))));
+    assert!(
+        !hr.calls().iter().any(|a| a.starts_with("ssh ") || a.contains("curl")),
+        "{:?}",
+        hr.calls()
+    );
+}
+
 #[test]
 fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it() {
     let w = world("rel-local", "", "");
@@ -339,30 +389,8 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
     assert_eq!(states, want.map(|(a, b)| (a.to_string(), b.to_string())), "{out}");
     assert!(out.contains(&format!("released {tag}: {ASSET}")), "{out}");
 
-    let dir = releases(&w).join(&tag);
-    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        sums,
-        format!(
-            "{}  {ASSET}\n{}  {SERVE_ASSET}\n",
-            sha256(&dir.join(ASSET)),
-            sha256(&dir.join(SERVE_ASSET))
-        ),
-        "macOS only"
-    );
-    assert_eq!(says(&dir.join(ASSET)), format!("drover 0.1.0 ({sha})"));
-    let signed = std::fs::read_to_string(dir.join(ASSET)).unwrap();
-    assert!(signed.ends_with("# signed\n"), "only the signed binary: {signed}");
-    assert_eq!(g(&w.forge, &["rev-parse", &format!("refs/tags/{tag}^{{commit}}")]), sha);
-    let partial = kinds(&w.c, "release-partial");
-    assert_eq!(partial.len(), 1);
-    assert_eq!(partial[0].str("step"), Some("build-linux"));
-    assert!(
-        partial[0].str("reason").unwrap().contains("no host has linux"),
-        "{partial:?}"
-    );
-    assert_eq!(kinds(&w.c, "release-published")[0].str("tag"), Some(tag.as_str()));
-    assert!(kinds(&w.c, "release-failed").is_empty() && kinds(&w.c, "pipeline-failed").is_empty());
+    let dir = macos_only_signed_release(&w, &tag, &sha);
+    linux_partial_then_published(&w, &tag);
     let sign_log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[1].log_path).unwrap();
     assert!(sign_log.contains("signing with *** and ***"), "{sign_log}");
     no_secret_anywhere(&w, &r);
@@ -370,22 +398,7 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         return;
     }
 
-    let (c, live) = live_host(&w, "host_a");
-    let hf = host_fake(&live);
-    let hr = Rel::new(&hf, &w.d);
-    let (code, out) = run(&c, &hr, &["self-update"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with(&format!("✓ installed {} at ", &sha[..7])), "{out}");
-    assert_eq!(says(&live), format!("drover 0.1.0 ({sha})"));
-    assert!(hr
-        .calls()
-        .iter()
-        .any(|a| a.contains(&format!("cp '{}'", dir.join(ASSET).display()))));
-    assert!(
-        !hr.calls().iter().any(|a| a.starts_with("ssh ") || a.contains("curl")),
-        "{:?}",
-        hr.calls()
-    );
+    host_self_updates_from(&w, &sha, &dir);
 }
 
 #[test]

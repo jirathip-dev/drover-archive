@@ -3,8 +3,7 @@ use super::version::Version;
 use crate::gate::refused;
 use anyhow::Result;
 
-/// Detect an `## [Unreleased]` or `## Unreleased` heading and whether it is bracketed.
-pub fn detect_unreleased(text: &str) -> Option<(String, bool)> {
+pub(crate) fn detect_unreleased(text: &str) -> Option<(String, bool)> {
     text.lines().find(|l| is_unreleased_heading(l)).map(|l| {
         let trimmed = l.trim();
         let bracketed = trimmed.contains("[Unreleased]") || trimmed.contains("[unreleased]");
@@ -12,8 +11,7 @@ pub fn detect_unreleased(text: &str) -> Option<(String, bool)> {
     })
 }
 
-/// Roll over an Unreleased changelog section into a dated release section.
-pub fn rollover(
+pub(crate) fn rollover(
     text: &str,
     cfg: &Changelog,
     prev_tag: Option<&str>,
@@ -37,74 +35,9 @@ pub fn rollover(
     let section_heading = format_section(&cfg.section, next, date);
 
     let mut out_lines: Vec<String> = if let Some(idx) = unrel_idx {
-        let heading = lines.get(idx).copied().unwrap_or(want_unrel);
-        let end = find_section_end(&lines, idx + 1);
-        let body_lines: Vec<&str> = lines.get(idx + 1..end).unwrap_or_default().to_vec();
-        let trimmed_body = trim_blank_edges(&body_lines);
-
-        let notes: Vec<String> = if !trimmed_body.is_empty() {
-            trimmed_body.into_iter().map(String::from).collect()
-        } else if cfg.require_notes {
-            return refused(
-                "SPEC_INVALID",
-                format!("{} Unreleased section is empty and require_notes = true", cfg.path),
-            );
-        } else {
-            fallback_notes(subjects)
-        };
-
-        let mut res: Vec<String> = lines
-            .get(..idx)
-            .unwrap_or_default()
-            .iter()
-            .map(|l| (*l).to_string())
-            .collect();
-        res.push(heading.to_string());
-        res.push(String::new());
-        res.push(section_heading);
-        if !notes.is_empty() {
-            res.push(String::new());
-            res.extend(notes);
-        }
-        if end < lines.len() {
-            res.push(String::new());
-            res.extend(lines.get(end..).unwrap_or_default().iter().map(|l| (*l).to_string()));
-        }
-        res
+        roll_unreleased(&lines, idx, cfg, section_heading, subjects)?
     } else {
-        if cfg.require_notes {
-            return refused(
-                "SPEC_INVALID",
-                format!("{} has no `{}` section and require_notes = true", cfg.path, want_unrel),
-            );
-        }
-        let notes = fallback_notes(subjects);
-        let insert_at = lines.iter().position(|l| l.starts_with("## "));
-        let mut res: Vec<String> = Vec::new();
-        if let Some(pos) = insert_at {
-            res.extend(lines.get(..pos).unwrap_or_default().iter().map(|l| (*l).to_string()));
-            if res.last().is_some_and(|l| !l.is_empty()) {
-                res.push(String::new());
-            }
-            res.push(section_heading);
-            if !notes.is_empty() {
-                res.push(String::new());
-                res.extend(notes);
-            }
-            res.push(String::new());
-            res.extend(lines.get(pos..).unwrap_or_default().iter().map(|l| (*l).to_string()));
-        } else {
-            res.extend(lines.iter().map(|l| (*l).to_string()));
-            if !res.is_empty() && res.last().is_some_and(|l| !l.is_empty()) {
-                res.push(String::new());
-            }
-            res.push(section_heading);
-            if !notes.is_empty() {
-                res.push(String::new());
-                res.extend(notes);
-            }
-        }
-        res
+        insert_release_section(&lines, cfg, section_heading, subjects)?
     };
 
     update_compare_links(&mut out_lines, prev_tag, next, next_tag);
@@ -114,6 +47,90 @@ pub fn rollover(
         out.push('\n');
     }
     Ok(out)
+}
+
+fn push_section(res: &mut Vec<String>, section_heading: String, notes: Vec<String>) {
+    res.push(section_heading);
+    if !notes.is_empty() {
+        res.push(String::new());
+        res.extend(notes);
+    }
+}
+
+fn roll_unreleased(
+    lines: &[&str],
+    idx: usize,
+    cfg: &Changelog,
+    section_heading: String,
+    subjects: &[String],
+) -> Result<Vec<String>> {
+    let heading = lines.get(idx).copied().unwrap_or(cfg.unreleased.trim());
+    let end = find_section_end(lines, idx + 1);
+    let body_lines: Vec<&str> = lines.get(idx + 1..end).unwrap_or_default().to_vec();
+    let trimmed_body = trim_blank_edges(&body_lines);
+
+    let notes: Vec<String> = if !trimmed_body.is_empty() {
+        trimmed_body.into_iter().map(String::from).collect()
+    } else if cfg.require_notes {
+        return refused(
+            "SPEC_INVALID",
+            format!("{} Unreleased section is empty and require_notes = true", cfg.path),
+        );
+    } else {
+        fallback_notes(subjects)
+    };
+
+    let mut res: Vec<String> = lines
+        .get(..idx)
+        .unwrap_or_default()
+        .iter()
+        .map(|l| (*l).to_string())
+        .collect();
+    res.push(heading.to_string());
+    res.push(String::new());
+    push_section(&mut res, section_heading, notes);
+    if end < lines.len() {
+        res.push(String::new());
+        res.extend(lines.get(end..).unwrap_or_default().iter().map(|l| (*l).to_string()));
+    }
+    Ok(res)
+}
+
+fn insert_release_section(
+    lines: &[&str],
+    cfg: &Changelog,
+    section_heading: String,
+    subjects: &[String],
+) -> Result<Vec<String>> {
+    if cfg.require_notes {
+        return refused(
+            "SPEC_INVALID",
+            format!(
+                "{} has no `{}` section and require_notes = true",
+                cfg.path,
+                cfg.unreleased.trim()
+            ),
+        );
+    }
+    let notes = fallback_notes(subjects);
+    let insert_at = lines.iter().position(|l| l.starts_with("## "));
+    let mut res: Vec<String> = Vec::new();
+    if let Some(pos) = insert_at {
+        res.extend(lines.get(..pos).unwrap_or_default().iter().map(|l| (*l).to_string()));
+        if res.last().is_some_and(|l| !l.is_empty()) {
+            res.push(String::new());
+        }
+        push_section(&mut res, section_heading, notes);
+        res.push(String::new());
+        res.extend(lines.get(pos..).unwrap_or_default().iter().map(|l| (*l).to_string()));
+    } else {
+        res.extend(lines.iter().map(|l| (*l).to_string()));
+        if !res.is_empty() && res.last().is_some_and(|l| !l.is_empty()) {
+            res.push(String::new());
+        }
+        push_section(&mut res, section_heading, notes);
+    }
+    Ok(res)
 }
 
 fn format_section(template: &str, next: Version, date: &str) -> String {

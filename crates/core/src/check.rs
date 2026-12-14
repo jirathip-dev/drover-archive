@@ -35,7 +35,8 @@ use idle::{idle, Idle};
 pub(crate) use outside::closed_on_github;
 pub use pause::reclaim as paused_reclaim;
 pub use remove::remove;
-pub use sweep::{drop_scratch, sweep, Sweep};
+pub(crate) use sweep::drop_scratch;
+pub use sweep::{sweep, Sweep};
 pub use wip::prune;
 pub(crate) use wip::{prune_all, sweep as sweep_branches};
 
@@ -744,11 +745,10 @@ fn expire(
     Ok(if n > 0 { working(&ctx.state)? } else { events })
 }
 
-/// After `drover merge`: close the issue's clean lane panes, then `drover clean --yes` them.
-pub fn teardown(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, issue: u64) -> Result<()> {
+pub(crate) fn teardown(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &mut dyn Write, fleet: &str, n: u64) -> Result<()> {
     let events = working(&ctx.state)?;
     let mut seen = std::collections::BTreeSet::new();
-    for e in events.iter().rev().filter(|e| e.is("spawn", fleet, issue)) {
+    for e in events.iter().rev().filter(|e| e.is("spawn", fleet, n)) {
         let (Some(wt), Some(pane)) = (e.str("worktree"), e.str("pane")) else {
             continue;
         };
@@ -759,14 +759,14 @@ pub fn teardown(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fl
             continue;
         }
         match dirty(r, Path::new(wt)) {
-            Some(why) => writeln!(out, "keep pane {pane} ({wt}): {why}")?,
+            Some(why) => writeln!(w, "keep pane {pane} ({wt}): {why}")?,
             None => drop(term::close(ctx, r, pane)),
         }
     }
     if seen.is_empty() {
         return Ok(());
     }
-    clean_all(ctx, cfg, r, out, Some(fleet), (Some(issue), None, false, false), true).map(drop)
+    clean_all(ctx, cfg, r, w, Some(fleet), (Some(n), None, false, false), true).map(drop)
 }
 
 /// Remove worktree + pane of lanes whose issue is merged (or closed on GitHub), dry run unless `yes`, and count the dirty ones kept; `--lane` refuses `UNSAFE_CLEAN` with the reason; `orphans` takes back the off-root lanes it settled; `verbose` lists each held lane.
