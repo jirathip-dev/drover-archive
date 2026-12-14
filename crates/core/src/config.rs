@@ -1127,7 +1127,7 @@ impl Default for Limits {
             mirror_call_secs: 120,
             mirror_push_secs: 1800,
             mirror_ci_poll_secs: 300,
-            desk_triage_cap: 2,
+            desk_triage_cap: 3,
             release_wait_secs: 1800,
             pause_kill_minutes: 15,
             paused_reclaim_days: 7,

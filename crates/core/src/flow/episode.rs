@@ -1,7 +1,7 @@
 use crate::config::Limits;
 use crate::events::{age, last_spawn, Event, IssueState};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const HEADS: [&str; 4] = ["turn-end", "verdict", "verdict-seen", "verdict-refused"];
 
@@ -47,7 +47,6 @@ pub struct Episode {
     pub entered: Option<(String, u64)>,
     pub level: Level,
     pub escalated: Option<(String, u64)>,
-    pub answered: BTreeSet<String>,
     pub roles: (String, String),
     pub starts: BTreeMap<String, Starts>,
     pub respawns: (usize, u64),
@@ -106,7 +105,6 @@ impl Episode {
                 self.tries.remove(&row);
                 self.level = Level::Auto;
                 self.escalated = None;
-                self.answered.insert(row);
             }
             _ => {}
         }

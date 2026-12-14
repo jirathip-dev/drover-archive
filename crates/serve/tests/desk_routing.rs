@@ -135,8 +135,10 @@ fn emit_stuck_via_gate(c: &drover::Ctx, sh: &FakeShed, issue: u64, prior_rounds:
     let f = host();
     let on = sh.on(&f);
     let sha = |s: &str| format!("{s:0<40}");
+    let seen = kinds(c, "verdict").len();
     for r in 0..prior_rounds {
-        let d = json!({"verdict": "FAIL", "sha": sha(&format!("a{r}")), "body": "FAIL\n- [ ] fix auth check"});
+        let at = seen + usize::try_from(r).unwrap();
+        let d = json!({"verdict": "FAIL", "sha": sha(&format!("a{at}")), "body": "FAIL\n- [ ] fix auth check"});
         append(
             &c.state,
             &Event::new(NOW - 30 + u64::from(r), "sendmeter", Some(issue), "verdict", d),
@@ -255,7 +257,7 @@ fn a_desk_whose_saved_model_shed_no_longer_lists_still_gets_the_routed_ask() {
 }
 
 #[test]
-fn routed_ask_timeout_promotes_once_after_30_min_and_answered_never_promotes() {
+fn routed_ask_unanswered_past_escalate_minutes_wakes_the_desk_once_and_never_the_owner() {
     let _env = env();
     let (c, sh) = setup("desk-route-ask-timeout", "");
     assert_eq!(lane_ask(&c, &sh, "sendmeter", 36, "Change retry scope?"), "q1");
@@ -273,104 +275,139 @@ fn routed_ask_timeout_promotes_once_after_30_min_and_answered_never_promotes() {
 
     let (code, out) = run(&at(&c, NOW + 29 * 60), &sh.cli(&host()), &["check"]);
     assert_eq!(code, 0, "{out}");
-    assert!(kinds(&c, "ask-owner").is_empty(), "not due before 30 min");
+    assert!(kinds(&c, "desk-rewake").is_empty(), "not due before 30 min");
 
     let (code, out) = run(&at(&c, NOW + 30 * 60), &sh.cli(&host()), &["check"]);
     assert_eq!(code, 0, "{out}");
-    let promoted = kinds(&c, "ask-owner");
-    assert_eq!(promoted.len(), 1, "only unanswered q1 promotes: {promoted:?}");
+    let woke = kinds(&c, "desk-rewake");
+    assert_eq!(woke.len(), 1, "only unanswered q1 wakes the desk: {woke:?}");
     assert_eq!(
-        (promoted[0].str("id"), promoted[0].str("by")),
-        (Some("q1"), Some("timeout"))
+        (woke[0].str("thread"), woke[0].str("key")),
+        (Some("t1"), Some("ask:q1"))
     );
-    assert_eq!(pushes(&c), 1);
-    let timeout_lines: Vec<Event> = kinds(&c, "thread-msg")
-        .into_iter()
-        .filter(|e| e.str("thread") == Some("t1") && e.str("text").is_some_and(|t| t.contains("went to the owner")))
-        .collect();
-    assert_eq!(timeout_lines.len(), 1, "{timeout_lines:?}");
-
-    let needs = get_json(&c, &sh, NOW + 30 * 60 + 1, "/api/v1/needs");
-    let ids: Vec<&str> = needs["asks"]
-        .as_array()
-        .unwrap()
+    assert!(kinds(&c, "thread-msg")
         .iter()
-        .filter_map(|a| a["ask"]["id"].as_str())
-        .collect();
-    assert_eq!(ids, ["q1"]);
+        .any(|e| e.str("thread") == Some("t1") && e.str("text").is_some_and(|t| t.contains("reminder: lane ask q1"))));
 
     let (code, out) = run(&at(&c, NOW + 45 * 60), &sh.cli(&host()), &["check"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(kinds(&c, "ask-owner").len(), 1, "timeout promotion is idempotent");
-    let timeout_lines_after = kinds(&c, "thread-msg")
-        .into_iter()
-        .filter(|e| e.str("thread") == Some("t1") && e.str("text").is_some_and(|t| t.contains("went to the owner")))
-        .count();
-    assert_eq!(timeout_lines_after, 1);
+    assert_eq!(kinds(&c, "desk-rewake").len(), 1, "reminded once");
+    assert!(kinds(&c, "ask-owner").is_empty(), "never promoted to the owner");
+    assert_eq!(pushes(&c), 0);
+    let needs = get_json(&c, &sh, NOW + 45 * 60 + 1, "/api/v1/needs");
+    assert_eq!(needs["asks"].as_array().unwrap().len(), 0, "{needs}");
+}
+
+fn extend_gate(c: &drover::Ctx, sh: &FakeShed, issue: u64, why: &str) -> (i32, String) {
+    as_orchestrator("sendmeter", "t1");
+    let n = issue.to_string();
+    let out = run(
+        c,
+        &sh.cli(&host()),
+        &["extend", "sendmeter", &n, "--no-spawn", "--gate", why],
+    );
+    as_owner();
+    out
 }
 
 #[test]
-fn stuck_routes_to_desk_through_r3_owner_at_r4_no_park_on_desk_and_30_min_timeout() {
+fn stuck_at_r5_after_3_desk_extends_goes_to_the_desk_with_no_owner_card_even_past_escalate_minutes() {
     let _env = env();
     let (c, sh) = setup("desk-route-stuck", "");
 
+    for i in 0..3 {
+        emit_stuck_via_gate(&c, &sh, 36, 1);
+        let (code, out) = extend_gate(&c, &sh, 36, &format!("flaky reviewer kill {i}"));
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(kinds(&c, "round-extended").len(), 3);
+
     emit_stuck_via_gate(&c, &sh, 36, 2);
+    let st = drover::events::fold(&read(&c.state).unwrap());
+    assert_eq!(st[&("sendmeter".to_string(), 36)].rounds, 5);
     let nh = kinds(&c, "needs-human").pop().unwrap();
     assert_eq!((nh.str("code"), nh.str("routed")), (Some("STUCK"), Some("t1")));
-    assert_eq!(pushes(&c), 0, "STUCK at r2 goes to desk, no owner push");
+    assert_eq!(pushes(&c), 0, "STUCK at r5 goes to the desk, no owner push");
     let desk_msg = kinds(&c, "thread-msg")
         .into_iter()
-        .find(|e| e.str("thread") == Some("t1") && e.val("needs_human") == &json!(36))
+        .rfind(|e| e.str("thread") == Some("t1") && e.val("needs_human") == &json!(36))
         .unwrap();
     let text = desk_msg.str("text").unwrap();
     assert!(
-        text.contains("STUCK") && text.contains("drover extend") && text.contains("--escalate #36"),
+        text.contains("STUCK, r5") && text.contains("drover extend") && text.contains("--gate-yes <1-3>"),
         "{text}"
     );
     assert!(!text.to_lowercase().contains("park"), "desk row offers no park: {text}");
 
-    let needs_before = get_json(&c, &sh, NOW + 5, "/api/v1/needs");
-    assert_eq!(needs_before["issues"].as_array().unwrap().len(), 0, "{needs_before}");
-
-    let (code, out) = run(&at(&c, NOW + 29 * 60), &sh.cli(&host()), &["check"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(kinds(&c, "needs-human-owner").is_empty());
-
     let (code, out) = run(&at(&c, NOW + 30 * 60), &sh.cli(&host()), &["check"]);
     assert_eq!(code, 0, "{out}");
-    let up = kinds(&c, "needs-human-owner");
-    assert_eq!(up.len(), 1);
-    assert_eq!((up[0].issue, up[0].str("by")), (Some(36), Some("timeout")));
-    assert_eq!(pushes(&c), 1);
-    assert!(kinds(&c, "thread-msg")
-        .iter()
-        .any(|e| e.str("thread") == Some("t1") && e.str("text").is_some_and(|t| t.contains("went to the owner"))));
-
-    let cards = get_json(&c, &sh, NOW + 30 * 60 + 1, "/screens/cards");
-    let card = cards
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["id"] == "nhc-sendmeter-36")
-        .unwrap();
-    assert!(
-        card.to_string().contains("\"value\":\"park\""),
-        "owner card keeps [park]: {card}"
-    );
-
     let (code, out) = run(&at(&c, NOW + 40 * 60), &sh.cli(&host()), &["check"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(kinds(&c, "needs-human-owner").len(), 1, "idempotent promotion");
+    let woke = kinds(&c, "desk-rewake");
+    assert_eq!(woke.len(), 1, "{woke:?}");
+    assert_eq!((woke[0].issue, woke[0].str("thread")), (Some(36), Some("t1")));
+    assert!(kinds(&c, "needs-human-owner").is_empty(), "no owner card");
+    assert_eq!(pushes(&c), 0);
+    let needs = get_json(&c, &sh, NOW + 40 * 60 + 1, "/api/v1/needs");
+    assert_eq!(needs["issues"].as_array().unwrap().len(), 0, "{needs}");
+}
 
-    emit_stuck_via_gate(&c, &sh, 44, 4);
-    let nh4 = kinds(&c, "needs-human")
-        .into_iter()
-        .rfind(|e| e.issue == Some(44))
-        .unwrap();
-    assert_eq!(nh4.str("routed"), None, "r4+ STUCK goes straight to owner");
-    assert_eq!(pushes(&c), 2);
-    let needs_r4 = get_json(&c, &sh, NOW + 40 * 60 + 1, "/api/v1/needs");
-    assert!(needs_r4["issues"].as_array().unwrap().iter().any(|i| i["issue"] == 44));
+#[test]
+fn the_desk_extends_at_r4_and_past_and_after_desk_triage_cap_must_file_the_root_cause_first() {
+    let _env = env();
+    let (c, sh) = setup("desk-route-triage", "");
+
+    emit_stuck_via_gate(&c, &sh, 51, 4);
+    let st = drover::events::fold(&read(&c.state).unwrap());
+    assert_eq!(st[&("sendmeter".to_string(), 51)].rounds, 4);
+    let (code, out) = extend_gate(&c, &sh, 51, "the same flaky gate, rerun is enough");
+    assert_eq!(code, 0, "extend --gate at r4 is the desk's: {out}");
+    for i in 0..2 {
+        emit_stuck_via_gate(&c, &sh, 51, 1);
+        let (code, out) = extend_gate(&c, &sh, 51, &format!("still flaky {i}"));
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(kinds(&c, "round-extended").len(), 3);
+
+    emit_stuck_via_gate(&c, &sh, 51, 1);
+    let nh = kinds(&c, "needs-human").pop().unwrap();
+    assert_eq!(nh.str("routed"), Some("t1"), "past the cap it still goes to the desk");
+    let (code, out) = extend_gate(&c, &sh, 51, "once more");
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.starts_with("REFUSED ROOT_CAUSE: #51 is stuck through 3 desk extensions"),
+        "{out}"
+    );
+    assert_eq!(kinds(&c, "round-extended").len(), 3);
+    assert!(kinds(&c, "needs-human-owner").is_empty(), "the cap is no owner card");
+    assert_eq!(pushes(&c), 0);
+
+    let body = c.state.with_file_name("root-cause.md");
+    std::fs::write(&body, "The gate flakes on a slow runner.").unwrap();
+    as_orchestrator("sendmeter", "t1");
+    let filed = host().reply(
+        "gh issue create",
+        "https://github.com/jirathip-dev/sendmeter/issues/99\n",
+    );
+    let args = [
+        "issue",
+        "new",
+        "sendmeter",
+        "--title",
+        "Flaky gate on slow runners",
+        "--body-file",
+        body.to_str().unwrap(),
+    ];
+    let (code, out) = run(&c, &sh.cli(&filed), &args);
+    as_owner();
+    assert_eq!(code, 0, "{out}");
+    let f = kinds(&c, "issue-filed").pop().unwrap();
+    assert_eq!((f.issue, f.str("filed_in")), (Some(99), Some("t1")));
+
+    let (code, out) = extend_gate(&c, &sh, 51, "root cause filed as #99");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "round-extended").len(), 4);
+    assert_eq!(pushes(&c), 0);
 }
 
 fn desk_run(c: &drover::Ctx, sh: &FakeShed, (fleet, t): (&str, &str), args: &[&str]) -> (i32, String) {
@@ -420,9 +457,9 @@ fn desk_escalates_52_to_owner(c: &drover::Ctx, sh: &FakeShed) {
 }
 
 #[test]
-fn no_verdict_and_lane_ends_route_to_desk_support_extend_escalate_and_triage_cap() {
+fn no_verdict_and_lane_ends_route_to_desk_and_escalate_names_the_owner_question() {
     let _env = env();
-    let (c, sh) = setup("desk-route-triage", "");
+    let (c, sh) = setup("desk-route-escalate", "");
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let f = host();
     let on = sh.on(&f);
@@ -430,26 +467,14 @@ fn no_verdict_and_lane_ends_route_to_desk_support_extend_escalate_and_triage_cap
     let nv = json!({"code": "NO_VERDICT", "reason": "reviewer exited without verdict.md"});
     assert_routed_to_t1(&c, &cfg, &on, 51, nv);
     desk_extend_51(&c, &sh, "transient reviewer kill");
-    assert_eq!(kinds(&c, "round-extended").len(), 1);
     assert_eq!(pushes(&c), 0, "autonomous desk extend never pages owner");
 
     let le = json!({"code": "LANE_ENDS", "reason": "lane keeps ending without a push"});
     assert_routed_to_t1(&c, &cfg, &on, 52, le);
+    let gate4 = ["ask", "sendmeter", "--escalate", "#52", "--gate-yes", "4"];
+    let (code, out) = desk_run(&c, &sh, ("sendmeter", "t1"), &gate4);
+    assert!(code == 3 && out.starts_with("REFUSED BAD_VALUE"), "{out}");
     desk_escalates_52_to_owner(&c, &sh);
-
-    let nv2 = json!({"code": "NO_VERDICT", "reason": "second no verdict"});
-    drover::thread::route::needs_human(&c, &cfg, &on, "sendmeter", 51, nv2).unwrap();
-    desk_extend_51(&c, &sh, "second flaky kill");
-
-    let nv3 = json!({"code": "NO_VERDICT", "reason": "third no verdict hits cap"});
-    drover::thread::route::needs_human(&c, &cfg, &on, "sendmeter", 51, nv3).unwrap();
-    let last51 = kinds(&c, "needs-human").pop().unwrap();
-    assert_eq!(
-        last51.str("routed"),
-        None,
-        "after desk_triage_cap (2) orchestrator extensions, 3rd needs-human goes straight to owner"
-    );
-    assert_eq!(pushes(&c), 2);
 }
 
 const CROSS_REPO: &str = "\n[fleet.blocks]\nrepo = \"jirathip-dev/blocks\"\nlocal = \"/tmp/does-not-matter/blocks\"\nmerge_label = \"off\"\nintegration = \"staging\"\n[fleet.blocks.role.orchestrator]\nharness = \"claude\"\n[fleet.shed]\nrepo = \"jirathip-dev/shed\"\nlocal = \"/tmp/does-not-matter/shed\"\nmerge_label = \"off\"\nintegration = \"staging\"\n[fleet.shed.role.rev]\nharness = \"claude\"\nprofile = \"fleet-rev\"\n";

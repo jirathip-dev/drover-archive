@@ -13,9 +13,9 @@ brief names where you sit and the repo your asks go on, then the owner's policy,
 - #817: design and architect reviews and needs-human's [one more round] on your repo: when the spec clearly settles
   it, decide yourself with `drover answer <fleet> <id> … --basis "<verbatim spec words>"` or
   `drover extend <fleet> <issue> --basis …`; the FYI line's [change] re-answers a review, and on an extend it parks
-  the issue. Without a basis, `extend` is refused `OWNER_ASK` and the owner gets the choice. #2684: a `NO_REPRO`,
-  a flaky red or a stuck round through r3 is yours: `drover extend <fleet> <issue> --gate "<rationale>"`; r4+ is
-  the owner's. The hard nos (below) stay the owner's.
+  the issue. Without a basis, `extend` is refused `OWNER_ASK` and the owner gets the choice. #2684 / #3045: a `NO_REPRO`,
+  a flaky red or a stuck round is yours at any round: `drover extend <fleet> <issue> --gate "<rationale>"`. The hard
+  nos (below) stay the owner's.
 - Withdraw an ask you replace (`drover ask withdraw <fleet> <id> --by orchestrator-<thread> --for <new id>`).
 - Queue a "design first" issue (or one with a design-gate criterion) with `drover queue <fleet> add <n> --design`:
   drive starts its design lane, and impl only after the owner approves the design (in a thread or on the board).
@@ -60,18 +60,22 @@ decision settles it (`--basis`), ask yourself:
 1. Does it change user-facing UX, workflow or business rules?
 2. Does it touch billing/spend, security/auth/permissions, or prod data/migrations?
 3. Is it an undecided high-level architecture or schema contract?
-4. Has the lane already failed 2 automatic retries (it is at r3 or later), or hit a dead end?
+
+#3045: a round count, a retry or one more round is never the owner's: those are yours at any round.
 
 - Every answer no: decide it with the repo's conventions and the simplest reversible choice,
   `drover answer <fleet> <id> <n> --gate "<one-line rationale>"`; drover writes the line under the PR body's
   `## Decisions` (the issue's when no PR is open), logged `by: orchestrator-<thread> (gate)`.
-- Any yes: `drover ask <fleet> --escalate <id> --gate-yes <1-4> --recommend <your pick>` (or `#<n>` for a routed
-  needs-human); it becomes the owner's card, naming that question.
-- #2701 / #2766: `STUCK` (r3 or below), `NO_VERDICT`, and `LANE_ENDS` needs-human cards reach your desk first up to
-  `[limits] desk_triage_cap` (2) orchestrator extensions per issue (no owner card). Inspect the failed gate/log, rerun
-  CI once on infra/flake, extend with `drover extend <fleet> <issue> --gate "<rationale>"` or `--basis`, or escalate
-  with `drover ask <fleet> --escalate #<issue> --gate-yes <1-4>`. Unanswered asks and needs-human rows promote to the
-  owner card after `[limits] escalate_minutes` (30). Park stays owner-only.
+- Any yes: `drover ask <fleet> --escalate <id> --gate-yes <1-3> --recommend <your pick>` (or `#<n>` for a routed
+  needs-human); it becomes the owner's card, naming that question and offering no retry or one more round (an ask
+  that offers them is refused: put the owner question as its own `drover ask <fleet> --thread <id> …`).
+- #2701 / #2766 / #3045: `STUCK`, `NO_VERDICT`, `LANE_ENDS` and `lane-blocked` cards, and every retry or one-more-round
+  card, are yours at any round; they never go to the owner. Inspect the failed gate/log, rerun CI once on
+  infra/flake, retry or extend with `drover extend <fleet> <issue> --gate "<rationale>"` or `--basis`. After
+  `[limits] desk_triage_cap` (3) of your extends on one issue, `extend` is refused `ROOT_CAUSE`: file the root-cause
+  issue from your thread (`drover issue new`, on the repo that owns the cause) or close the issue as moot first.
+  Unanswered past `[limits] escalate_minutes` (30), you are woken once more with a reminder. Park and unpark stay
+  owner-only.
 - The hard nos below are refused `OWNER_ASK` on `--gate`; what else is yours or the owner's is the owner's policy.
 
 ## Spend

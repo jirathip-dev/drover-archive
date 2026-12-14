@@ -175,7 +175,7 @@ fn an_approved_design_held_on_its_impl_start_shows_the_hold_never_the_answered_a
 }
 
 #[test]
-fn a_card_goes_to_the_orchestrator_thread_first_then_to_the_owner_once() {
+fn a_stuck_card_goes_to_the_orchestrator_thread_and_past_escalate_minutes_wakes_it_again_never_the_owner() {
     let (mut c, _sh) = super::cards_on::threaded("flow-on-card");
     ev(
         &c,
@@ -209,8 +209,13 @@ fn a_card_goes_to_the_orchestrator_thread_first_then_to_the_owner_once() {
     let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
     run(&c, &r, &["drive", "sendmeter"]);
-    assert_eq!(kinds(&c, "ask-owner").len(), 1, "then one owner card: {out}");
-    assert_eq!(kinds(&c, "needs-decision").len(), 1, "the thread's ask is the card");
+    assert!(kinds(&c, "ask-owner").is_empty(), "never the owner: {out}");
+    assert_eq!(kinds(&c, "desk-rewake").len(), 1, "the desk is woken once more: {out}");
+    assert_eq!(
+        kinds(&c, "needs-decision").len(),
+        1,
+        "the thread's ask stays the one card"
+    );
 }
 
 fn decide_row(state: &str, c: drover::flow::Cond) -> drover::flow::Step {

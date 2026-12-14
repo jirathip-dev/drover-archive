@@ -256,27 +256,18 @@ impl LevelKind {
     }
 }
 
-pub(crate) fn next_rung(escalate: Escalate, answered: bool) -> Rung {
-    if escalate == Escalate::Owner || answered {
+pub(crate) fn next_rung(escalate: Escalate) -> Rung {
+    if escalate == Escalate::Owner {
         Rung::Owner
     } else {
         Rung::Orchestrator
     }
 }
 
-pub(crate) fn next_level(
-    current: LevelKind,
-    escalate: Escalate,
-    answered: bool,
-    escalated_at: Option<u64>,
-    (now, escalate_minutes): (u64, u64),
-    exhausted: bool,
-) -> LevelKind {
-    let late = escalated_at.is_some_and(|at| now >= at.saturating_add(escalate_minutes.saturating_mul(60)));
+pub(crate) fn next_level(current: LevelKind, escalate: Escalate, exhausted: bool) -> LevelKind {
     match current {
-        LevelKind::Orchestrator if late => LevelKind::Owner,
         _ if !exhausted => current,
-        _ if next_rung(escalate, answered) == Rung::Owner => LevelKind::Owner,
+        _ if next_rung(escalate) == Rung::Owner => LevelKind::Owner,
         x => x.max(LevelKind::Orchestrator),
     }
 }
@@ -289,20 +280,13 @@ fn out(row: &super::table::Row, spent: u8, act: Option<Action>) -> bool {
     is_out(row.escalate, spent, act)
 }
 
-fn rung(row: &super::table::Row, ep: &Episode) -> Rung {
-    next_rung(row.escalate, ep.answered.contains(&row.id))
+fn rung(row: &super::table::Row) -> Rung {
+    next_rung(row.escalate)
 }
 
-fn level(row: &super::table::Row, ep: &Episode, (now, l): (u64, &Limits), exhausted: bool) -> Level {
+fn level(row: &super::table::Row, ep: &Episode, exhausted: bool) -> Level {
     let current = LevelKind::of(&ep.level);
-    let next = next_level(
-        current,
-        row.escalate,
-        ep.answered.contains(&row.id),
-        ep.escalated.as_ref().map(|e| e.1),
-        (now, l.escalate_minutes),
-        exhausted,
-    );
+    let next = next_level(current, row.escalate, exhausted);
     if next == current {
         return ep.level.clone();
     }
@@ -324,14 +308,14 @@ fn ends(
             ep.escalated.as_ref().map_or(Deadline::Holder, |e| {
                 Deadline::At(e.1.saturating_add(l.escalate_minutes.saturating_mul(60)))
             }),
-            Exit::Escalate(Rung::Owner),
+            Exit::Escalate(Rung::Orchestrator),
         ),
         (_, Timeout::OwnerHeld) => (Deadline::Holder, Exit::Hold(Release::Owner("unpark".into()))),
         _ => {
             let next = act.filter(|a| a.starts()).or_else(|| row_on_try(row, tries));
             let exit = match next {
                 Some(a) if !out(row, tries, Some(a)) => Exit::Retry(a),
-                _ => Exit::Escalate(rung(row, ep)),
+                _ => Exit::Escalate(rung(row)),
             };
             (at.map_or(Deadline::Holder, Deadline::At), exit)
         }
@@ -391,11 +375,7 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     let act = row_on_try(row, spent);
     let out = out(row, spent, act);
     let held = row.timeout == Timeout::OwnerHeld;
-    let level = if held {
-        Level::Auto
-    } else {
-        level(row, ep, (k.now, l), out)
-    };
+    let level = if held { Level::Auto } else { level(row, ep, out) };
     let owner = owner_of(row, &level);
     let ran = ep.ran.get(&row.id) == Some(&tries);
     let waiting_reset = act == Some(Action::ContinueAtReset) && k.reset.is_none_or(|r| k.now < r);

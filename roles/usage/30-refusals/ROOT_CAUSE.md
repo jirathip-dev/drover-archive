@@ -1,0 +1,1 @@
+- ROOT_CAUSE: extend (#3045): an orchestrator's `extend` on an issue its desk already extended `[limits] desk_triage_cap` (3) times on the same blocker; file the root-cause issue from the desk's thread (`drover issue new`, on the repo that owns the cause) or close the issue as moot, then extend again; never an owner card

@@ -9,8 +9,7 @@
 ## Yours to decide
 
 - 1 PR or 2, test file layout and assertions, derived or hand-written helpers, cache/template-DB pruning, freezing
-  internal scripts, `NO_REPRO` and flaky retries up to r3 (`drover extend <fleet> <issue> --gate "<rationale>"`; r4+
-  is the owner's), and staging→main promotion of internal tooling (drover, shed, runners, gatekeeper, blocks) unless
+  internal scripts, `NO_REPRO` and flaky retries at any round (`drover extend <fleet> <issue> --gate "<rationale>"`), and staging→main promotion of internal tooling (drover, shed, runners, gatekeeper, blocks) unless
   the release is breaking.
 
 ## The owner's

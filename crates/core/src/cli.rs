@@ -105,7 +105,7 @@ enum Cmd {
             help = "An orchestrator's: a verbatim quote of the issue's spec, or an answered decision id; the owner may [change] it"
         )]
         basis: Option<String>,
-        #[arg(help = "An orchestrator's, through review round 3: Owner Gate 1-4 all no, for this reason")]
+        #[arg(help = "An orchestrator's, at any round: Owner Gate 1-3 all no, for this reason")]
         #[arg(long, value_name = "RATIONALE", conflicts_with_all = ["basis", "typed"])]
         gate: Option<String>,
     },
@@ -201,7 +201,7 @@ enum Cmd {
         #[arg(help = "An orchestrator's: put the lane ask with this id to the owner as a card (needs --gate-yes)")]
         #[arg(long, value_name = "ID", requires = "gate_yes")]
         escalate: Option<String>,
-        #[arg(help = "The Owner Gate question (1-4) that answered yes")]
+        #[arg(help = "The Owner Gate question (1-3) that answered yes")]
         #[arg(long, value_name = "N", requires = "escalate")]
         gate_yes: Option<usize>,
     },
@@ -221,7 +221,7 @@ enum Cmd {
         )]
         #[arg(long, value_name = "QUOTE|ID")]
         basis: Option<String>,
-        #[arg(help = "An orchestrator's: Owner Gate 1-4 all no, for this reason (a PR `## Decisions` line)")]
+        #[arg(help = "An orchestrator's: Owner Gate 1-3 all no, for this reason (a PR `## Decisions` line)")]
         #[arg(long, value_name = "RATIONALE", conflicts_with = "basis")]
         gate: Option<String>,
         #[arg(help = "The owner's exact line in the ask's thread, after the ask: logged by: owner (typed)")]

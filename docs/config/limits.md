@@ -137,7 +137,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `self_update_wait_minutes` | `45` | a head with no release build this long alerts `self-update-waiting` |
 | `self_update_stage_secs` | `300` | one host's download and gate of a release build |
 | `act_minutes` | `10` | a flow row drive owns must have acted within this long (#1649) |
-| `escalate_minutes` | `30` | a routed lane ask, routed needs-human card or flow row stays with the orchestrator thread this long before the owner gets it |
+| `escalate_minutes` | `30` | #3045: a routed lane ask, routed needs-human card or flow row unanswered this long wakes its desk thread once more with a reminder; it never goes to the owner |
 | `start_minutes` | `10` | a flow row's check lane that ended with no verdict gets this long (#1649) |
 | `check_quiet_minutes` | `120` | a flow row's quiet check lane gets this long (#1649) |
 | `host_wait_minutes` | `30` | a flow row's loaded host, or one refusing every start, gets this long (#1649) |
@@ -151,7 +151,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `mirror_call_secs` | `120` | one mirror `ls-remote` or leak check, at most |
 | `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |
 | `mirror_ci_poll_secs` | `300` | #2850: how often `tick` starts `drover mirror watch` to read each watched mirror's CI (`0`: off); one CI call waits `mirror_call_secs` |
-| `desk_triage_cap` | `2` | orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off) |
+| `desk_triage_cap` | `3` | #3045: desk extensions on one stuck issue before the desk must file its root-cause issue (`drover issue new` in its thread) or close it as moot to extend again (`ROOT_CAUSE`; never an owner card; 0 = off) |
 | `release_wait_secs` | `1800` | a `drover release` subcommand with `--wait` polls this many seconds for the bump PR to land, promote and tag before timing out |
 | `pause_kill_minutes` | `15` | live lane panes on a paused fleet have dirty or unpushed work snapshotted to `wip/` and their panes closed after this long, keeping worktrees and issue state for `drover resume` (0 = off) |
 | `paused_reclaim_days` | `7` | housekeeping's `budget` chore removes the build folders of a paused fleet's lanes no busy session holds once it has been paused longer than this many days (since its last `pause`, else the worktree's mtime), keeping worktrees, branches and issue state for `drover resume` (0 = off) |

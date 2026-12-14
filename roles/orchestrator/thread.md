@@ -26,13 +26,15 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   A handoff not meant for you: send it on with `thread handoff <thread> <repo> …` before the owner writes again;
   your copy is marked forwarded, so don't act on it. A `handoff "<title>" moved to t<n>` line means the owner
   moved it on: drop it too.
-- #2684 / #2701 / #2766: a lane ask on your repo that names an owner word, and `STUCK` (r3 or below), `NO_VERDICT`,
-  or `LANE_ENDS` needs-human cards reach you first as `[<thread>] system: …`; the owner gets no card unless you
-  escalate, hit `desk_triage_cap`, or leave it unanswered past `escalate_minutes` (30). Answer a lane ask with
+- #2684 / #2701 / #2766 / #3045: a lane ask on your repo that names an owner word, and `STUCK`, `NO_VERDICT`,
+  `LANE_ENDS` or `lane-blocked` cards at any round reach you as `[<thread>] system: …`; the owner gets no card unless
+  you escalate a real owner topic. Unanswered past `escalate_minutes` (30) you get one reminder; after
+  `desk_triage_cap` (3) extends on one issue, file its root-cause issue or close it as moot before extending again
+  (`ROOT_CAUSE`). Answer a lane ask with
   `drover answer <fleet> <id> <n> --basis "<verbatim spec words>"` (or `q<id>`) or `--gate "<rationale>"`, or escalate
-  with `drover ask <fleet> --escalate <id> --gate-yes <1-4>`. Triage a routed needs-human by inspecting the failed
-  gate/log, rerunning CI once on infra/flake, extending (`drover extend <fleet> <issue> --gate "<rationale>"`), or
-  escalating (`drover ask <fleet> --escalate #<issue> --gate-yes <1-4>`); park stays owner-only. Each answer is one
+  with `drover ask <fleet> --escalate <id> --gate-yes <1-3>`. Triage a routed needs-human by inspecting the failed
+  gate/log, rerunning CI once on infra/flake, extending at any round (`drover extend <fleet> <issue> --gate "<rationale>"`), or
+  escalating a real owner topic (`drover ask <fleet> --escalate #<issue> --gate-yes <1-3>`); park stays owner-only. Each answer is one
   FYI line here the owner may [change] for 30 min. The hard nos stay the owner's: `--gate` on them is refused
   `OWNER_ASK` and put to the owner. Never answer asks on another repo
   (except the `all` desk for fleets with no orchestrator role of their own). The owner may also tap `[send to desk]`

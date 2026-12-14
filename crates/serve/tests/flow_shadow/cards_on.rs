@@ -175,7 +175,7 @@ fn lane_ask(c: &drover::Ctx) -> Event {
 }
 
 #[test]
-fn a_lane_ask_under_on_goes_to_the_thread_first_then_to_the_owner_once() {
+fn a_lane_ask_under_on_goes_to_the_thread_and_past_escalate_minutes_wakes_it_again_never_the_owner() {
     let (mut c, _sh) = threaded("cards-on-lane-ask");
     let ask = lane_ask(&c);
     let id = ask.str("id").unwrap().to_string();
@@ -202,9 +202,10 @@ fn a_lane_ask_under_on_goes_to_the_thread_first_then_to_the_owner_once() {
     c.now += drover::config::Limits::default().escalate_minutes * 60 + 1;
     drive(&c, &r);
     drive(&c, &r);
-    let owner = kinds(&c, "ask-owner");
-    assert_eq!(owner.len(), 1, "{owner:?}");
-    assert_eq!(owner[0].str("id"), Some(id.as_str()), "the lane's own ask is the card");
+    assert!(kinds(&c, "ask-owner").is_empty(), "never the owner");
+    let woke = kinds(&c, "desk-rewake");
+    assert_eq!(woke.len(), 1, "{woke:?}");
+    assert_eq!(woke[0].str("key"), Some(format!("ask:{id}").as_str()));
     assert_eq!(kinds(&c, "needs-decision").len(), 1, "no second ask");
     assert!(
         kinds(&c, "needs-human").is_empty(),
@@ -215,7 +216,7 @@ fn a_lane_ask_under_on_goes_to_the_thread_first_then_to_the_owner_once() {
 }
 
 #[test]
-fn a_blocked_turn_under_on_is_todays_lane_blocked_card_heard_by_the_thread_first() {
+fn a_blocked_turn_is_a_lane_blocked_card_for_the_desk_and_past_escalate_minutes_wakes_it_again_never_the_owner() {
     let (mut c, _sh) = threaded("cards-on-turn-blocked");
     std::fs::create_dir_all(c.worktrees.join("sendmeter/issue-12")).unwrap();
     drover::sim::env(vec![("DROVER_LANE".into(), "sendmeter:12:impl".into())]);
@@ -230,40 +231,46 @@ fn a_blocked_turn_under_on_is_todays_lane_blocked_card_heard_by_the_thread_first
     );
     let nh = kinds(&c, "needs-human");
     assert_eq!(nh.len(), 1, "{nh:?}");
-    assert_eq!((nh[0].str("code"), nh[0].str("row")), (Some("LANE_BLOCKED"), None));
-    drive(&c, &r);
-    let asks = kinds(&c, "needs-decision");
-    assert_eq!(asks.len(), 1, "{out}");
-    assert_eq!(asks[0].str("routed"), Some("t1"));
-    assert!(
-        asks[0].str("question").unwrap().contains("lane blocked: waits on #11"),
-        "{asks:?}"
+    assert_eq!(
+        (nh[0].str("code"), nh[0].str("routed")),
+        (Some("LANE_BLOCKED"), Some("t1"))
     );
-    assert!(kinds(&c, "ask-owner").is_empty(), "the thread has it first");
+    let row = kinds(&c, "thread-msg")
+        .into_iter()
+        .find(|m| m.str("thread") == Some("t1") && m.val("needs_human") == &json!(12))
+        .unwrap();
+    assert!(
+        row.str("text").unwrap().contains("lane blocked: waits on #11"),
+        "{row:?}"
+    );
+    drive(&c, &r);
+    assert!(kinds(&c, "needs-decision").is_empty(), "the desk's row is the one card");
     c.now += drover::config::Limits::default().escalate_minutes * 60 + 1;
     drive(&c, &r);
     drive(&c, &r);
-    assert_eq!(kinds(&c, "ask-owner").len(), 1, "then one owner card");
-    let card = cards(&c);
-    assert_eq!(card.len(), 1, "{card:?}");
-    assert_eq!(card[0].str("code"), Some("LANE_BLOCKED"));
-    assert_eq!(kinds(&c, "needs-decision").len(), 1);
+    let woke = kinds(&c, "desk-rewake");
+    assert_eq!(woke.len(), 1, "the desk is woken once more: {woke:?}");
+    let key = format!("nh:{}", nh[0].seq);
+    assert_eq!(
+        (woke[0].str("thread"), woke[0].str("key")),
+        (Some("t1"), Some(key.as_str()))
+    );
+    assert!(kinds(&c, "ask-owner").is_empty(), "no owner card");
+    assert!(cards(&c).is_empty(), "no owner card");
+    assert!(kinds(&c, "needs-human-owner").is_empty());
+    let f = fake();
+    let s = drover_serve::Server::new(&c, &f, Some("127.0.0.1:7777".into()));
+    let needs = body(&s, &c, "/api/v1/needs");
+    assert_eq!(needs["issues"].as_array().unwrap().len(), 0, "{needs}");
 }
 
-fn escalated(name: &str) -> (drover::Ctx, FakeShed, Event) {
-    let (mut c, sh) = threaded(name);
-    ev(
-        &c,
-        11,
-        "needs-human",
-        json!({"code": "LANE_BLOCKED", "reason": "lane blocked"}),
-    );
+fn desk_held(name: &str) -> (drover::Ctx, FakeShed, Event) {
+    let (c, sh) = threaded(name);
+    ev(&c, 11, "needs-human", json!({"code": "EXIT", "reason": "lane died"}));
     let r = fake();
     drive(&c, &r);
-    c.now += drover::config::Limits::default().escalate_minutes * 60 + 1;
     drive(&c, &r);
-    drive(&c, &r);
-    assert_eq!(cards(&c).len(), 1, "escalated to the owner");
+    assert!(cards(&c).is_empty(), "the row's card is the desk's");
     let ask = kinds(&c, "needs-decision").pop().unwrap();
     (c, sh, ask)
 }
@@ -275,8 +282,8 @@ fn body(s: &drover_serve::Server, c: &drover::Ctx, path: &str) -> serde_json::Va
 }
 
 #[test]
-fn an_owner_escalated_no_card_row_shows_one_card_and_counts_one() {
-    let (c, sh, ask) = escalated("cards-on-one-card");
+fn a_desk_held_no_card_row_shows_one_card_and_counts_one() {
+    let (c, sh, ask) = desk_held("cards-on-one-card");
     let f = fake();
     let r = sh.on(&f);
     let s = drover_serve::Server::new(&c, &r, Some("127.0.0.1:7777".into()));
@@ -293,8 +300,8 @@ fn an_owner_escalated_no_card_row_shows_one_card_and_counts_one() {
 }
 
 #[test]
-fn retry_on_an_owner_escalated_no_card_row_leaves_needs_human() {
-    let (c, _sh, ask) = escalated("cards-on-retry");
+fn the_owners_retry_on_a_desk_held_no_card_row_leaves_needs_human() {
+    let (c, _sh, ask) = desk_held("cards-on-retry");
     let id = ask.str("id").unwrap();
     let a = run(&c, &Fake::default(), &["answer", "sendmeter", id, "retry"]);
     assert_eq!(a.0, 0, "{}", a.1);

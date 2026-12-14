@@ -116,7 +116,7 @@ fn typed(sh: &FakeShed, text: &str) -> usize {
 }
 
 fn respawned(sh: &FakeShed) -> bool {
-    !sh.all("run").is_empty()
+    sh.all("run").iter().any(|r| r.to_string().contains(LANE))
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn a_nudged_done_left_unanswered_is_blocked_after_10_min() {
 }
 
 #[test]
-fn blocked_is_an_owner_card_with_its_reason() {
+fn blocked_is_a_desk_card_with_its_reason() {
     let (c, r, sh) = lane("turn-blocked", true, None);
     turn(&c, &r, &["blocked", "--why", "the API key is missing"]);
     let (w, st) = texts(&c, &r);
@@ -411,6 +411,7 @@ fn blocked_is_an_owner_card_with_its_reason() {
     );
     let nh = &kinds(&c, "needs-human")[0];
     assert_eq!(nh.str("reason"), Some("lane blocked: the API key is missing"));
+    assert!(nh.str("routed").is_some(), "the repo desk has it: {nh:?}");
     assert_eq!(state(&c), "needs-human");
     assert!(sh.sent(LANE).is_empty() && !respawned(&sh), "{:?}", sh.methods());
 }

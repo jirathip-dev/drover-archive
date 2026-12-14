@@ -221,7 +221,7 @@ pub fn apply(
         return Ok(None);
     };
     let (choice, by) = (d.str("choice").unwrap_or_default(), d.str("by").unwrap_or("owner"));
-    let done = super::escalate::settle(pass, cfg, r, out, (s, &it.ep), (row, choice, by))?;
+    let done = super::escalate::settle(pass, cfg, r, out, s, (row, choice, by))?;
     Ok((!done).then_some("NOT_APPLIED"))
 }
 

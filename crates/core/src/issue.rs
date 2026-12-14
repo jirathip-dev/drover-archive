@@ -87,6 +87,16 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             label,
         } => {
             let (n, url) = new(ctx, cfg, r, &fleet, (&title, &read(&body_file)?), &label)?;
+            if let Some(t) = crate::owner_gate::thread() {
+                let e = crate::events::Event::new(
+                    ctx.now,
+                    &fleet,
+                    Some(n),
+                    "issue-filed",
+                    serde_json::json!({"filed_in": t}),
+                );
+                crate::events::emit(&ctx.state, cfg, e.passive())?;
+            }
             writeln!(out, "{fleet}#{n} {}", url.trim())?;
         }
         Verb::Show { fleet, issue, json } => show(ctx, cfg, r, out, (&fleet, issue), json)?,

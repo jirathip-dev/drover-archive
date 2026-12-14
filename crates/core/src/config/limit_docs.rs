@@ -475,7 +475,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("act_minutes", "a flow row drive owns must have acted within this long (#1649)"),
     (
         "escalate_minutes",
-        "a routed lane ask, routed needs-human card or flow row stays with the orchestrator thread this long before the owner gets it",
+        "#3045: a routed lane ask, routed needs-human card or flow row unanswered this long wakes its desk thread once more with a reminder; it never goes to the owner",
     ),
     ("start_minutes", "a flow row's check lane that ended with no verdict gets this long (#1649)"),
     ("check_quiet_minutes", "a flow row's quiet check lane gets this long (#1649)"),
@@ -507,7 +507,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "desk_triage_cap",
-        "orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off)",
+        "#3045: desk extensions on one stuck issue before the desk must file its root-cause issue (`drover issue new` in its thread) or close it as moot to extend again (`ROOT_CAUSE`; never an owner card; 0 = off)",
     ),
     (
         "release_wait_secs",

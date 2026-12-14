@@ -8,14 +8,15 @@ for a `DECISION <id>: <text>` prompt. #2684 / #2701: the ask always reaches a re
 filing/queuing thread, else the repo's most recent live drover thread, else its repo desk (created if absent or if the
 old desk is archived), else the `all` desk when the fleet has no
 orchestrator role of its own. The owner gets no card or push while the desk holds it. The orchestrator runs the Owner
-Gate (UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; r3 or
-a dead end): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged
+Gate (UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; a
+round count alone is never a yes, #3045): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged
 `by: orchestrator-<thread> (gate)`, and the rationale lands as one line under the PR body's `## Decisions` (the
-issue's when no PR is open); any yes, `drover ask <fleet> --escalate <id> --gate-yes <1-4>` makes it the owner's card,
-naming that question. `--gate` is refused `OWNER_ASK` on spend, secrets, merge overrides, prod data and main, and
-`drover extend --gate` past review round 3. The owner card is only the fail-safe when the orchestrator cannot be
-started or when a routed ask stays unanswered past `[limits] escalate_minutes` (30), promoted once with `by: timeout`
-and one line in the thread.
+issue's when no PR is open); any yes, `drover ask <fleet> --escalate <id> --gate-yes <1-3>` makes it the owner's card,
+naming that question (`--gate-yes 4` is `BAD_VALUE`; an ask offering retry or one more round is never escalated: the
+owner question goes as its own `drover ask <fleet> --thread <id> …`). `--gate` is refused `OWNER_ASK` on spend,
+secrets, merge overrides, prod data and main; `drover extend --gate` has no round limit. The owner card is only the
+fail-safe when the orchestrator cannot be started. #3045: a routed ask unanswered past `[limits] escalate_minutes`
+(30) wakes its desk once more with a reminder (`desk-rewake`), never the owner.
 
 - A lane's ask whose question and options use no owner word (`main`, `production`/`prod`, `secret`, `token`,
   `delete`, `spend`, `cost`, `$`, `dependency`, `scope`, or a plural or inflection such as `secrets`, `deleting`) is
@@ -24,12 +25,14 @@ and one line in the thread.
 - There is no `--kind` any more: `--kind routine` is an unknown option. A routine ask filed before #1813 and still
   open defaults once as it did: after `[limits] ask_default_minutes` (30) `drover check` takes its recommendation,
   `by: "default"`, and the lane gets `DECISION <id>: <option> (default after 30 min, nobody replied)`.
-- #2701 / #2766: `STUCK` (at r3 or below), `NO_VERDICT`, and `LANE_ENDS` needs-human cards route to the repo desk first
-  on the same path, with no owner card or push, up to `[limits] desk_triage_cap` (2) orchestrator extensions per issue.
-  The desk inspects the failed gate/log, reruns CI once on infra/flake, extends (`drover extend --gate`/`--basis`), or
-  escalates (`drover ask <fleet> --escalate #<n> --gate-yes <1-4>`). `STUCK` at r4+, an Owner Gate escalation, the
-  triage cap, a failed desk start, or `[limits] escalate_minutes` (30) unanswered promote it to the owner card once.
-  Park stays owner-only: the desk row offers no park and the owner's card keeps `[park]`.
+- #2701 / #2766 / #3045: `STUCK`, `NO_VERDICT`, `LANE_ENDS` and `lane-blocked` cards, and every other card whose
+  answer is retry, extend or one more round, go to the repo desk at any round, with no owner card or push. The desk
+  inspects the failed gate/log, reruns CI once on infra/flake, retries or extends (`drover extend --gate`/`--basis`,
+  no round limit), or escalates a real owner topic (`drover ask <fleet> --escalate #<n> --gate-yes <1-3>`). After
+  `[limits] desk_triage_cap` (3) desk extends on one issue, `extend` is refused `ROOT_CAUSE` until the desk files the
+  root-cause issue from its thread (`drover issue new`, on the repo that owns the cause) or closes the issue as moot.
+  Unanswered past `[limits] escalate_minutes` (30), the desk is woken once more, never the owner. Only an Owner Gate
+  escalation or a failed desk start puts it on the owner's card. Park and unpark stay owner-only.
 
 A defaulted decision shows on its issue row as `decided by default: <option>` with **[change]**: answering again (also
 `drover answer`) logs a new `decision` and prompts the lane, or the next lane's brief carries it. A decision

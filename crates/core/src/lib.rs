@@ -651,7 +651,7 @@ fn gated(
             return Ok(());
         }
         let q = ask.str("question").unwrap_or_default();
-        let line = format!("{q} → {text}, because {rationale} (the orchestrator's Owner Gate: 1–4 no)");
+        let line = format!("{q} → {text}, because {rationale} (the orchestrator's Owner Gate: 1–3 no)");
         return owner_gate::note(ctx, cfg, r, ask, &line);
     };
     let opts = ask.val("options").as_array().into_iter().flatten();
@@ -660,7 +660,7 @@ fn gated(
     gate::refused("OWNER_ASK", format!("{why}; ask the owner"))
 }
 
-/// `drover extend` by thread `t`'s orchestrator: the owner's `typed` line, else its extend ask answered on `basis` (a `--gate` one only through review round 3).
+/// `drover extend` by thread `t`'s orchestrator: the owner's `typed` line, else its extend ask answered on `basis` at any round, until `desk_triage_cap` extensions want a root-cause issue.
 pub fn orchestrator_extend(
     ctx: &Ctx,
     cfg: &Config,
@@ -675,17 +675,15 @@ pub fn orchestrator_extend(
     if !orchestrator::covers_fleet(&events, t, fleet)? {
         return gate::refused("OWNER_ASK", format!("#{n} is not on {t}'s repo; ask the owner"));
     }
-    let round = gate::issue_state(ctx, fleet, n)?.map_or(0, |s| s.rounds);
-    if matches!(basis, Some(Basis::Gate(_))) && round > owner_gate::LAST_ROUND {
-        let last = owner_gate::LAST_ROUND;
-        let why = format!("#{n} is at r{round}: one more round past r{last} is the owner's");
-        return gate::refused("OWNER_ASK", format!("{why}; ask the owner"));
-    }
     let cap = cfg.limits.desk_triage_cap;
-    if typed.is_none() && cap > 0 && crate::thread::route::triage_count(&events, fleet, n) >= cap {
-        let why = format!("#{n} reached the desk triage cap ({cap} orchestrator extensions)");
-        crate::thread::route::promote_needs_human(ctx, cfg, t, (fleet, n), "triage-cap", &why, false)?;
-        return gate::refused("OWNER_ASK", format!("{why}; ask the owner"));
+    if typed.is_none() && cap > 0 && crate::thread::route::triage_count(&events, (fleet, n), t) >= cap {
+        return gate::refused(
+            "ROOT_CAUSE",
+            format!(
+                "#{n} is stuck through {cap} desk extensions: file its root-cause issue from {t} \
+                 (`drover issue new <fleet> …` on the repo that owns the cause) or close #{n} as moot, then extend"
+            ),
+        );
     }
     let open = |e: &&Event| e.is("needs-decision", fleet, n) && e.data.get("extend").is_some();
     let ask = events
@@ -965,7 +963,7 @@ pub(crate) fn answer_with(
     if let (Some(b), Some(t)) = (basis, owner_gate::thread_of(by)) {
         let at = ask.issue.map_or(String::new(), |n| format!(" for #{n}"));
         let gated = if by.ends_with(owner_gate::BY) {
-            " (Owner Gate 1–4: no)"
+            " (Owner Gate 1–3: no)"
         } else {
             ""
         };

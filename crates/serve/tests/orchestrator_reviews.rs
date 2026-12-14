@@ -350,7 +350,7 @@ fn rounds(c: &drover::Ctx, n: u8) {
 }
 
 #[test]
-fn a_gate_extend_grants_one_round_through_r3_and_r4_stays_the_owners() {
+fn a_gate_extend_grants_one_round_at_r3_and_at_r4_or_later_too() {
     let _env = env();
     let (c, _sh) = setup("gate-extend-r3");
     rounds(&c, 3);
@@ -373,12 +373,8 @@ fn a_gate_extend_grants_one_round_through_r3_and_r4_stays_the_owners() {
     rounds(&c, 4);
     needs_human(&c, NOW - 200);
     let (code, out) = by(&c, Some("t1"), NOW, &args);
-    assert_eq!(
-        (code, out.as_str()),
-        (
-            3,
-            "REFUSED OWNER_ASK: #36 is at r4: one more round past r3 is the owner's; ask the owner\n"
-        )
-    );
-    assert!(kinds(&c, "round-extended").is_empty() && kinds(&c, "decision").is_empty());
+    assert_eq!(code, 0, "extend --gate at r4 is the desk's: {out}");
+    let r = kinds(&c, "round-extended");
+    assert_eq!((r.len(), r[0].str("by")), (1, Some("orchestrator-t1 (gate)")));
+    assert!(kinds(&c, "ask-owner").is_empty(), "no owner card");
 }

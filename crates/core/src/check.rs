@@ -515,7 +515,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
 }
 
 fn check_asks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    crate::thread::route::escalate_timeouts(ctx, cfg, out, None)?;
+    crate::thread::route::escalate_timeouts(ctx, cfg, r, out, None)?;
     let events = working(&ctx.state)?;
     let open = open_asks(&events);
     let routine = |a: &&&Event| a.str("kind") == Some("routine");

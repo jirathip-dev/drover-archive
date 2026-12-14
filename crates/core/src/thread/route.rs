@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Write;
 
-const DESK_CODES: [&str; 3] = ["STUCK", "NO_VERDICT", "LANE_ENDS"];
+const DESK_CODES: [&str; 4] = ["STUCK", "NO_VERDICT", "LANE_ENDS", "LANE_BLOCKED"];
 
 /// Where `fleet` #`issue`'s rows go: the open thread that filed or queued it, else `{"k": "desk", "repo": fleet}`.
 pub fn home(events: &[Event], fleet: &str, issue: Option<u64>) -> Target {
@@ -87,14 +87,22 @@ pub fn nh_at_owner(events: &[Event], nh: &Event) -> bool {
             .any(|e| e.seq > nh.seq && e.fleet == nh.fleet && e.issue == nh.issue)
 }
 
-pub(crate) fn triage_count(events: &[Event], fleet: &str, issue: u64) -> u32 {
+pub(crate) fn triage_count(events: &[Event], (fleet, issue): (&str, u64), t: &str) -> u32 {
     let mut n = 0_u32;
-    for e in events.iter().filter(|e| e.fleet == fleet && e.issue == Some(issue)) {
+    for e in events {
+        let filed = e.kind == "issue-filed" && e.str("filed_in") == Some(t);
+        if e.fleet != fleet || e.issue != Some(issue) {
+            if filed {
+                n = 0;
+            }
+            continue;
+        }
         match e.kind.as_str() {
             "round-extended" if e.str("by").is_some_and(|b| b.starts_with("orchestrator-")) => {
                 n = n.saturating_add(1);
             }
             "round-extended" | "unparked" | "merged" | "closed" => n = 0,
+            _ if filed => n = 0,
             _ => {}
         }
     }
@@ -154,8 +162,9 @@ pub(crate) fn route_row(ctx: &Ctx, cfg: &Config, id: &str, a: &Event) -> Result<
         "lane ask {q} on {at} from {} ({}): {}{opts}. A spec quote or past decision settles it: \
          `drover answer {fleet} {q} <n> --basis \"<verbatim spec quote | q<id>>\"`. Else run the Owner Gate (1 UX, \
          workflow or business rules; 2 spend, security/auth or prod data; 3 an undecided architecture or schema \
-         contract; 4 r3 or later, or a dead end): all no, `drover answer {fleet} {q} <n> --gate \"<rationale>\"`; \
-         a yes, `drover ask {fleet} --escalate {q} --gate-yes <1-4> --recommend <n>` and it goes to the owner.",
+         contract; a round count or a retry is never the owner's): all no, \
+         `drover answer {fleet} {q} <n> --gate \"<rationale>\"`; a yes, \
+         `drover ask {fleet} --escalate {q} --gate-yes <1-3>` and only its owner question goes to the owner.",
         a.str("agent").unwrap_or("a lane"),
         s("kind"),
         s("question"),
@@ -165,17 +174,12 @@ pub(crate) fn route_row(ctx: &Ctx, cfg: &Config, id: &str, a: &Event) -> Result<
     Ok(text)
 }
 
-/// Emit a `needs-human` event, routing `STUCK` (r3 or below), `NO_VERDICT` and `LANE_ENDS` to the repo desk first within the triage cap.
+/// Emit a `needs-human` event, routing `STUCK`, `NO_VERDICT`, `LANE_ENDS` and `LANE_BLOCKED` to the repo desk at any round.
 pub fn needs_human(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, issue: u64, mut data: Value) -> Result<()> {
     let code = data.at("code").as_str().unwrap_or_default().to_string();
     let events = working(&ctx.state)?;
     let round = fold(&events).get(&(fleet.into(), issue)).map_or(0, |s| s.rounds);
-    let cap = cfg.limits.desk_triage_cap;
-    let tries = triage_count(&events, fleet, issue);
-    let eligible = DESK_CODES.contains(&code.as_str())
-        && !(code == "STUCK" && round > crate::owner_gate::LAST_ROUND)
-        && (cap == 0 || tries < cap);
-    let target = if eligible {
+    let target = if DESK_CODES.contains(&code.as_str()) {
         resolve(ctx, cfg, fleet, Some(issue))?
     } else {
         None
@@ -234,8 +238,10 @@ fn needs_human_row(
     let text = format!(
         "needs-human #{issue} ({code}, r{round}): {reason}.{extra} Triage: inspect the failed gate/log, \
          rerun CI once on infra/flake (`drover forge rerun` / `drover pipeline rerun`), grant one more round \
-         through r3 (`drover extend {fleet} {issue} --gate \"<rationale>\"` or `--basis \"<quote>\"`), or \
-         escalate to the owner (`drover ask {fleet} --escalate #{issue} --gate-yes <1-4>`)."
+         at any round (`drover extend {fleet} {issue} --gate \"<rationale>\"` or `--basis \"<quote>\"`); after \
+         {cap} extends on one blocker file its root-cause issue or close #{issue} as moot first. Only a real owner \
+         topic goes to the owner (`drover ask {fleet} --escalate #{issue} --gate-yes <1-3>`).",
+        cap = cfg.limits.desk_triage_cap,
     );
     let d = json!({"thread": id, "from": "system", "text": text, "needs_human": issue, "code": code});
     emit(
@@ -284,125 +290,77 @@ pub(crate) fn promote_needs_human(
     Ok(true)
 }
 
-pub(crate) fn escalate_timeouts(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: Option<&str>) -> Result<()> {
+pub(crate) fn escalate_timeouts(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: Option<&str>,
+) -> Result<()> {
     let mins = cfg.limits.escalate_minutes;
     let wait = mins * 60;
     if wait == 0 {
         return Ok(());
     }
     let events = working(&ctx.state)?;
-    escalate_ask_timeouts(ctx, cfg, out, &events, fleet, (mins, wait))?;
-    escalate_nh_timeouts(ctx, cfg, out, &events, fleet, (mins, wait))
+    let mut due = ask_timeouts(ctx, &events, fleet, wait);
+    due.extend(nh_timeouts(ctx, &events, fleet, wait)?);
+    let woken = of_kind(&events, &["desk-rewake"]);
+    for (f, issue, key, t, what) in due {
+        let same = |e: &&Event| e.fleet == f && e.str("key") == Some(key.as_str());
+        if woken.iter().any(same) {
+            continue;
+        }
+        let d = json!({"thread": t, "key": key, "after_minutes": mins});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, &f, issue, "desk-rewake", d).passive(),
+        )?;
+        let line = format!(
+            "reminder: {what} is still unanswered after {mins}m; it is the desk's to settle, never the owner's"
+        );
+        tell(ctx, cfg, r, &t, &line);
+        writeln!(out, "{f} {what}: desk timeout → desk {t} woken again")?;
+    }
+    Ok(())
 }
 
-fn escalate_ask_timeouts(
-    ctx: &Ctx,
-    cfg: &Config,
-    out: &mut dyn Write,
-    events: &crate::events::Log,
-    fleet: Option<&str>,
-    (mins, wait): (u64, u64),
-) -> Result<()> {
+type Due = (String, Option<u64>, String, String, String);
+
+fn ask_timeouts(ctx: &Ctx, events: &crate::events::Log, fleet: Option<&str>, wait: u64) -> Vec<Due> {
     let has_threads = !events.threads.new.is_empty();
-    let open: Vec<&Event> = of_kind(events, &["needs-decision"])
-        .into_iter()
-        .filter(|a| {
-            fleet.is_none_or(|f| a.fleet == f)
-                && events.asks.get(&a.seq).is_some_and(Option::is_none)
-                && (has_threads || a.str("routed").is_some())
-        })
-        .collect();
-    if open.is_empty() {
-        return Ok(());
-    }
-    let min_ts = open.iter().map(|a| a.ts).min().unwrap_or(0);
-    let routed = routed_asks(ctx, &open, has_threads, min_ts)?;
-    if routed.is_empty() {
-        return Ok(());
-    }
-    let owners = crate::events::since(&ctx.state, &["ask-owner"], min_ts)?;
+    let owners = of_kind(events, &["ask-owner"]);
     let promoted = |a: &Event| {
         owners
             .iter()
             .any(|e| e.seq > a.seq && e.fleet == a.fleet && e.str("id") == a.str("id"))
     };
-    let mut due = vec![];
-    for (a, t) in routed {
-        if !promoted(a) && crate::clock::reached(ctx.now, a.ts + wait, "desk timeout") {
-            due.push((a, t));
-        }
-    }
-    if due.is_empty() {
-        return Ok(());
-    }
-    ask_to_owner(ctx, cfg, out, events, &due, mins)
-}
-
-fn routed_asks<'a>(ctx: &Ctx, open: &[&'a Event], has_threads: bool, min_ts: u64) -> Result<Vec<(&'a Event, String)>> {
-    let mut rows: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
-    if has_threads && open.iter().any(|a| a.str("routed").is_none()) {
-        for e in crate::events::since(&ctx.state, &["thread-msg"], min_ts)? {
-            if let (Some(id), Some(t)) = (e.str("lane_ask"), e.str("thread")) {
-                rows.entry((e.fleet.clone(), id.to_string()))
-                    .or_insert_with(|| t.to_string());
-            }
-        }
-    }
-    Ok(open
-        .iter()
-        .filter_map(|a| {
-            let t = a.str("routed").map(String::from).or_else(|| {
-                a.str("id")
-                    .and_then(|id| rows.get(&(a.fleet.clone(), id.to_string())).cloned())
-            })?;
-            Some((*a, t))
+    of_kind(events, &["needs-decision"])
+        .into_iter()
+        .filter(|a| {
+            fleet.is_none_or(|f| a.fleet == f)
+                && events.asks.get(&a.seq).is_some_and(Option::is_none)
+                && (has_threads || a.str("routed").is_some())
+                && !promoted(a)
+                && crate::clock::reached(ctx.now, a.ts + wait, "desk timeout")
         })
-        .collect())
+        .filter_map(|a| {
+            let t = routed_to(events, a)?.to_string();
+            let q = a.str("id").unwrap_or("?");
+            Some((a.fleet.clone(), a.issue, format!("ask:{q}"), t, format!("lane ask {q}")))
+        })
+        .collect()
 }
 
-fn ask_to_owner(
-    ctx: &Ctx,
-    cfg: &Config,
-    out: &mut dyn Write,
-    events: &crate::events::Log,
-    due: &[(&Event, String)],
-    mins: u64,
-) -> Result<()> {
-    for (a, t) in due {
-        let q = a.str("id").unwrap_or("?");
-        let why = format!("unanswered by desk {t} after {mins}m");
-        if to_owner_by(ctx, cfg, t, a, None, &why, Some("timeout"))? {
-            if let Ok(te) = find(events, t) {
-                let line = format!("lane ask {q} went to the owner ({why})");
-                log(ctx, cfg, te, "system", (&line, &[]))?;
-            }
-            writeln!(out, "{} {q}: desk timeout → owner", a.fleet)?;
-        }
-    }
-    Ok(())
-}
-
-fn escalate_nh_timeouts(
-    ctx: &Ctx,
-    cfg: &Config,
-    out: &mut dyn Write,
-    events: &crate::events::Log,
-    fleet: Option<&str>,
-    (mins, wait): (u64, u64),
-) -> Result<()> {
-    if !events
-        .states
-        .values()
-        .any(|s| s.state == "needs-human" && fleet.is_none_or(|f| s.fleet == f))
-    {
-        return Ok(());
-    }
+fn nh_timeouts(ctx: &Ctx, events: &crate::events::Log, fleet: Option<&str>, wait: u64) -> Result<Vec<Due>> {
     let stuck: Vec<(String, u64)> = events
         .states
         .values()
         .filter(|s| s.state == "needs-human" && fleet.is_none_or(|f| s.fleet == f))
         .map(|s| (s.fleet.clone(), s.issue))
         .collect();
+    let mut due = vec![];
     for (f, issue) in stuck {
         let evs = crate::events::issue(&ctx.state, (&f, issue), &["needs-human", "needs-human-owner"])?;
         let Some(nh) = evs.iter().rfind(|e| e.kind == "needs-human") else {
@@ -412,15 +370,12 @@ fn escalate_nh_timeouts(
         if evs.iter().any(|e| e.seq > nh.seq && e.kind == "needs-human-owner") {
             continue;
         }
-        if !crate::clock::reached(ctx.now, nh.ts + wait, "desk timeout") {
-            continue;
-        }
-        let why = format!("unhandled by desk {t} after {mins}m");
-        if promote_needs_human(ctx, cfg, t, (&f, issue), "timeout", &why, true)? {
-            writeln!(out, "{f} #{issue}: desk timeout → owner")?;
+        if crate::clock::reached(ctx.now, nh.ts + wait, "desk timeout") {
+            let what = format!("needs-human #{issue}");
+            due.push((f.clone(), Some(issue), format!("nh:{}", nh.seq), t.to_string(), what));
         }
     }
-    Ok(())
+    Ok(due)
 }
 
 /// The thread lane ask `a` was routed to: when asked, else its routing row in a thread opened after.
@@ -436,33 +391,17 @@ pub fn routed_to<'a>(events: &'a [Event], a: &'a Event) -> Option<&'a str> {
 
 /// Lane ask `a` put to the owner as a choice row in thread `id` (once), `rec` (else its own) recommended; it pushes as an ask.
 pub fn to_owner(ctx: &Ctx, cfg: &Config, id: &str, a: &Event, rec: Option<u64>, why: &str) -> Result<()> {
-    to_owner_by(ctx, cfg, id, a, rec, why, None).map(drop)
-}
-
-pub(crate) fn to_owner_by(
-    ctx: &Ctx,
-    cfg: &Config,
-    id: &str,
-    a: &Event,
-    rec: Option<u64>,
-    why: &str,
-    by: Option<&str>,
-) -> Result<bool> {
     let events = working(&ctx.state)?;
     if events
         .iter()
         .any(|e| e.kind == "ask-owner" && e.fleet == a.fleet && e.str("id") == a.str("id"))
     {
-        return Ok(false);
+        return Ok(());
     }
     let rec = rec.or_else(|| a.val("recommend").as_u64());
-    let mut d = json!({"thread": id, "id": a.str("id"), "question": a.str("question"), "options": a.val("options"),
+    let d = json!({"thread": id, "id": a.str("id"), "question": a.str("question"), "options": a.val("options"),
         "recommend": rec, "agent": a.str("agent"), "why": why});
-    if let Some(b) = by {
-        d.put("by", json!(b));
-    }
-    emit(&ctx.state, cfg, Event::new(ctx.now, &a.fleet, a.issue, "ask-owner", d))?;
-    Ok(true)
+    emit(&ctx.state, cfg, Event::new(ctx.now, &a.fleet, a.issue, "ask-owner", d))
 }
 
 /// A one-line row from thread `id` into each thread that handed off to it (an issue filed, an ask answered).

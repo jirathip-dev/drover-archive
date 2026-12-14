@@ -247,7 +247,7 @@ fn a_gate_answer_reaches_the_lane_and_writes_one_decisions_line() {
         (d.str("by"), d.str("basis")),
         (Some("orchestrator-t1 (gate)"), Some(why))
     );
-    let line = format!("- Delete the stale fixture? → yes, because {why} (the orchestrator's Owner Gate: 1–4 no)");
+    let line = format!("- Delete the stale fixture? → yes, because {why} (the orchestrator's Owner Gate: 1–3 no)");
     let issue = edited(&f, "issue edit 36");
     assert_eq!(issue.len(), 1, "no PR open: the line goes in the issue");
     assert!(issue[0].contains(&format!("## Decisions\n\n{line}")), "{issue:?}");
@@ -258,7 +258,7 @@ fn a_gate_answer_reaches_the_lane_and_writes_one_decisions_line() {
             Some("t1"),
             Some("q1"),
             Some(&*format!(
-                "answered q1 for #36: yes, because {why} (Owner Gate 1–4: no)"
+                "answered q1 for #36: yes, because {why} (Owner Gate 1–3: no)"
             ))
         )
     );
@@ -273,7 +273,7 @@ fn a_gate_answer_reaches_the_lane_and_writes_one_decisions_line() {
     assert_eq!(code, 0, "{out}");
     let pr = edited(&f, "pr edit issue-36");
     assert_eq!(pr.len(), 1, "{:?}", f.calls.borrow());
-    let line = "- Add a dev-dependency for the tests? → no, because the tests need none (the orchestrator's Owner Gate: 1–4 no)";
+    let line = "- Add a dev-dependency for the tests? → no, because the tests need none (the orchestrator's Owner Gate: 1–3 no)";
     let want = format!("## Decisions\n\n- kept one PR\n{line}\n\n## For humans");
     assert!(pr[0].contains(&want), "{pr:?}");
     assert_eq!(
@@ -314,6 +314,13 @@ fn an_escalated_lane_ask_is_the_owners_card_naming_the_gate_question() {
     let (c, sh) = setup("lane-ask-escalate", "", &["Run"]);
     assert_eq!(lane_ask(&c, &sh, "Change the sender's retry scope for users?"), "q1");
     assert_eq!(pushes(&c), 0);
+    let four = ["ask", "sendmeter", "--escalate", "q1", "--gate-yes", "4"];
+    let (code, out) = gate(&c, &sh, &host(), "t1", &four);
+    assert!(
+        code == 3 && out.starts_with("REFUSED BAD_VALUE: --gate-yes names an Owner Gate question, 1 to 3"),
+        "{out}"
+    );
+    assert!(kinds(&c, "ask-owner").is_empty(), "a round count is never the owner's");
     let args = [
         "ask",
         "sendmeter",
@@ -341,6 +348,13 @@ fn an_escalated_lane_ask_is_the_owners_card_naming_the_gate_question() {
     as_owner();
     let (code, out) = run(&c, &sh.cli(&host()), &["answer", "sendmeter", "q1", "2"]);
     assert_eq!((code, out.as_str()), (0, "sendmeter q1: no -> sendmeter-impl-36\n"));
+    for (n, q) in [("2", "q2"), ("3", "q3")] {
+        assert_eq!(lane_ask(&c, &sh, "Spend more on the billing schema?"), q);
+        let args = ["ask", "sendmeter", "--escalate", q, "--gate-yes", n];
+        let (code, out) = gate(&c, &sh, &host(), "t1", &args);
+        assert!(code == 0 && out.contains(&format!("Owner Gate {n} yes")), "{out}");
+    }
+    assert_eq!(kinds(&c, "ask-owner").len(), 3);
 }
 
 #[test]

@@ -1977,10 +1977,10 @@ fn two_respawns_without_a_push_go_to_needs_human() {
     assert_eq!((state(&c).as_str(), kinds(&c, "respawn").len()), ("needs-human", 2));
     let nh = &kinds(&c, "needs-human")[0];
     assert_eq!((nh.str("reason"), nh.str("routed")), (Some(why), Some("t1")));
-    assert_eq!(drive(&at(7200), &r).0, "sendmeter #12: desk timeout → owner\n");
-    assert_eq!(kinds(&c, "needs-human-owner").len(), 1);
+    drive(&at(7200), &r);
+    let n = |k: &str| kinds(&c, k).len();
     idle(&at(7260), &r);
-    assert_eq!(kinds(&c, "needs-human").len(), 1, "it never loops");
+    assert_eq!((n("needs-human"), n("desk-rewake"), n("needs-human-owner")), (1, 1, 0));
 }
 
 #[test]

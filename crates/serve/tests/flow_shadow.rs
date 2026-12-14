@@ -189,16 +189,16 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     );
 
     let row = "issue/build/lane-ended";
-    let again = Episode {
-        answered: [row.to_string()].into(),
-        ..tried(row, 3)
-    };
-    let s = step("impl", ended, &again, quiet);
-    assert_eq!((s.owner, s.level.name()), (Owner::Owner, "owner"));
+    let s = step("impl", ended, &tried(row, 3), quiet);
+    assert_eq!(
+        (s.owner, s.level.name()),
+        (Owner::Orchestrator, "orchestrator"),
+        "a row the desk retried stays the desk's"
+    );
 }
 
 #[test]
-fn the_orchestrator_holds_a_row_for_escalate_minutes_then_the_owner_has_it() {
+fn the_orchestrator_keeps_a_row_past_escalate_minutes_and_the_owner_never_has_it() {
     let l = Limits::default();
     let row = "issue/build/lane-ended";
     let ended = Cond {
@@ -213,7 +213,7 @@ fn the_orchestrator_holds_a_row_for_escalate_minutes_then_the_owner_has_it() {
     let k = at(NOW - l.stall_minutes * 60, NOW);
     assert_eq!(step("impl", ended, &with(NOW - 60), k).owner, Owner::Orchestrator);
     let late = step("impl", ended, &with(NOW - l.escalate_minutes * 60), k);
-    assert_eq!(late.owner, Owner::Owner);
+    assert_eq!(late.owner, Owner::Orchestrator);
 }
 
 #[test]
@@ -367,6 +367,7 @@ fn drives_lists_are_outcomes_toml() {
 #[derive(Debug)]
 enum End {
     OwnerCard,
+    DeskCard,
     OwnerHeld,
     Hold { named: bool, limited: bool },
 }
@@ -392,6 +393,9 @@ fn worst(state: &str, c: Cond, row: &str) -> End {
             ep.level = s.level.clone();
             ep.escalated = Some((row.into(), 0));
             continue;
+        }
+        if s.level.name() == "orchestrator" {
+            return End::DeskCard;
         }
         if let Now::Held(h) = &s.now {
             return End::Hold {
@@ -445,6 +449,7 @@ fn every_step_ends() {
                 matches!(
                     end,
                     End::OwnerCard
+                        | End::DeskCard
                         | End::OwnerHeld
                         | End::Hold {
                             named: true,

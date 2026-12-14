@@ -8,17 +8,16 @@ use anyhow::{Context, Result};
 use serde_json::json;
 use std::io::Write;
 
-pub(crate) const QUESTIONS: [&str; 4] = [
+pub(crate) const QUESTIONS: [&str; 3] = [
     "it changes user-facing UX, workflow or business rules",
     "it touches billing/spend, security/auth/permissions, or prod data/migrations",
     "it is an undecided high-level architecture or schema contract",
-    "the lane already failed 2 automatic retries (r3 or later) or hit a dead end",
 ];
+
+const DESK_ONLY: [&str; 2] = ["retry", "one more round"];
 
 /// The suffix of a gated answer's `by`: `orchestrator-<thread> (gate)`.
 pub const BY: &str = " (gate)";
-
-pub(crate) const LAST_ROUND: u32 = 3;
 
 pub(crate) fn thread_of(by: &str) -> Option<&str> {
     by.strip_prefix("orchestrator-").map(|t| t.trim_end_matches(BY))
@@ -34,7 +33,7 @@ pub fn reach(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &str, a: &Event) -> Res
     Ok(())
 }
 
-fn thread() -> Option<String> {
+pub(crate) fn thread() -> Option<String> {
     crate::config::env("DROVER_THREAD").filter(|t| !t.is_empty())
 }
 
@@ -95,7 +94,10 @@ pub fn escalate(
     };
     let t = t.as_str();
     let Some(gate_q) = n.checked_sub(1).and_then(|i| QUESTIONS.get(i)) else {
-        return gate::refused("BAD_VALUE", "--gate-yes names an Owner Gate question, 1 to 4");
+        return gate::refused(
+            "BAD_VALUE",
+            "--gate-yes names an Owner Gate question, 1 to 3: a round count or a retry is the desk's",
+        );
     };
     let events = working(&ctx.state)?;
     let why = format!("Owner Gate {n} yes: {gate_q}");
@@ -125,8 +127,23 @@ pub fn escalate(
     if let Some(w) = events::closed(&events, ask) {
         return gate::refused("ALREADY_ANSWERED", format!("{id} is closed: {w}"));
     }
-    let opts = ask.val("options").as_array().map_or(0, Vec::len);
-    if rec.is_some_and(|r| r == 0 || r > opts) {
+    let opts: Vec<&str> = ask
+        .val("options")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    if opts.iter().any(|o| DESK_ONLY.contains(o)) {
+        return gate::refused(
+            "BAD_VALUE",
+            format!(
+                "{id} offers retry or one more round, the desk's alone: settle it, and put the owner question as its own \
+                 `drover ask {fleet} --thread {t} …`"
+            ),
+        );
+    }
+    if rec.is_some_and(|r| r == 0 || r > opts.len()) {
         return gate::refused("BAD_VALUE", "--recommend names one of the ask's options");
     }
     let mut card = ask.clone();

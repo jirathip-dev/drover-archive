@@ -39,7 +39,7 @@ fn lane(name: &str, title: &str) -> (drover::Ctx, Fake, FakeShed) {
 }
 
 fn started(sh: &FakeShed) -> bool {
-    !sh.lock().terms.is_empty()
+    sh.has(LANE)
 }
 
 fn ok(c: &drover::Ctx, r: &Fake, args: &[&str]) -> String {
@@ -117,7 +117,7 @@ fn a_blocked_issue_given_an_extra_round_is_never_respawned_and_waits_for_its_blo
 }
 
 #[test]
-fn two_blocked_turns_in_a_row_are_owner_cards_never_lane_ends() {
+fn two_blocked_turns_in_a_row_are_desk_cards_never_lane_ends() {
     let (c, r, sh) = lane("blocked-twice", "t");
     ok(&c, &r, &["turn", "blocked", "--why", "waits on #11"]);
     let (out, steps) = drive(&c, &r);

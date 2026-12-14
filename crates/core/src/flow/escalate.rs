@@ -46,7 +46,7 @@ fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Optio
     (format!("{}: {}", step.row, last.join("; ")), opts)
 }
 
-/// Raises issue `s`'s row to the level `decide` put `step` at, `code` its last try's refusal: one ask in the issue's orchestrator thread, then one owner card with [retry] and [park]; a host's refusal raises nothing. The level the issue is at after.
+/// Raises issue `s`'s row to the level `decide` put `step` at, `code` its last try's refusal: one ask with [retry] and [park] in the issue's orchestrator thread, an owner card only with no desk to reach; a host's refusal raises nothing. The level the issue is at after.
 pub fn escalate(
     pass: &Pass,
     cfg: &Config,
@@ -238,19 +238,18 @@ fn owner_card(
     )
 }
 
-/// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries (an orchestrator's once per row and episode) and takes a needs-human issue back out, [park] parks, [one more round] extends. Whether it applied.
+/// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries and takes a needs-human issue back out, [one more round] extends (the desk's at any round), [park] parks (the owner's). Whether it applied.
 pub fn settle(
     pass: &Pass,
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    (s, ep): (&IssueState, &Episode),
+    s: &IssueState,
     (row, choice, by): (&str, &str, &str),
 ) -> Result<bool> {
     let orchestrator = by.starts_with("orchestrator-");
     let ctx = pass.ctx();
     match choice {
-        "retry" if orchestrator && ep.answered.contains(row) => Ok(false),
         "retry" => {
             log(pass, s, "row-retry", json!({"row": row, "by": by}))?;
             if s.state == "needs-human" {
@@ -261,9 +260,7 @@ pub fn settle(
         "park" if !orchestrator => {
             crate::gate::park(ctx, cfg, r, out, (&s.fleet, s.issue), by, Some(row)).map(|()| true)
         }
-        "one more round" if !orchestrator => {
-            crate::gate::extend_ask(ctx, cfg, r, out, (&s.fleet, s.issue), (true, by)).map(|()| true)
-        }
+        "one more round" => crate::gate::extend_ask(ctx, cfg, r, out, (&s.fleet, s.issue), (true, by)).map(|()| true),
         _ => Ok(false),
     }
 }
@@ -498,6 +495,52 @@ mod tests {
     }
 
     #[test]
+    fn a_routed_lane_blocked_ask_unanswered_past_escalate_minutes_rewakes_the_desk_once_and_never_the_owner() {
+        let fx = Fx::new("rewake", true);
+        let row = "issue/build/lane-blocked";
+        let at = fx.up(row, orch(), Some("TURN_BLOCKED"));
+        let ask = fx.last("needs-decision");
+        let id = ask.str("id").unwrap().to_string();
+        assert_eq!(at, Level::Orchestrator { ask: id.clone() });
+        assert_eq!((ask.str("routed"), ask.str("row")), (Some("t1"), Some(row)));
+
+        let wait = fx.cfg.limits.escalate_minutes * 60;
+        let mut out = Vec::new();
+        let early = Ctx {
+            now: fx.ctx.now + wait - 1,
+            ..fx.ctx.clone()
+        };
+        crate::thread::route::escalate_timeouts(&early, &fx.cfg, &Stub, &mut out, None).unwrap();
+        assert_eq!(fx.count("desk-rewake"), 0, "not before escalate_minutes");
+
+        let late = Ctx {
+            now: fx.ctx.now + wait,
+            ..fx.ctx.clone()
+        };
+        crate::thread::route::escalate_timeouts(&late, &fx.cfg, &Stub, &mut out, None).unwrap();
+        let woke = fx.last("desk-rewake");
+        assert_eq!(
+            (woke.str("thread"), woke.str("key")),
+            (Some("t1"), Some(format!("ask:{id}").as_str()))
+        );
+        assert!(fx
+            .events()
+            .iter()
+            .any(|e| e.kind == "thread-msg" && e.str("text").is_some_and(|t| t.contains("reminder"))));
+
+        let later = Ctx {
+            now: fx.ctx.now + 3 * wait,
+            ..fx.ctx.clone()
+        };
+        crate::thread::route::escalate_timeouts(&later, &fx.cfg, &Stub, &mut out, None).unwrap();
+        assert_eq!(fx.count("desk-rewake"), 1, "reminded once");
+        assert_eq!(fx.up(row, orch(), Some("TURN_BLOCKED")), at, "the row stays the desk's");
+        for kind in ["ask-owner", "needs-human", "needs-human-owner"] {
+            assert_eq!(fx.count(kind), 0, "{kind}: no owner card");
+        }
+    }
+
+    #[test]
     fn a_start_the_host_refuses_raises_no_ask_no_thread_line_and_no_card() {
         let fx = Fx::new("held", true);
         assert_eq!(fx.up("issue/queued/start", owner(), Some("HOST_BUSY")), Level::Auto);
@@ -513,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_zeroes_the_row_once_per_episode_for_the_orchestrator_and_always_for_the_owner() {
+    fn the_desk_retries_and_extends_a_row_at_any_try_and_only_the_owner_parks() {
         let fx = Fx::new("retry", true);
         fx.add(
             Some(7),
@@ -522,21 +565,15 @@ mod tests {
         );
         let pass = Pass::test(&fx.ctx, "f");
         let mut out = Vec::new();
-        let mut go = |by: &str| {
-            let ep = fx.ep();
-            settle(&pass, &fx.cfg, &Real, &mut out, (&fx.s, &ep), (ROW, "retry", by)).unwrap()
-        };
-        assert!(go("orchestrator-t1"));
+        let mut go =
+            |choice: &str, by: &str| settle(&pass, &fx.cfg, &Real, &mut out, &fx.s, (ROW, choice, by)).unwrap();
+        assert!(go("retry", "orchestrator-t1"));
         assert_eq!(fx.ep().tries.get(ROW), None);
-        assert!(fx.ep().answered.contains(ROW));
-        assert!(
-            !go("orchestrator-t1"),
-            "the orchestrator answers a row at most once per episode"
-        );
-        assert_eq!(fx.count("row-retry"), 1);
-        assert!(go("owner"));
+        assert!(go("retry", "orchestrator-t1"), "a second desk retry is the desk's too");
+        assert_eq!(fx.count("row-retry"), 2);
+        assert!(!go("park", "orchestrator-t1"), "parking stays the owner's");
+        assert!(go("retry", "owner"));
         assert_eq!(fx.last("row-retry").str("by"), Some("owner"));
-        assert!(fx.ep().answered.is_empty(), "the owner's retry begins a new episode");
     }
 
     struct HoldStub {

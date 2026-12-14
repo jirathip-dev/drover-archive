@@ -431,7 +431,7 @@
               "value": ""
             },
             {
-              "doc": "an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase",
+              "doc": "an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase; the runtime canary waits this long for its session",
               "keyboard": "number",
               "label": "acp_start_minutes",
               "name": "limits.acp_start_minutes",
@@ -1194,7 +1194,7 @@
               "value": ""
             },
             {
-              "doc": "a routed lane ask, routed needs-human card or flow row stays with the orchestrator thread this long before the owner gets it",
+              "doc": "#3045: a routed lane ask, routed needs-human card or flow row unanswered this long wakes its desk thread once more with a reminder; it never goes to the owner",
               "keyboard": "number",
               "label": "escalate_minutes",
               "name": "limits.escalate_minutes",
@@ -1320,11 +1320,11 @@
               "value": ""
             },
             {
-              "doc": "orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off)",
+              "doc": "#3045: desk extensions on one stuck issue before the desk must file its root-cause issue (`drover issue new` in its thread) or close it as moot to extend again (`ROOT_CAUSE`; never an owner card; 0 = off)",
               "keyboard": "number",
               "label": "desk_triage_cap",
               "name": "limits.desk_triage_cap",
-              "placeholder": "default 2",
+              "placeholder": "default 3",
               "type": "text",
               "value": ""
             },
@@ -1343,6 +1343,15 @@
               "label": "pause_kill_minutes",
               "name": "limits.pause_kill_minutes",
               "placeholder": "default 15",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "housekeeping's `budget` chore removes the build folders of a paused fleet's lanes no busy session holds once it has been paused longer than this many days (since its last `pause`, else the worktree's mtime), keeping worktrees, branches and issue state for `drover resume` (0 = off)",
+              "keyboard": "number",
+              "label": "paused_reclaim_days",
+              "name": "limits.paused_reclaim_days",
+              "placeholder": "default 7",
               "type": "text",
               "value": ""
             }

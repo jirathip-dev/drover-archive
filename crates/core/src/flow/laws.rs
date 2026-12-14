@@ -60,29 +60,26 @@ fn flow_state_transition_laws() {
         assert!(!out);
     }
 
-    let answered: bool = kani::any();
-    let rung = next_rung(esc, answered);
-    if esc == Escalate::Owner || answered {
+    let rung = next_rung(esc);
+    if esc == Escalate::Owner {
         assert_eq!(rung, Rung::Owner);
     } else {
         assert_eq!(rung, Rung::Orchestrator);
     }
 
     let current = any_level();
-    let has_at: bool = kani::any();
-    let at: u64 = kani::any();
-    let escalated_at = has_at.then_some(at);
-    let now: u64 = kani::any();
-    let escalate_minutes: u64 = kani::any();
     let exhausted: bool = kani::any();
-    let next = next_level(current, esc, answered, escalated_at, (now, escalate_minutes), exhausted);
+    let next = next_level(current, esc, exhausted);
 
     assert!(next >= current);
     if current == LevelKind::Owner {
         assert_eq!(next, LevelKind::Owner);
     }
-    if current == LevelKind::Orchestrator && has_at && now >= at.saturating_add(escalate_minutes.saturating_mul(60)) {
-        assert_eq!(next, LevelKind::Owner);
+    if current == LevelKind::Orchestrator && rung != Rung::Owner {
+        assert_eq!(next, LevelKind::Orchestrator);
+    }
+    if !exhausted {
+        assert_eq!(next, current);
     }
     if exhausted {
         assert!(next >= LevelKind::Orchestrator);

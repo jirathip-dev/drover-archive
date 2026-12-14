@@ -632,7 +632,8 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         crate::breaker::probe(ctx, cfg, r, out).unwrap_or_else(|e| drop(writeln!(out, "runtime canary: {e:#}")));
     }
     crate::check::dedup(ctx, cfg, r, out).unwrap_or_else(|e| crate::stderr!("drover: lane-dup: {e:#}"));
-    crate::thread::route::escalate_timeouts(ctx, cfg, out, None).unwrap_or_else(|e| drop(writeln!(out, "desk: {e:#}")));
+    crate::thread::route::escalate_timeouts(ctx, cfg, r, out, None)
+        .unwrap_or_else(|e| drop(writeln!(out, "desk: {e:#}")));
     crate::slo::pass(ctx, cfg, r, out, &fleets).unwrap_or_else(|e| drop(writeln!(out, "slo: {e:#}")));
     if !fleets.is_empty() && r.shed().is_none() {
         anyhow::bail!(crate::config::NO_RUNTIME);
@@ -785,7 +786,7 @@ fn one(
     if KICK.get().is_none() {
         let cards = undriven::cards(ctx, cfg, r, out, name).and_then(|()| red::track(ctx, cfg, r, out, name));
         res = res.or(failed(cards, out, name, "spawns"));
-        let dt = (!quiet).then(|| crate::thread::route::escalate_timeouts(ctx, cfg, out, Some(name)));
+        let dt = (!quiet).then(|| crate::thread::route::escalate_timeouts(ctx, cfg, r, out, Some(name)));
         res = res.or(dt.and_then(|x| failed(x, out, name, "desk timeouts")));
     }
     laps.lap("spawns");
@@ -1255,11 +1256,7 @@ fn pass(
             let why = &w.what[waiting::TURN_BLOCKED.len()..];
             writeln!(out, "{fleet} #{n} needs-human: lane blocked: {why}")?;
             let d = json!({"code": "LANE_BLOCKED", "reason": format!("lane blocked: {why}"), "agent": w.lane});
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, fleet, Some(s.issue), "needs-human", d),
-            )?;
+            crate::thread::route::needs_human(ctx, cfg, r, fleet, s.issue, d)?;
         } else if let Some(t) = waiting::open_wait(&events, s).filter(|_| w.what.starts_with(waiting::WAITING_ON)) {
             wait::check(ctx, cfg, r, out, (&events, st, &mut targets), (s, &w.lane, t), &pr)?;
         } else if let Some(line) = crate::jobs::empty(cfg, &events, fleet, s.issue)
