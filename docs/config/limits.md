@@ -52,7 +52,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `fleet_start_max` | `2` | first starts one fleet runs at once on one host; a fleet at it holds back no other fleet |
 | `start_release` | `"started"` | a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`) |
 | `spawn_pending_max_secs` | `300` | a spawn marker older than this is stale |
-| `acp_start_minutes` | `3` | an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase |
+| `acp_start_minutes` | `3` | an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase; the runtime canary waits this long for its session |
 | `webhook_poll_minutes` | `10` | with GitHub webhooks on, the fast step re-reads PRs only this often |
 | `keychain_readers` | `3` | more Keychain readers up over 60 s alert `keychain-jammed` |
 | `reap_keychain_readers` | `false` | kill those stuck Keychain readers too |

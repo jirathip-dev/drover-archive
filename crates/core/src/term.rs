@@ -53,15 +53,22 @@ impl Shed {
     pub fn rm(&self, r: &dyn Runner, name: &str) -> Result<()> {
         self.call(r, Method::Rm, Target { name: name.into() }).map(drop)
     }
-    /// A throwaway ACP session of the runtime's agent comes up ready: shed starts sessions again.
-    pub fn canary(&self, r: &dyn Runner) -> bool {
+    /// A throwaway ACP session of the runtime's agent comes up within `acp_start_minutes`: shed starts sessions again; an error is a canary terminal it could not clear.
+    pub fn canary(&self, r: &dyn Runner) -> Result<bool> {
         let name = "drover-canary";
-        self.rm(r, name).ok();
+        self.clear(r, name)?;
         let p = self.acp_params(name, &[], "/", &Acp::default());
-        let ok = shed::run(r, &self.0.wire, &p).and_then(|()| self.ready(r, name, 20.0));
-        let ok = ok.unwrap_or(false);
-        self.rm(r, name).ok();
-        ok
+        let limit = std::time::Duration::from_secs(r.limits().acp_start_minutes.saturating_mul(60));
+        let up = shed::run(r, &self.0.wire, &p).and_then(|()| self.ready(r, name, limit));
+        self.clear(r, name)?;
+        Ok(up.unwrap_or(false))
+    }
+    fn clear(&self, r: &dyn Runner, name: &str) -> Result<()> {
+        self.call(r, Method::Kill, Target { name: name.into() }).ok();
+        match self.rm(r, name) {
+            Err(e) if !format!("{e:#}").starts_with("NO_SUCH_TERMINAL") => Err(e),
+            _ => Ok(()),
+        }
     }
     pub(crate) fn acp_params(&self, name: &str, labels: &[(&str, String)], cwd: &str, acp: &Acp) -> RunParams {
         let word = if acp.judge.is_some() { "judge" } else { &self.0.policy };
@@ -85,14 +92,14 @@ impl Shed {
             ..RunParams::default()
         }
     }
-    fn ready(&self, r: &dyn Runner, name: &str, secs: f64) -> Result<bool> {
+    fn ready(&self, r: &dyn Runner, name: &str, limit: std::time::Duration) -> Result<bool> {
         let ready = WaitParams {
             children: None,
             kind: None,
             name: name.into(),
             until: vec![],
             output: Some("ACP session ready".into()),
-            timeout: Some(secs),
+            timeout: Some(limit.as_secs_f64()),
         };
         Ok(self.call(r, Method::Wait, ready)?.at("outcome") == "matched")
     }

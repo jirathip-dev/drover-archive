@@ -171,7 +171,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "acp_start_minutes",
-        "an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase",
+        "an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase; the runtime canary waits this long for its session",
     ),
     (
         "webhook_poll_minutes",

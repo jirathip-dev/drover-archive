@@ -152,3 +152,73 @@ fn a_passing_canary_closes_the_breaker_and_the_held_lanes_respawn_paced_by_admis
     assert!(kinds(&c, "needs-human").is_empty(), "{out}");
     assert!(kinds(&c, "runtime-down").len() == 1 && kinds(&c, "runtime-up").len() == 1);
 }
+
+fn open_breaker(c: &drover::Ctx, t0: u64) {
+    let d = json!({"host": "local", "failures": 5, "sample": "lane gone", "reason": "runtime down on local"});
+    ev(c, t0, None, "runtime-down", d);
+}
+
+fn strict(c: &drover::Ctx) -> FakeShed {
+    let sh = FakeShed::attached(c);
+    sh.lock().strict = true;
+    sh
+}
+
+#[test]
+fn a_canary_whose_ready_wait_times_out_leaves_no_terminal_behind() {
+    let c = ctx(&tmpdir("breaker-canary-timeout"), CONFIG);
+    let t0 = 1_000_000;
+    open_breaker(&c, t0);
+    let sh = strict(&c);
+    sh.wait_ends("drover-canary", "timeout");
+    let out = drive(&at(&c, t0 + 3600), &fake());
+    assert!(out.contains("runtime down on local: canary failed"), "{out}");
+    assert!(!sh.has("drover-canary"), "killed, then removed: {out}");
+    assert!(kinds(&c, "runtime-up").is_empty(), "{out}");
+}
+
+#[test]
+fn a_canary_left_running_by_an_earlier_pass_is_cleared_and_the_next_canary_passes() {
+    let c = ctx(&tmpdir("breaker-canary-stale"), CONFIG);
+    let t0 = 1_000_000;
+    open_breaker(&c, t0);
+    let sh = strict(&c);
+    sh.add("drover-canary", json!({}));
+    let out = drive(&at(&c, t0 + 3600), &fake());
+    assert!(out.contains("runtime up on local: canary passed"), "{out}");
+    assert!(!sh.has("drover-canary"), "{out}");
+    assert_eq!(kinds(&c, "runtime-up").len(), 1, "{out}");
+}
+
+#[test]
+fn a_canary_waits_acp_start_minutes_for_its_session() {
+    let cfg = CONFIG.replace("[limits]\n", "[limits]\nacp_start_minutes = 7\n");
+    let c = ctx(&tmpdir("breaker-canary-wait"), &cfg);
+    let t0 = 1_000_000;
+    open_breaker(&c, t0);
+    let sh = strict(&c);
+    let out = drive(&at(&c, t0 + 3600), &fake());
+    let wait = sh.last("wait");
+    assert_eq!(
+        (&wait["name"], &wait["timeout"]),
+        (&json!("drover-canary"), &json!(420.0)),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_canary_it_cannot_clear_says_so_and_not_canary_failed() {
+    let c = ctx(&tmpdir("breaker-canary-stuck"), CONFIG);
+    let t0 = 1_000_000;
+    open_breaker(&c, t0);
+    let sh = strict(&c);
+    sh.add("drover-canary", json!({}));
+    sh.lock().kill_fails = 1;
+    let out = drive(&at(&c, t0 + 3600), &fake());
+    assert!(
+        out.contains("runtime down on local: canary not cleared: STILL_RUNNING"),
+        "{out}"
+    );
+    assert!(!out.contains("canary failed"), "{out}");
+    assert!(sh.all("run").is_empty(), "no canary runs on a taken name: {out}");
+}

@@ -185,10 +185,16 @@ pub fn probe(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     };
     for e in ev.iter().filter(open) {
         let h = e.str("host").unwrap_or_default();
-        let ok = crate::runner::Runner::shed(r).is_some_and(|b| crate::term::Shed(b).canary(r));
-        if !ok {
-            writeln!(out, "runtime down on {h}: canary failed")?;
-            continue;
+        match crate::runner::Runner::shed(r).map(|b| crate::term::Shed(b).canary(r)) {
+            Some(Ok(true)) => {}
+            Some(Err(e)) => {
+                writeln!(out, "runtime down on {h}: canary not cleared: {e:#}")?;
+                continue;
+            }
+            _ => {
+                writeln!(out, "runtime down on {h}: canary failed")?;
+                continue;
+            }
         }
         writeln!(out, "runtime up on {h}: canary passed")?;
         let since = window_since(e.ts, cfg.limits.runtime_down_minutes, 0);

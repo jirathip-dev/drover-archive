@@ -85,6 +85,8 @@ pub struct State {
     pub tools_missing: Vec<Value>,
     /// The last start phase a prompt to an ACP terminal gets (none: all four, `spawned` to `first_token`).
     pub phase_last: Option<String>,
+    /// Real shed's refusals: `rm` of a live terminal is `STILL_RUNNING`, `run` of a taken name `NAME_TAKEN`.
+    pub strict: bool,
 }
 
 type Sheds = (Option<Value>, Vec<Arc<Mutex<State>>>);
@@ -580,6 +582,17 @@ fn kill_fault(name: &str, st: &mut State) -> Result<(), RpcError> {
     Ok(())
 }
 
+fn strict(m: &str, name: &str, st: &State) -> Result<(), RpcError> {
+    let Some(t) = st.terms.get(name).filter(|_| st.strict) else {
+        return Ok(());
+    };
+    match m {
+        "run" => Err(RpcError::new(ErrorCode::NameTaken, name)),
+        "rm" if FakeShed::is_live(t) => Err(RpcError::new(ErrorCode::StillRunning, name)),
+        _ => Ok(()),
+    }
+}
+
 fn run(name: String, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if let Some(why) = st.run_errors.pop_front() {
         return Err(RpcError::new(ErrorCode::Io, why));
@@ -686,6 +699,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if m == "kill" {
         kill_fault(&name, st)?;
     }
+    strict(m, &name, st)?;
     if let Some(r) = machine(m, &name, st) {
         return r;
     }
