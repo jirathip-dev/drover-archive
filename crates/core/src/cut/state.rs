@@ -141,6 +141,16 @@ fn apply(r: &mut Release, e: &Event) {
                 .unwrap_or_default();
             r.phase = Phase::Done { sha };
         }
+        "cut-bump-opened" => {
+            r.pr = e.val("pr").as_u64().unwrap_or(r.pr);
+            if let Some(sha) = e.str("sha").filter(|s| !s.is_empty()) {
+                r.head_sha = sha.to_string();
+            }
+        }
+        "cut-bump-skipped" => {
+            set_merge_sha(r, e, "sha");
+            r.phase = Phase::Promote;
+        }
         "cut-failed" => failed(r, e),
         "cut-aborted" => {
             let reason = e.str("reason").unwrap_or("aborted").to_string();

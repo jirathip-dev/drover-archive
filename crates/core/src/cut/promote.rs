@@ -287,7 +287,7 @@ fn tag_step(
     Ok(())
 }
 
-fn emit_cut_failed(
+pub(super) fn emit_cut_failed(
     ctx: &Ctx,
     cfg: &Config,
     fleet: &str,

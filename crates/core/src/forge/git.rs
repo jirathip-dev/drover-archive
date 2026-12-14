@@ -119,7 +119,11 @@ fn failed(op: &'static str, args: &[&str], o: &Out) -> GitError {
         op,
         call: format!("{GIT} {}", args.join(" ")),
         code: o.code,
-        stderr_tail: o.stderr.trim().to_string(),
+        stderr_tail: [last_lines(&o.stderr), last_lines(&o.stdout)]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | "),
     }
 }
 
@@ -805,15 +809,21 @@ pub(crate) fn show_file(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> Res
     ok_in(r, "show-file", dir, &["show", &format!("{at}:{path}")])
 }
 
+fn last_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines
+        .get(lines.len().saturating_sub(TAIL_LINES)..)
+        .unwrap_or_default()
+        .join("\n")
+}
+
 fn tail(o: &Out) -> String {
     let text = if o.stderr.trim().is_empty() {
         &o.stdout
     } else {
         &o.stderr
     };
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let t = lines.get(lines.len().saturating_sub(TAIL_LINES)..).unwrap_or_default();
-    let t = crate::lanes::mask(&t.join("\n"));
+    let t = crate::lanes::mask(&last_lines(text));
     if t.is_empty() {
         format!("exit {}", o.code)
     } else {

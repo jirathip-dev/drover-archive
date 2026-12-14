@@ -410,28 +410,15 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &s
         print_dry_run(out, fleet, &plan)?;
         return Ok(0);
     }
-    let (prev, next, next_tag, branch) = (plan.prev, plan.next, plan.next_tag.as_str(), plan.branch.as_str());
-
-    let (head_sha, changed_paths) = commit_and_push_bump(
-        r,
-        (&dir, scratch.path(), is_local),
-        (branch, staging_sha.as_str(), next_tag),
-        (&plan.edits, plan.changelog_edit.as_ref(), &plan.spec),
-    )?;
-
-    let (issue_num, pr_num) = open_bump_pr(
+    let rel = record_start(ctx, cfg, r, (fleet, opts.bump), &plan, staging_sha.as_str())?;
+    bump_step(
         ctx,
         cfg,
         r,
         out,
-        (fleet, f, opts.bump),
-        (prev, next, next_tag),
-        (branch, &head_sha, &changed_paths),
-    )?;
-
-    writeln!(
-        out,
-        "started release {fleet} {next_tag} (issue #{issue_num}, PR #{pr_num}, branch {branch} @ {head_sha:.7})"
+        (fleet, f, &rel),
+        (&dir, scratch.path(), is_local),
+        (&plan, staging_sha.as_str()),
     )?;
     drop(lock);
     if opts.wait {
@@ -486,6 +473,9 @@ fn print_dry_run(out: &mut dyn Write, fleet: &str, plan: &CutPlan) -> Result<()>
             spec::SPEC_PATH
         }
     )?;
+    if plan.edits.is_empty() && plan.changelog_edit.is_none() {
+        writeln!(out, "  already at {}: no bump commit", plan.next)?;
+    }
     for e in &plan.edits {
         writeln!(out, "  bump {}", e.path)?;
     }
@@ -498,17 +488,141 @@ fn print_dry_run(out: &mut dyn Write, fleet: &str, plan: &CutPlan) -> Result<()>
     Ok(())
 }
 
+fn record_start(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, bump): (&str, Bump),
+    plan: &CutPlan,
+    staging_sha: &str,
+) -> Result<Release> {
+    let (prev, next, next_tag, branch) = (plan.prev, plan.next, plan.next_tag.as_str(), plan.branch.as_str());
+    let issue_title = format!("Release {next_tag}");
+    let issue_body = format!("Automated release cut for `{next_tag}` ({prev} -> {next}) from `{staging_sha}`.\n");
+    let (issue_num, _issue_url) = crate::issue::new(ctx, cfg, r, fleet, (&issue_title, &issue_body), &[])?;
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(
+            ctx.now,
+            fleet,
+            Some(issue_num),
+            "cut-started",
+            json!({
+                "channel": "stable",
+                "bump": bump.as_str(),
+                "prev": prev.to_string(),
+                "next": next.to_string(),
+                "tag": next_tag,
+                "branch": branch,
+                "pr": 0,
+                "sha": staging_sha,
+                "by": actor_name(),
+            }),
+        ),
+    )?;
+    state::active(&working(&ctx.state)?, fleet).ok_or_else(|| anyhow!("{fleet}: release {next_tag} was not recorded"))
+}
+
+fn bump_step(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, f, rel): (&str, &Fleet, &Release),
+    (dir, worktree, is_local): (&Path, &Path, bool),
+    (plan, staging_sha): (&CutPlan, &str),
+) -> Result<()> {
+    let bumped = commit_and_push_bump(
+        r,
+        (dir, worktree, is_local),
+        (&plan.branch, staging_sha, &plan.next_tag),
+        (&plan.edits, plan.changelog_edit.as_ref(), &plan.spec),
+    )
+    .and_then(|b| {
+        b.map(|(head, paths)| open_bump_pr(ctx, cfg, r, out, (fleet, f, rel), (&head, &paths)).map(|pr| (head, pr)))
+            .transpose()
+    });
+    match bumped {
+        Ok(Some((head_sha, pr_num))) => {
+            writeln!(
+                out,
+                "started release {fleet} {} (issue #{}, PR #{pr_num}, branch {} @ {head_sha:.7})",
+                rel.tag, rel.issue, rel.branch
+            )?;
+            Ok(())
+        }
+        Ok(None) => skip_bump(ctx, cfg, r, out, (fleet, f, rel), staging_sha),
+        Err(e) => {
+            let code = e.downcast_ref::<gate::Refusal>().map_or("BUMP_FAILED", |rf| rf.code);
+            let reason = format!(
+                "{e:#}; no tag created; fix it then run `drover release {fleet} resume`, or `drover release {fleet} abort`"
+            );
+            promote::emit_cut_failed(ctx, cfg, fleet, rel, FailStep::BumpPr, code, &reason)?;
+            Err(e)
+        }
+    }
+}
+
+fn skip_bump(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, f, rel): (&str, &Fleet, &Release),
+    staging_sha: &str,
+) -> Result<()> {
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(
+            ctx.now,
+            fleet,
+            Some(rel.issue),
+            "cut-bump-skipped",
+            json!({"tag": rel.tag, "version": rel.next.to_string(), "sha": staging_sha}),
+        )
+        .passive(),
+    )?;
+    writeln!(out, "release {fleet} {}: already {}, no bump commit", rel.tag, rel.next)?;
+    let mut at = rel.clone();
+    at.merge_sha = Some(staging_sha.to_string());
+    at.phase = Phase::Promote;
+    promote::advance_from(ctx, cfg, r, out, fleet, &at, None, actor_name(), true)?;
+    close_released(ctx, cfg, r, (fleet, f, rel))
+}
+
+fn close_released(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f, rel): (&str, &Fleet, &Release)) -> Result<()> {
+    f.tracker(ctx, r)
+        .close(rel.issue, Some("completed"), Some(&format!("Released {}.", rel.tag)))
+        .ok();
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(
+            ctx.now,
+            fleet,
+            Some(rel.issue),
+            "closed",
+            json!({"reason": "completed", "by": actor_name()}),
+        ),
+    )
+}
+
 fn commit_and_push_bump(
     r: &dyn Runner,
     (dir, worktree, is_local): (&Path, &Path, bool),
     (branch, staging_sha, next_tag): (&str, &str, &str),
     (edits, changelog_edit, spec): (&[bump::Edit], Option<&bump::Edit>, &spec::ReleaseSpec),
-) -> Result<(String, Vec<String>)> {
+) -> Result<Option<(String, Vec<String>)>> {
     bump::write_edits(worktree, edits)?;
     if let Some(cl) = changelog_edit {
         bump::write_edits(worktree, std::slice::from_ref(cl))?;
     }
     let locked = lock::refresh(r, worktree, spec.lockfile, &spec.target)?;
+    if !git::dirty(r, worktree) {
+        return Ok(None);
+    }
 
     let mut changed_paths: Vec<String> = edits.iter().map(|e| e.path.clone()).collect();
     if let Some(cl) = changelog_edit {
@@ -530,7 +644,7 @@ fn commit_and_push_bump(
     if !is_local {
         git::fetch(r, dir, "origin", &crate::clone::refspec(branch)).ok();
     }
-    Ok((head_sha, changed_paths))
+    Ok(Some((head_sha, changed_paths)))
 }
 
 fn checkout_scratch(
@@ -589,15 +703,11 @@ fn open_bump_pr(
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    (fleet, f, bump): (&str, &Fleet, Bump),
-    (prev, next, next_tag): (version::Version, version::Version, &str),
-    (branch, head_sha, changed_paths): (&str, &str, &[String]),
-) -> Result<(u64, u64)> {
-    let issue_title = format!("Release {next_tag}");
-    let issue_body =
-        format!("Automated release cut for `{next_tag}` ({prev} -> {next}).\n\nBranch: `{branch}` @ `{head_sha}`\n");
-    let (issue_num, _issue_url) = crate::issue::new(ctx, cfg, r, fleet, (&issue_title, &issue_body), &[])?;
-
+    (fleet, f, rel): (&str, &Fleet, &Release),
+    (head_sha, changed_paths): (&str, &[String]),
+) -> Result<u64> {
+    let (issue_num, branch) = (rel.issue, rel.branch.as_str());
+    let (prev, next, next_tag) = (rel.prev, rel.next, rel.tag.as_str());
     let files_list: String = changed_paths.iter().map(|p| format!("- `{p}`\n")).collect();
     let pr_title = format!("chore(release): {next_tag}");
     let pr_body = format!(
@@ -607,7 +717,6 @@ fn open_bump_pr(
     crate::gh::forget_pr(ctx, fleet, issue_num);
     crate::gh::stale(ctx, fleet);
 
-    let by = actor_name();
     emit(
         &ctx.state,
         cfg,
@@ -615,26 +724,17 @@ fn open_bump_pr(
             ctx.now,
             fleet,
             Some(issue_num),
-            "cut-started",
-            json!({
-                "channel": "stable",
-                "bump": bump.as_str(),
-                "prev": prev.to_string(),
-                "next": next.to_string(),
-                "tag": next_tag,
-                "branch": branch,
-                "pr": pr_num,
-                "sha": head_sha,
-                "by": by,
-            }),
-        ),
+            "cut-bump-opened",
+            json!({"tag": next_tag, "branch": branch, "pr": pr_num, "sha": head_sha}),
+        )
+        .passive(),
     )?;
     emit_bump_done(ctx, cfg, fleet, issue_num, head_sha)?;
     if let Err(e) = crate::pipelines::trigger::done(ctx, cfg, r, out, (fleet, issue_num), Some(head_sha)) {
         writeln!(out, "{fleet} #{issue_num} check trigger: {e:#}")?;
     }
     let _ = crate::drive::kick(ctx, r, fleet, issue_num, "release");
-    Ok((issue_num, pr_num))
+    Ok(pr_num)
 }
 
 fn status_json(f: &Fleet, out: &mut dyn Write, rel: Option<&Release>, mode: &str, pub_mirrors: &[&str]) -> Result<i32> {
@@ -772,6 +872,9 @@ fn resume(
     let by = actor_name();
     match &rel.phase {
         Phase::Failed {
+            step: FailStep::BumpPr, ..
+        } if rel.pr == 0 => resume_bump_step(ctx, cfg, r, out, (fleet, f), (&rel, by), &opts),
+        Phase::Failed {
             step: FailStep::BumpPr,
             code,
             ..
@@ -808,6 +911,54 @@ fn resume(
             gate::refused("BAD_VALUE", format!("{fleet} has no active release to resume"))
         }
     }
+}
+
+fn resume_bump_step(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, f): (&str, &Fleet),
+    (rel, by): (&Release, &str),
+    opts: &ResumeOpts<'_>,
+) -> Result<i32> {
+    if opts.force {
+        return refuse_force();
+    }
+    let (dir, prefix, is_local) = promote::repo_dir(r, fleet, f)?;
+    let (staging_ref, staging_sha) = staging_head(r, fleet, f, &dir, prefix)?;
+    let scratch = ScratchDir::create(ctx, &format!("{fleet}-resume"));
+    checkout_scratch(
+        r,
+        &dir,
+        scratch.path(),
+        &[(&staging_ref, staging_sha.as_str())],
+        staging_sha.as_str(),
+    )?;
+    let plan = plan_cut(ctx, r, (&dir, scratch.path()), staging_sha.as_str(), rel.bump)?;
+    if plan.next_tag != rel.tag {
+        return gate::refused(
+            "BAD_VALUE",
+            format!(
+                "{fleet}: release {} would now cut {}; run `drover release {fleet} abort` and cut again",
+                rel.tag, plan.next_tag
+            ),
+        );
+    }
+    emit_resumed(ctx, cfg, fleet, rel, (FailStep::BumpPr, staging_sha.as_str(), by))?;
+    bump_step(
+        ctx,
+        cfg,
+        r,
+        out,
+        (fleet, f, rel),
+        (&dir, scratch.path(), is_local),
+        (&plan, staging_sha.as_str()),
+    )?;
+    if opts.wait {
+        return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
+    }
+    Ok(0)
 }
 
 fn resume_merged(

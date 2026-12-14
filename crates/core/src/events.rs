@@ -489,6 +489,13 @@ fn plain_cut(ev: &Event, who: &str) -> Option<String> {
     Some(match ev.kind.as_str() {
         "cut-started" => format!("{who} release {} started ({} -> {})", s("tag"), s("prev"), s("next")),
         "cut-resumed" => format!("{who} release{} resumed at {}", tag(), s("step")),
+        "cut-bump-opened" => format!(
+            "{who} release {} bump PR #{} opened at {:.7}",
+            s("tag"),
+            ev.val("pr"),
+            s("sha")
+        ),
+        "cut-bump-skipped" => format!("{who} release {} bump-skipped: already {}", s("tag"), s("version")),
         "cut-promoted" => format!(
             "{who} release {} promoted main {:.7} -> {:.7}",
             s("tag"),
@@ -1368,7 +1375,7 @@ fn fold_kind(s: &mut IssueState, e: &Event) {
     match e.kind.as_str() {
         "spawn" if design(e) => {}
         "spawn" => fold_spawn(s, e),
-        "cut-started" | "cut-resumed" => fold_cut(s, e),
+        "cut-started" | "cut-resumed" | "cut-bump-opened" => fold_cut(s, e),
         "pr-adopted" => s.branch = e.str("branch").map(String::from),
         "verdict" => fold_verdict(s, e),
         "verify-skipped" | "verify-no-recipe" => {
@@ -1493,8 +1500,10 @@ fn fold_cut(s: &mut IssueState, e: &Event) {
     if e.kind == "cut-started" {
         s.state = "bump".into();
         s.branch = e.str("branch").map(String::from);
-        s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
+        s.pr = e.val("pr").as_u64().filter(|&n| n > 0);
         (s.lane, s.check) = (None, None);
+    } else if e.kind == "cut-bump-opened" {
+        s.pr = e.val("pr").as_u64();
     } else if e.str("step") == Some("bump-pr") {
         s.state = "bump".into();
         (s.lane, s.check) = (None, None);

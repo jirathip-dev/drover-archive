@@ -1142,3 +1142,84 @@ fn cut_at_or_below_the_manifests_version_refuses_naming_both() {
     let (_, out) = run(&c, &Real, &["release", "sendmeter", "minor", "--dry-run"]);
     assert!(out.contains("3.2.0"), "out={out}");
 }
+
+#[test]
+fn minor_with_manifests_already_at_the_next_version_skips_the_bump_and_promotes_and_tags() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = blocks_shaped_repo("rel-already", &["v3.2"]);
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    let staging = g(&repo.forge, &["rev-parse", "refs/heads/staging"]);
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "minor", "--dry-run"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(out.contains("already at 3.3.0: no bump commit"), "out={out}");
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "minor"]);
+    assert_eq!(code, 0, "out={out}");
+    assert_eq!(events_of(&c, "cut-started").len(), 1);
+    let skipped = events_of(&c, "cut-bump-skipped");
+    assert_eq!(skipped.len(), 1);
+    let plain = drover::events::plain(&skipped[0]);
+    assert!(plain.contains("bump-skipped: already 3.3.0"), "{plain}");
+    assert_eq!(g(&repo.forge, &["branch", "--list", "release/*"]), "");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/staging"]), staging);
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), staging);
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/tags/v3.3.0^{commit}"]), staging);
+
+    let (code, status) = run(&c, &Real, &["release", "sendmeter", "status", "--json"]);
+    assert_eq!(code, 0, "out={status}");
+    let v: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(v["phase"], "done");
+    assert_eq!(v["tag"], "v3.3.0");
+    assert_eq!(v["pr"], 0);
+}
+
+fn refuse_release_branches(forge: &Path) {
+    let hook = forge.join("hooks/pre-receive");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nwhile read -r old new ref; do\n  case \"$ref\" in refs/heads/release/*) echo 'no release branches today' >&2; exit 1 ;; esac\ndone\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_cut_failing_at_its_bump_step_leaves_a_record_status_shows_and_resume_retries() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = solo_repo("rel-bump-fail");
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    refuse_release_branches(&repo.forge);
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
+    assert_ne!(code, 0, "out={out}");
+
+    let (code, status) = run(&c, &Real, &["release", "sendmeter", "status"]);
+    assert_eq!(code, 0, "out={status}");
+    assert!(status.contains("release v0.2.5"), "out={status}");
+    assert!(status.contains("failed at bump-pr"), "out={status}");
+    assert!(status.contains("no release branches today"), "out={status}");
+    assert!(status.contains("drover release sendmeter resume"), "out={status}");
+
+    std::fs::remove_file(repo.forge.join("hooks/pre-receive")).unwrap();
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "resume"]);
+    assert_eq!(code, 0, "out={out}");
+    let head = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
+    let (code, status) = run(&c, &Real, &["release", "sendmeter", "status", "--json"]);
+    assert_eq!(code, 0, "out={status}");
+    let v: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(v["phase"], "bump-pr");
+    assert_eq!(v["head_sha"].as_str(), Some(head.as_str()));
+    assert!(v["pr"].as_u64().unwrap() > 0, "{v}");
+}
+
+#[test]
+fn a_failed_git_step_names_gits_stdout() {
+    let repo = solo_repo("rel-git-stdout");
+    let err = drover::forge::git::commit(&Real, &repo.work, drover::forge::git::Ident::Drover, ("empty", ""))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("nothing to commit"), "{err}");
+}
