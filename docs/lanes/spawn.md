@@ -60,8 +60,8 @@ for `target`, `package-lock.json` and `pnpm-lock.yaml` for `node_modules`; other
 It runs beside the kick once the lane has started, never over a folder the lane already has, and logs
 `build-cloned {dirs, secs, errors}`. With no clone available (another volume; Linux without reflinks) it skips
 and logs the error, never a full copy. The worktree budget and Host disk row count blocks used (`du -k`), not
-apparent size. `clone_node_modules = true` is the old spelling of `clone_build = ["node_modules"]`, kept for
-one release.
+apparent size. `clone_node_modules` is retired: a fleet.toml that still sets it fails to load naming
+it; write `clone_build = ["node_modules"]`.
 
 #1478: a Swift fleet sets `swift_build = true` in `[fleet.<n>]` (off by default: other fleets get no Swift folders and no
 new env). Each of its lanes then also gets `DROVER_DERIVED_DATA=<root>/.build/<agent>/xcode` and

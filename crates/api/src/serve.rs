@@ -2298,7 +2298,7 @@ fn config_sheet(
         effort: l.effort.clone(),
         color_set: fc.color.is_some(),
         env: fc.env.keys().cloned().collect(),
-        node_modules: fc.clone_node_modules,
+        node_modules: fc.clone_build.iter().any(|d| d == "node_modules"),
         builtin: fc.flow().builtin,
         stall_minutes: l.stall_minutes,
         ask_minutes: l.ask_default_minutes,

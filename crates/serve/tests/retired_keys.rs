@@ -68,6 +68,10 @@ fn a_retired_key_fails_to_load_naming_it() {
             format!("{IMPL}\n[[setup]]\nname = \"gh\"\ncmd = \"gh auth login\"\n"),
             "setup is retired (#2352: shed has no plain terminals; sign in with `shed account login",
         ),
+        (
+            format!("clone_node_modules = true\n{IMPL}"),
+            "fleet.drover.clone_node_modules is retired (#3009: it is clone_build = [\"node_modules\"]",
+        ),
     ];
     for (tail, want) in cases {
         let c = ctx(&tmpdir("retired"), &format!("{FLEET}{tail}"));

@@ -441,11 +441,9 @@ pub struct Fleet {
     /// Build caches shared by the fleet's lanes, exported like `env`; opt-in.
     #[serde(default)]
     pub shared_cache: BTreeMap<String, String>,
-    /// Build folders a new lane APFS-clones from `local` on a lockfile match; `clone_node_modules` is its alias for one release; remove-by: 2026-12-15.
+    /// Build folders a new lane APFS-clones from `local` on a lockfile match.
     #[serde(default)]
     pub clone_build: Vec<String>,
-    #[serde(default)]
-    pub clone_node_modules: bool,
     /// #1478: each lane also gets `DROVER_DERIVED_DATA` and `DROVER_SWIFT_SCRATCH` in its own build folder.
     #[serde(default)]
     pub swift_build: bool,
@@ -1783,7 +1781,7 @@ fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
     Ok(())
 }
 
-const RETIRED: [(&str, &str); 16] = [
+const RETIRED: [(&str, &str); 17] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1805,6 +1803,10 @@ const RETIRED: [(&str, &str); 16] = [
     (
         "fleet.*.flow",
         "#2710: drive acts on the flow table's rows, the only drive",
+    ),
+    (
+        "fleet.*.clone_node_modules",
+        "#3009: it is clone_build = [\"node_modules\"]",
     ),
 ];
 const MIRROR_RELEASE: &str = "#2477: a v tag's release is made by the mirror's own CI from the forge's releases/<tag>/";
