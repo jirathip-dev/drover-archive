@@ -267,8 +267,11 @@ pub fn closed(events: &[Event], sp: &Event) -> bool {
         return false;
     }
     let shut = |e: &Event| e.kind == "lane-closed" && crate::events::ends(e, sp) && e.ts >= sp.ts;
-    let killed = |e: &Event| e.kind == "lane-killed" && e.str("agent") == sp.str("agent") && e.ts >= sp.ts;
-    (crate::events::of_kind(events, &["lane-closed", "lane-killed"]).into_iter()).any(|e| shut(e) || killed(e))
+    let killed = |e: &Event| {
+        matches!(e.kind.as_str(), "lane-killed" | "pause-killed") && e.str("agent") == sp.str("agent") && e.ts >= sp.ts
+    };
+    (crate::events::of_kind(events, &["lane-closed", "lane-killed", "pause-killed"]).into_iter())
+        .any(|e| shut(e) || killed(e))
 }
 
 /// True when `group` or a row on `all` could read waiting rows: some lane is not busy or `board` adds an open main lane.

@@ -969,7 +969,7 @@ pub(crate) fn answer_with(
 
 fn answer_lane<'a>(events: &'a [Event], ask: &Event) -> Option<&'a Event> {
     let open = |sp: &&Event| {
-        let lane = ["lane-closed", "lane-killed", "lane-reaped"];
+        let lane = ["lane-closed", "lane-killed", "lane-reaped", "pause-killed"];
         let ends = |e: &Event| lane.contains(&e.kind.as_str()) && events::ends(e, sp);
         let mut later = events.iter().skip_while(|e| !std::ptr::eq(*e, *sp));
         !later.any(|e| e.fleet == ask.fleet && (ends(e) || e.kind == "merged" && e.issue == ask.issue))

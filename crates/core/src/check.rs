@@ -23,6 +23,7 @@ pub mod cost;
 mod fire;
 mod idle;
 mod outside;
+mod pause;
 mod remove;
 mod settle;
 mod stranded;
@@ -112,7 +113,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if let Err(e) = &local {
         crate::stderr!("drover check: the agent list failed ({e}); skipping lane checks");
     }
-    let agents: Option<Vec<Session>> =
+    let mut agents: Option<Vec<Session>> =
         (local.as_ref().ok()).map(|a| a.iter().filter(|s| s.running() && s.lane()).cloned().collect());
     if let Some(a) = &agents {
         crate::orchestrator::sleep_idle(ctx, cfg, r, &events, a)?;
@@ -135,6 +136,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     crate::session::stamp::observe(ctx, cfg, r, &sessions)?;
     let events = working(&ctx.state)?;
     links(ctx, cfg, &view, &events)?;
+    let events = pause::run(ctx, cfg, r, out, events, agents.as_mut())?;
     for root in crate::roots::local(ctx, cfg) {
         let s = root.to_string_lossy();
         let was = |e: &&Event| e.str("root") == Some(&s) && matches!(e.kind.as_str(), "root-hung" | "root-answers");
@@ -223,7 +225,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
                 continue;
             }
             let agent = match sessions.seen(lane) {
-                crate::session::Seen::Here(a) if a.running() => Some(a),
+                crate::session::Seen::Here(a) if a.running() && health != Health::Closed => Some(a),
                 _ => None,
             };
             let status = agent.and_then(Session::status);
@@ -478,15 +480,8 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     let subs = crate::webpush::load(&ctx.state).len();
     if subs > 0 && cfg.webpush_sub().is_none() {
         let why = format!("{subs} device(s) subscribed, but no type = \"webpush\" notifier: alerts are off");
-        fire(
-            ctx,
-            cfg,
-            out,
-            &events,
-            ("drover", None),
-            "alerts-off",
-            json!({"key": subs, "reason": why}),
-        )?;
+        let d = json!({"key": subs, "reason": why});
+        fire(ctx, cfg, out, &events, ("drover", None), "alerts-off", d)?;
     }
     if let Some(Ok((b, low))) = crate::usage::deepseek(ctx, cfg, r) {
         let last = events
@@ -1600,9 +1595,9 @@ fn spawned<'a>(events: &'a [Event], agent: &str, host: Option<&str>) -> Result<&
         e.kind == "spawn" && e.str("agent") == Some(agent) && host.is_none_or(|h| e.str("host") == Some(h))
     });
     let killed = |e: &Event, sp: &Event| {
-        matches!(e.kind.as_str(), "lane-killed" | "stale-pane-killed")
+        matches!(e.kind.as_str(), "lane-killed" | "stale-pane-killed" | "pause-killed")
             && e.str("agent") == Some(agent)
-            && (e.kind == "lane-killed" || e.str("pane") == sp.str("pane"))
+            && (e.kind != "stale-pane-killed" || e.str("pane") == sp.str("pane"))
     };
     let t = i.and_then(|i| events.get(i..)).unwrap_or_default();
     match t.first().filter(|sp| !t.iter().any(|e| killed(e, sp))) {
@@ -1650,9 +1645,7 @@ fn kill_as(
     let stale = !last_spawn(&events, agent).is_some_and(|l| std::ptr::eq(l, e));
     let role = e.str("role").unwrap_or_default();
     let st = e.issue.and_then(|n| fold(&events).remove(&(e.fleet.clone(), n)));
-    let wt = e.str("worktree").filter(|w| Path::new(w).exists());
-    let (dirty, ahead) = wt.map_or(Ok((0, 0)), |w| pending(r, w))?;
-    let wip = (dirty + ahead > 0 && !scratch_only(cfg, e)).then(|| wip_branch(ctx, r, agent));
+    let (dirty, ahead, wip) = pause::planned_wip(ctx, cfg, r, e, agent)?;
     let pr = e.issue.zip(cfg.fleet.get(&e.fleet)).and_then(|(n, f)| {
         let b = crate::gate::branch_of(st.as_ref(), n);
         gh::pr(ctx, r, f, (&e.fleet, n), &b, ctx.now).ok()
@@ -1673,17 +1666,7 @@ fn kill_as(
     if !yes {
         return Ok(writeln!(out, "dry run: nothing changed; pass --yes to kill")?);
     }
-    let wip = match wip {
-        Some(w) => {
-            let (w, skip) = save_on(ctx, (cfg, &e.fleet), r, (agent, wt.unwrap_or_default()), &w, "kill")?;
-            let _ = skip.is_empty()
-                || writeln!(out, "skipped (build output or over the size caps): {}", skip.join(", ")).is_ok();
-            Some(w)
-        }
-        None => None,
-    };
-    close_gone(ctx, r, agent, e.str("pane").unwrap_or_default())?;
-    host::reap_built(r, &crate::hosts::build_dirs(e));
+    let wip = pause::snapshot_and_close((ctx, cfg, r), out, (e, agent), wip.as_deref(), "kill")?;
     let d = json!({"agent": agent, "role": role, "pane": e.str("pane"), "host": e.str("host"), "wip": wip, "why": why});
     let kind = why.map_or(if stale { "stale-pane-killed" } else { "lane-killed" }, |_| {
         "lane-closed"

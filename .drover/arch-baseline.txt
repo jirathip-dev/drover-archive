@@ -2,8 +2,8 @@ crates/api/src/serve.rs 2487
 crates/api/src/serve.rs:cards 204
 crates/api/src/serve.rs:queue_tab 237
 crates/api/src/serve/v1.rs:api 188
-crates/core/src/check.rs 2079
-crates/core/src/check.rs:check 413
+crates/core/src/check.rs 2062
+crates/core/src/check.rs:check 407
 crates/core/src/check.rs:clean_all 224
 crates/core/src/cli.rs:dispatch 727
 crates/core/src/doctor.rs:checks 207

@@ -19,6 +19,7 @@ pub const CHORES: [(&str, &[&str]); 9] = [
             "idle_reap_minutes",
             "done_close_minutes",
             "idle_merged_minutes",
+            "pause_kill_minutes",
         ],
     ),
     ("clean", &[]),

@@ -56,7 +56,7 @@ fn lanes(acc: &mut Acc, ev: &[&Event]) {
         .filter_map(|e| Some((e.str("agent")?, e.str("role")?)))
         .collect();
     let mut stamps: BTreeMap<(&str, &str), Vec<&Event>> = BTreeMap::new();
-    let ends = ["lane-state", "spawn", "lane-closed", "lane-killed"];
+    let ends = ["lane-state", "spawn", "lane-closed", "lane-killed", "pause-killed"];
     for e in ev.iter().filter(|e| ends.contains(&e.kind.as_str())) {
         let Some(agent) = e.str("agent") else { continue };
         stamps.entry((e.fleet.as_str(), agent)).or_default().push(e);

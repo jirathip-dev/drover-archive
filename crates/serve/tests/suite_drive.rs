@@ -35,6 +35,8 @@ mod never_started;
 mod offline_tick;
 #[path = "pass_profile.rs"]
 mod pass_profile;
+#[path = "pause_kill.rs"]
+mod pause_kill;
 #[path = "pending_actions.rs"]
 mod pending_actions;
 #[path = "respawn_loop.rs"]

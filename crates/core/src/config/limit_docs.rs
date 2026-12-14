@@ -513,4 +513,8 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "release_wait_secs",
         "a `drover release` subcommand with `--wait` polls this many seconds for the bump PR to land, promote and tag before timing out",
     ),
+    (
+        "pause_kill_minutes",
+        "live lane panes on a paused fleet have dirty or unpushed work snapshotted to `wip/` and their panes closed after this long, keeping worktrees and issue state for `drover resume` (0 = off)",
+    ),
 ];

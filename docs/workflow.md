@@ -103,6 +103,7 @@ flowchart TD
     h0 -.- k_idle_reap_minutes(["idle_reap_minutes = 10"])
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
     h0 -.- k_idle_merged_minutes(["idle_merged_minutes = 15"])
+    h0 -.- k_pause_kill_minutes(["pause_kill_minutes = 15"])
     h2 -.- k_disk_walk_minutes(["disk_walk_minutes = 30"])
     h5 -.- k_pipeline_cache_gb(["pipeline_cache_gb = 20.0"])
     h5 -.- k_pipeline_cache_idle_days(["pipeline_cache_idle_days = 7"])

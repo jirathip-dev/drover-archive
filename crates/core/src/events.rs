@@ -568,11 +568,12 @@ pub fn last_spawn<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     }
 }
 
-const LANE: [&str; 14] = [
+const LANE: [&str; 15] = [
     "spawn",
     "spawn-started",
     "spawn-adopted",
     "lane-killed",
+    "pause-killed",
     "lane-closed",
     "lane-dead",
     "stale-pane-killed",
