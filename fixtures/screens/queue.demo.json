@@ -37,12 +37,15 @@
           "value": "acme-web"
         },
         {
-          "label": "acme-ios 0",
-          "value": "acme-ios"
-        },
-        {
           "label": "docs 4",
           "value": "docs"
+        },
+        {
+          "label": "paused 1",
+          "value": "paused",
+          "values": {
+            "sheet": "/screens/fleets"
+          }
         }
       ],
       "selected": [

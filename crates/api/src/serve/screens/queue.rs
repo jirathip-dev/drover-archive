@@ -3,7 +3,7 @@ use super::parts::{chip, chips, chips_block, list, tile, Q};
 use super::Reply;
 use crate::api::Lane;
 use crate::events::Json;
-use crate::serve::kit::{sheet, text, Kind};
+use crate::serve::kit::{fields, sheet, text, Kind};
 use crate::serve::{form, working, BTreeMap, Config, Ctx, Event, QueueCard, QueueRow, Result, Server};
 use anyhow::Context;
 use blocks as k;
@@ -282,16 +282,31 @@ impl Server<'_> {
 
     fn queue_screen(&self, ctx: &Ctx, q: &Q) -> k::Block {
         let (tab, ev) = (self.queue_tab(ctx), working(&ctx.state).unwrap_or_default());
-        let lanes = Config::kept(ctx).map_or(vec![], |cfg| self.lane_list(ctx, &cfg, &ev, &ev.states));
-        let late = Config::kept(ctx).ok().and_then(|c| crate::timer::unfinished(ctx, &c));
+        let cfg = Config::kept(ctx).ok();
+        let lanes = cfg
+            .as_ref()
+            .map_or(vec![], |cfg| self.lane_list(ctx, cfg, &ev, &ev.states));
+        let late = cfg.as_ref().and_then(|c| crate::timer::unfinished(ctx, c));
+        let paused = |c: &QueueCard| {
+            cfg.as_ref()
+                .and_then(|g| g.fleet.get(&c.name))
+                .is_some_and(|f| f.paused)
+        };
+        let (off, active): (Vec<&QueueCard>, Vec<&QueueCard>) = tab.fleets.iter().partition(|c| paused(c));
         let sel = q
             .get("repo")
             .filter(|r| tab.fleets.iter().any(|f| &f.name == *r))
             .map(String::as_str);
-        let all: usize = tab.fleets.iter().map(|c| c.rows.len()).sum();
+        let all: usize = active.iter().map(|c| c.rows.len()).sum();
         let mut opts = vec![chip("all", format!("all {all}"))];
         let dot = |c: &QueueCard| format!("{} {}{}", c.name, c.rows.len(), if c.need > 0 { " ●" } else { "" });
-        opts.extend(tab.fleets.iter().map(|f| chip(&f.name, dot(f))));
+        opts.extend(active.iter().map(|f| chip(&f.name, dot(f))));
+        if !off.is_empty() {
+            opts.push(k::ChoiceOption {
+                values: Some(fields([("sheet", "/screens/fleets".into())])),
+                ..chip("paused", format!("paused {}", off.len()))
+            });
+        }
         let mut shown: Vec<&QueueCard> = tab.fleets.iter().filter(|f| sel.is_none_or(|s| f.name == s)).collect();
         shown.sort_by_key(|c| c.need == 0);
         let repos = chips("repo", opts)
@@ -301,7 +316,7 @@ impl Server<'_> {
         let mut blocks = vec![
             chips_block(repos),
             stats(ctx, &ev, &ev.states, sel, &lanes),
-            counts(&shown),
+            counts(&shown.iter().copied().filter(|c| !paused(c)).collect::<Vec<_>>()),
         ];
         if let Some(e) = &tab.error {
             blocks.push(text("error", e.as_str()));

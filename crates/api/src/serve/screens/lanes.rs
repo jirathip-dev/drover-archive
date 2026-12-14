@@ -21,6 +21,7 @@ pub(super) const AREA: Area = Area {
 fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     Some(Built::Block(match r.path {
         "/screens/lanes" => lanes_screen(&s.lanes_tab(ctx, r.paired)),
+        "/screens/paused" => paused_sheet(&Config::kept(ctx).ok()?, &s.lanes_tab(ctx, r.paired)),
         p if r.paired && p.starts_with("/screens/lanes/") => s.lane_sheet(ctx, &p[15..], r.q)?,
         _ => return None,
     }))
@@ -117,10 +118,50 @@ fn lane_row(fleet: &str, l: &LaneRow) -> k::Block {
 
 const LIVE_ONLY: &str = "Live agents only: an issue past review, waiting on CI or a merge, shows on the Board.";
 
+const PAUSED: &str = "paused";
+
+fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+fn paused_counts(t: &LanesTab) -> Vec<(&str, usize)> {
+    let sec = t.sections.iter().find(|s| s.name == PAUSED);
+    sec.map_or(vec![], |s| {
+        s.repos.iter().map(|r| (r.name.as_str(), r.lanes.len())).collect()
+    })
+}
+
+fn paused_row(t: &LanesTab) -> Option<k::Block> {
+    let counts = paused_counts(t);
+    let n: usize = counts.iter().map(|c| c.1).sum();
+    let title = format!("{PAUSED}: {} in {}", plural(n, "issue"), plural(counts.len(), "fleet"));
+    let row = titled("lanes-paused", title).tap(sheet("/screens/paused")).block();
+    (n > 0).then(|| rows_list("lanes-paused-list", vec![row]))
+}
+
+fn paused_sheet(cfg: &Config, t: &LanesTab) -> k::Block {
+    let counts = paused_counts(t);
+    let rows: Vec<k::Block> = (cfg.fleet.iter().filter(|f| f.1.paused))
+        .map(|(f, _)| {
+            let n = counts.iter().find(|c| c.0 == f).map_or(0, |c| c.1);
+            let values = fields([("fleet", f.as_str().into()), ("on", false.into())]);
+            let resume = button(format!("resume-{f}"), "Resume", "pause", values).block();
+            k::Card::new()
+                .id(format!("paused-{f}"))
+                .title(f.as_str())
+                .subtitle(plain(plural(n, "issue")))
+                .blocks(vec![resume])
+                .block()
+        })
+        .collect();
+    k::Modal::new("Paused fleets", rows).id("paused").cancel("Done").block()
+}
+
 fn lanes_screen(t: &LanesTab) -> k::Block {
     let mut blocks: Vec<k::Block> = t
         .sections
         .iter()
+        .filter(|sec| sec.name != PAUSED)
         .map(|sec| {
             let rows: Vec<k::Block> = sec
                 .repos
@@ -135,6 +176,7 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
             )
         })
         .collect();
+    blocks.extend(paused_row(t));
     blocks.insert(0, text("live-only", LIVE_ONLY));
     if let Some(e) = t.error.as_deref().or(t.failed.then_some("the lane list failed")) {
         blocks.insert(0, text("error", e));

@@ -451,7 +451,7 @@ const IDLE: usize = 6;
 /// The states the busy count counts.
 pub const BUSY: [&str; 2] = ["working", "running"];
 
-/// What a lane's issue is doing: the Board's and Desk's sections, in their order.
+/// What a lane's issue is doing: the Board's and Desk's sections, in their order (`Paused`, a paused fleet's, folds into one row).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Doing {
     Working,
@@ -461,6 +461,7 @@ pub enum Doing {
     Owner,
     Stuck,
     IdlePane,
+    Paused,
 }
 
 impl Doing {
@@ -474,6 +475,7 @@ impl Doing {
             Doing::Owner => "owner",
             Doing::Stuck => "stuck",
             Doing::IdlePane => "idle pane",
+            Doing::Paused => "paused",
         }
     }
     /// Page tone: working green, owner and stuck red, gates and drive next amber, the rest dim.
@@ -482,7 +484,7 @@ impl Doing {
             Doing::Working => "g",
             Doing::Owner | Doing::Stuck => "r",
             Doing::Gates | Doing::DriveNext => "a",
-            Doing::Held | Doing::IdlePane => "m",
+            Doing::Held | Doing::IdlePane | Doing::Paused => "m",
         }
     }
 }
@@ -529,7 +531,7 @@ fn doing_of(
         return pane.then_some(Doing::IdlePane);
     };
     if fc.paused {
-        return Some(if pane { Doing::IdlePane } else { Doing::Held });
+        return Some(Doing::Paused);
     }
     let w = (waits.iter_mut()).find(|w| w.lane == l.name && w.fleet == s.fleet && w.issue == s.issue);
     if s.state == "needs-human" || l.state == LaneState::Owner || w.as_ref().is_some_and(|w| w.who == "owner") {

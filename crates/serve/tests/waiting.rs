@@ -991,3 +991,77 @@ fn a_ci_wait_on_a_running_check_is_driven_never_stuck() {
     assert!(line.contains("pushed, waiting CI at the head"), "{out}");
     assert!(!line.contains("nothing drives this"), "{out}");
 }
+
+fn add_paused_pinto(c: &drover::Ctx) {
+    let pinto = "\n[fleet.pinto]\nrepo = \"o/pinto\"\nlocal = \"/p/pinto\"\nintegration = \"staging\"\npaused = true\n";
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, format!("{cfg}{pinto}")).unwrap();
+}
+
+fn get_json(s: &Server, p: &str) -> serde_json::Value {
+    let res = String::from_utf8_lossy(&s.respond(&format!("GET {p} HTTP/1.1\r\nHost: \r\n\r\n"), NOW)).into_owned();
+    serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+}
+
+#[test]
+fn a_paused_fleets_lanes_leave_every_group_for_one_paused_row_that_opens_resume() {
+    let (c, r) = fixture("lane-groups-paused");
+    add_paused_pinto(&c);
+    let t = NOW - 1500;
+    spawn(&c, t, 50, "impl", "sendmeter-impl-50");
+    ev(
+        &c,
+        t + 40,
+        Some(50),
+        "turn-end",
+        json!({"state": "waiting", "role": "impl", "on": "#7", "why": "needs #7"}),
+    );
+    for n in [3, 4] {
+        let agent = format!("pinto-impl-{n}");
+        let d =
+            json!({"role": "impl", "agent": agent, "pane": format!("w1:{agent}"), "worktree": format!("/wt/{agent}")});
+        append(&c.state, &Event::new(t, "pinto", Some(n), "spawn", d)).unwrap();
+    }
+    run(&c, &r, &["waiting"]);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    for n in ["sendmeter-impl-50", "pinto-impl-4"] {
+        sh.lane(n, "idle", "/x");
+    }
+    let r = sh.on(&r);
+    let get = |p: &str| get_json(&Server::new(&c, &r, None), p);
+    let screen = get("/screens/lanes");
+    for lane in ["pinto-impl-3", "pinto-impl-4"] {
+        assert!(by_id(&screen, &format!("l-{lane}")).is_none(), "{lane}: {screen}");
+    }
+    let held = by_id(&screen, "lanes-held").unwrap_or_else(|| panic!("{screen}"));
+    assert_eq!(held["header"], "held (1)", "{screen}");
+    assert!(by_id(held, "l-sendmeter-impl-50").is_some(), "{screen}");
+    let blocks = screen["blocks"].as_array().unwrap();
+    assert_eq!(
+        blocks.last().unwrap()["id"],
+        "lanes-paused-list",
+        "after every group: {screen}"
+    );
+    let row = by_id(&screen, "lanes-paused").unwrap();
+    assert_eq!(row["title"], "paused: 2 issues in 1 fleet", "{row}");
+    assert_eq!(row["tap"], json!({"sheet": "/screens/paused"}));
+
+    let sheet = get(row["tap"]["sheet"].as_str().unwrap());
+    assert_eq!(sheet["type"], "sheet", "{sheet}");
+    let card = by_id(&sheet, "paused-pinto").unwrap_or_else(|| panic!("{sheet}"));
+    assert_eq!(card["subtitle"], "2 issues", "{card}");
+    let resume = by_id(card, "resume-pinto").unwrap();
+    assert_eq!(
+        (&resume["action"], &resume["values"]),
+        (&json!("pause"), &json!({"fleet": "pinto", "on": false}))
+    );
+
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, cfg.replace("paused = true\n", "")).unwrap();
+    let group = api_groups(&serde_json::from_str(&api(&Server::new(&c, &r, None), "", "", NOW, "lanes")).unwrap());
+    for lane in ["pinto-impl-3", "pinto-impl-4"] {
+        assert!(group.get(lane).is_some_and(|g| g != "paused"), "{lane}: {group:?}");
+    }
+    assert!(by_id(&get("/screens/lanes"), "lanes-paused").is_none());
+}

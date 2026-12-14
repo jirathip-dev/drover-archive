@@ -47,6 +47,13 @@
     {
      "value": "drover",
      "label": "drover 4"
+    },
+    {
+     "value": "paused",
+     "label": "paused 1",
+     "values": {
+      "sheet": "/screens/fleets"
+     }
     }
    ]
   },

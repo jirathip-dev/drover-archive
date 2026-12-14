@@ -187,6 +187,8 @@ export const R: Record<string, (b: Blk, c: Ctx) => HTMLElement | null> = {
       const x = btn(o.label, sel.includes(o.value) ? 'on' : '');
       x.setAttribute('aria-pressed', String(sel.includes(o.value)));
       x.onclick = () => {
+        const to = obj(o.values).sheet;
+        if (typeof to === 'string') return c.tap({ sheet: to });
         const next = !b.multi || o.value === 'all' ? [o.value] : sel.includes(o.value) ? sel.filter(v => v !== o.value) : [...sel.filter(v => v !== 'all'), o.value];
         c.act({ action: b.action, block: b.id, values: { [String(b.name)]: next.length ? next : ['all'] } }, x);
       };

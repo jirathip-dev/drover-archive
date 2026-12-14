@@ -144,8 +144,16 @@ fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
     go(v, id).unwrap_or_else(|| panic!("no block {id} in {v}"))
 }
 
+fn paused_fleet(c: &drover::Ctx) {
+    let pinto = "\n[fleet.pinto]\nrepo = \"o/pinto\"\nlocal = \"/p/pinto\"\nintegration = \"staging\"\npaused = true\n";
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, format!("{cfg}{pinto}")).unwrap();
+}
+
 fn recorded_get(paths: &[&str]) -> Vec<Value> {
     let (c, r) = recorded("screens-get");
+    paused_fleet(&c);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "pinto", "add", "30", "31"]).0, 0);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let get = |p: &str| {
         let (status, v) = req(&s, T, "GET", p, "", "");
@@ -196,7 +204,10 @@ fn the_queue_stats_and_filters_are_the_fixture_from_recorded_state() {
     assert_eq!(find(q, "stats")["items"][0]["value"], "1");
     assert_eq!(find(q, "stats")["items"][0]["spark"], json!([0, 0, 0, 0, 0, 0, 1]));
     let flight = json!({"label": "in flight", "value": "1/8"});
-    assert_eq!(find(q, "stats")["items"][6], flight);
+    assert_eq!(
+        find(q, "stats")["items"][6],
+        json!({"label": "in flight", "value": "1/16"})
+    );
     assert_eq!(find(one, "stats")["items"][6], flight);
     let labels: Vec<&Value> = find(q, "repo")["options"]
         .as_array()
@@ -204,7 +215,9 @@ fn the_queue_stats_and_filters_are_the_fixture_from_recorded_state() {
         .iter()
         .map(|o| &o["label"])
         .collect();
-    assert_eq!(labels, [&json!("all 4"), &json!("sendmeter 4 ●")]);
+    assert_eq!(labels, [&json!("all 4"), &json!("sendmeter 4 ●"), &json!("paused 1")]);
+    let paused = &find(q, "repo")["options"][2];
+    assert_eq!(paused["values"], json!({"sheet": "/screens/fleets"}), "{paused}");
     let counts: Vec<String> = (find(q, "counts")["items"].as_array().unwrap().iter())
         .map(|i| format!("{} {}", i["label"].as_str().unwrap(), i["value"].as_str().unwrap()))
         .collect();
@@ -395,6 +408,9 @@ fn a_queue_row_is_one_short_title_line_without_the_pr_title() {
 #[test]
 fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
     let (c, r) = recorded("screens-lanes");
+    paused_fleet(&c);
+    let d = json!({"role": "impl", "agent": "pinto-impl-3", "harness": "claude"});
+    append(&c.state, &Event::new(T - 2_000, "pinto", Some(3), "spawn", d)).unwrap();
     r.1.lane("sendmeter-impl-5", "blocked", "/x");
     r.1.set("sendmeter-impl-12", |t| {
         t["events"] = json!([{"seq": 1, "event": "turn", "prompt": "fix the test"}]);
@@ -414,6 +430,7 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
     assert_eq!(row["tap"], json!({"sheet": "/screens/lanes/sendmeter-impl-12"}));
     assert_eq!(find(&v, "lanes-working")["header"], "working (1)");
     assert_eq!(find(&v, "lanes-owner")["header"], "owner (1)");
+    assert_eq!(find(&v, "lanes-paused")["title"], "paused: 1 issue in 1 fleet");
 
     let sheet = "/screens/lanes/sendmeter-impl-12";
     assert_eq!(

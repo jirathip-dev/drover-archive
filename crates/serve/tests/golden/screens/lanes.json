@@ -34,6 +34,20 @@
       "header": "working (1)",
       "id": "lanes-working",
       "type": "section"
+    },
+    {
+      "id": "lanes-paused-list",
+      "rows": [
+        {
+          "id": "lanes-paused",
+          "tap": {
+            "sheet": "/screens/paused"
+          },
+          "title": "paused: 1 issue in 1 fleet",
+          "type": "row"
+        }
+      ],
+      "type": "list"
     }
   ],
   "id": "lanes",
