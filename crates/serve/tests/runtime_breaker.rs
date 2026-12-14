@@ -222,3 +222,69 @@ fn a_canary_it_cannot_clear_says_so_and_not_canary_failed() {
     assert!(!out.contains("canary failed"), "{out}");
     assert!(sh.all("run").is_empty(), "no canary runs on a taken name: {out}");
 }
+
+fn slots_busy(c: &drover::Ctx) {
+    let l = drover::db::take(&c.state, "admit-local.lock", 0, u64::MAX / 2, "", &|_| false).unwrap();
+    assert!(drover::db::renew(
+        &c.state,
+        &l,
+        &drover::db::Lease { pid: 0, ..l.clone() }
+    ));
+}
+
+#[test]
+fn a_respawn_refused_after_runtime_cleared_is_retried_next_pass_and_its_row_drops_the_hold() {
+    let cfg = CONFIG.replace("max_parallel_spawns = 0", "max_parallel_spawns = 2");
+    let c = ctx(&tmpdir("breaker-cleared"), &cfg);
+    let t0 = 1_000_000;
+    let wt = c.worktrees.join("sendmeter/issue-1");
+    std::fs::create_dir_all(&wt).unwrap();
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-1", "pane": "sendmeter-impl-1", "workspace": "",
+        "runtime": "shed", "worktree": wt, "branch": "issue-1", "confirmed": true});
+    ev(&c, t0, Some(1), "spawn", d);
+    let refused = "REFUSED RUNTIME_DOWN: runtime down on local since 13:46 UTC";
+    let d = json!({"step": "respawn", "cmd": "drover spawn sendmeter 1 impl --supersede", "result": refused, "code": "RUNTIME_DOWN"});
+    ev(&c, t0 + 5, Some(1), "driven", d);
+    open_breaker(&c, t0 + 10);
+    ev(&c, t0 + 20, Some(1), "runtime-cleared", json!({"host": "local"}));
+    ev(
+        &c,
+        t0 + 20,
+        None,
+        "runtime-up",
+        json!({"host": "local", "down_since": t0 + 10}),
+    );
+    let _sh = FakeShed::attached(&c);
+    let late = at(&c, t0 + START + 30);
+    let r = fake();
+    let (code, w) = run(&late, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{w}");
+    assert!(!w.contains("RUNTIME_DOWN"), "runtime-cleared drops the hold: {w}");
+    let kick = "sh -c nohup '/opt/drover/bin/drover' kick sendmeter 1";
+    let out = drive(&late, &r);
+    assert_eq!(r.count(kick), 1, "{out}");
+    drover::db::release(&c.state, "spawn-sendmeter-1.pending", None);
+    slots_busy(&c);
+    let (code, out) = run(&late, &fake(), &["kick", "sendmeter", "1", "--why", "drive", "--now"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("REFUSED SPAWN_PENDING"),
+        "the kicked respawn is refused before a lane starts: {out}"
+    );
+    assert!(
+        kinds(&c, "respawn").is_empty(),
+        "a refused respawn is no respawn: {out}"
+    );
+    drover::db::release(&c.state, "admit-local.lock", None);
+    let next = at(&c, t0 + START + 90);
+    let (code, w) = run(&next, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{w}");
+    assert!(!w.contains("respawned"), "{w}");
+    let r = fake();
+    let out = drive(&next, &r);
+    assert_eq!(
+        r.count(kick),
+        1,
+        "the next pass tries the spawn again, no 30-min wait: {out}"
+    );
+}

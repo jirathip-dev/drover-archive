@@ -1346,7 +1346,7 @@ fn pass(
                     (&args, &hash, c),
                 )?;
             }
-            if let Some((why, _)) = gone.filter(|_| code.is_none()) {
+            if let Some((why, _)) = gone.filter(|_| code.is_none() && !only_kicked(fleet, s.issue)) {
                 let on = crate::breaker::blame(&events, &w.lane);
                 let d = json!({"role": args.get(3), "agent": w.lane, "why": why, "failed_on": on});
                 append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "respawn", d))?;
@@ -1846,6 +1846,12 @@ fn paced(cfg: &Config, fleet: &str) -> Option<String> {
     let ran = |a: &Value| a["step"] == "respawn" && a["code"].is_null();
     let n = ACTS.with_borrow(|m| m.get(fleet).map_or(0, |v| v.iter().filter(|a| ran(a)).count()));
     (n >= max).then(|| format!("{n} respawns this pass (respawn_per_pass {max}); the rest wait their turn"))
+}
+
+pub(super) fn only_kicked(fleet: &str, n: u64) -> bool {
+    ACTS.with_borrow(|m| {
+        (m.get(fleet).and_then(|a| a.last())).is_some_and(|a| a["issue"] == n && a["outcome"] == "pending")
+    })
 }
 
 type At<'a> = (&'a str, Option<u64>, &'a str);

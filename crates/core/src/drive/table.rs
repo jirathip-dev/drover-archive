@@ -79,7 +79,11 @@ impl Effects for Fx<'_> {
             super::CAUSE.set(Some(self.say.into()));
         }
         let code = super::act(self.ctx, self.cfg, self.r, self.out, self.events, at, args)?;
-        if let Some(lane) = s.lane.as_deref().filter(|_| respawn && code.is_none()) {
+        if let Some(lane) = s
+            .lane
+            .as_deref()
+            .filter(|_| respawn && code.is_none() && !super::only_kicked(&s.fleet, s.issue))
+        {
             let on = crate::breaker::blame(self.events, lane);
             let why = if nudged(self.events, s, lane) {
                 crate::stall::LADDER_RESPAWN

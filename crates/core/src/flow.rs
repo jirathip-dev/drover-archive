@@ -152,7 +152,11 @@ fn refused(events: &[crate::events::Event], w: &crate::waiting::Waiting, a: tabl
         Action::Update => &["conflict"],
         _ => return None,
     };
-    let mine = |e: &&crate::events::Event| e.is("driven", &w.fleet, w.issue) || e.is("spawn", &w.fleet, w.issue);
+    let mine = |e: &&crate::events::Event| {
+        ["driven", "spawn", "runtime-cleared"]
+            .iter()
+            .any(|k| e.is(k, &w.fleet, w.issue))
+    };
     let slot = ["SPAWN_PENDING", "SPAWN_BACKOFF", "EXIT", "ERROR"];
     let e = (events.iter().filter(mine)).rfind(|e| !e.str("code").is_some_and(|c| slot.contains(&c)))?;
     let code = e
