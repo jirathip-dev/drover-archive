@@ -186,7 +186,7 @@ fn owner_card(
     )
 }
 
-/// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries (an orchestrator's once per row and episode), [park] parks, [one more round] extends. Whether it applied.
+/// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries (an orchestrator's once per row and episode) and takes a needs-human issue back out, [park] parks, [one more round] extends. Whether it applied.
 pub fn settle(
     pass: &Pass,
     cfg: &Config,
@@ -199,7 +199,13 @@ pub fn settle(
     let ctx = pass.ctx();
     match choice {
         "retry" if orchestrator && ep.answered.contains(row) => Ok(false),
-        "retry" => log(pass, s, "row-retry", json!({"row": row, "by": by})).map(|()| true),
+        "retry" => {
+            log(pass, s, "row-retry", json!({"row": row, "by": by}))?;
+            if s.state == "needs-human" {
+                crate::gate::extend_ask(ctx, cfg, r, out, (&s.fleet, s.issue), (true, by))?;
+            }
+            Ok(true)
+        }
         "park" if !orchestrator => {
             crate::gate::park(ctx, cfg, r, out, (&s.fleet, s.issue), by, Some(row)).map(|()| true)
         }

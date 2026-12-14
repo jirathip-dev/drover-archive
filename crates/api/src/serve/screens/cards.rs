@@ -369,8 +369,12 @@ pub(in crate::serve) fn pending(events: &[Event], s: &crate::events::IssueState)
             let nh = crate::events::of_issue(events, &s.fleet, s.issue)
                 .into_iter()
                 .rfind(|e| e.kind == "needs-human");
-            nh.is_none_or(|e| crate::thread::route::nh_at_owner(events, e))
-                .then_some(false)
+            let asked = nh.and_then(|e| e.str("ask")).is_some_and(|id| {
+                crate::events::open_asks(events)
+                    .into_iter()
+                    .any(|a| a.fleet == s.fleet && a.str("id") == Some(id) && asked_here(events, a))
+            });
+            (!asked && nh.is_none_or(|e| crate::thread::route::nh_at_owner(events, e))).then_some(false)
         }
         _ => None,
     }

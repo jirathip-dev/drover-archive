@@ -1586,9 +1586,10 @@ impl IssueState {
         }
     }
 
-    /// A needs-human card's main action: [start lane] when no build lane ever spawned and no round was reviewed.
+    /// A needs-human card's main action: [start lane] when no build, design or architect lane ever spawned and no round was reviewed.
     pub fn card(&self) -> &'static str {
-        if self.build.is_none() && self.verdicts.is_empty() {
+        let staged = STAGES.iter().any(|r| self.lanes.contains_key(*r));
+        if self.build.is_none() && !staged && self.verdicts.is_empty() {
             "start lane"
         } else {
             "one more round"

@@ -147,3 +147,22 @@ fn waiting_names_the_card_or_the_load_never_a_question_mark() {
     let (code, out) = run(&ext, &calm, &["drive"]);
     assert!(code == 0 && started("sendmeter-impl-12"), "{out}");
 }
+
+#[test]
+fn a_design_issue_whose_design_lane_ran_offers_one_more_round_not_start_lane() {
+    let c = ctx(&tmpdir("design-ran-card"), CONFIG);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
+    let d =
+        json!({"role": "design", "agent": "sendmeter-design-12", "pane": "sendmeter-design-12", "branch": "issue-12"});
+    ev(&c, 10, "spawn", d);
+    ev(
+        &c,
+        11,
+        "needs-human",
+        json!({"code": "LANE_ENDS", "reason": "design lane keeps ending"}),
+    );
+    let st = drover::events::fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)].clone();
+    assert_eq!((st.state.as_str(), st.card()), ("needs-human", "one more round"));
+    let k = card(&c);
+    assert_eq!(k["fold"]["main"]["label"], "one more round", "{k}");
+}

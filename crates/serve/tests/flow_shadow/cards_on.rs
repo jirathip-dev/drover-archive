@@ -249,3 +249,58 @@ fn a_blocked_turn_under_on_is_todays_lane_blocked_card_heard_by_the_thread_first
     assert_eq!(card[0].str("code"), Some("LANE_BLOCKED"));
     assert_eq!(kinds(&c, "needs-decision").len(), 1);
 }
+
+fn escalated(name: &str) -> (drover::Ctx, FakeShed, Event) {
+    let (mut c, sh) = threaded(name);
+    ev(
+        &c,
+        11,
+        "needs-human",
+        json!({"code": "LANE_BLOCKED", "reason": "lane blocked"}),
+    );
+    let r = fake();
+    drive(&c, &r);
+    c.now += drover::config::Limits::default().escalate_minutes * 60 + 1;
+    drive(&c, &r);
+    drive(&c, &r);
+    assert_eq!(cards(&c).len(), 1, "escalated to the owner");
+    let ask = kinds(&c, "needs-decision").pop().unwrap();
+    (c, sh, ask)
+}
+
+fn body(s: &drover_serve::Server, c: &drover::Ctx, path: &str) -> serde_json::Value {
+    let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n"), c.now);
+    let res = String::from_utf8_lossy(&res).into_owned();
+    serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn an_owner_escalated_no_card_row_shows_one_card_and_counts_one() {
+    let (c, sh, ask) = escalated("cards-on-one-card");
+    let f = fake();
+    let r = sh.on(&f);
+    let s = drover_serve::Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let needs = body(&s, &c, "/api/v1/needs");
+    let (asks, issues) = (needs["asks"].as_array().unwrap(), needs["issues"].as_array().unwrap());
+    assert_eq!(asks.len() + issues.len(), 1, "{needs}");
+    let cards = body(&s, &c, "/screens/cards");
+    let mine: Vec<&serde_json::Value> = (cards.as_array().unwrap().iter())
+        .filter(|k| k["id"] == "nhc-sendmeter-12" || k["id"] == format!("ask-{}", ask.str("id").unwrap()))
+        .collect();
+    assert_eq!(mine.len(), 1, "{cards}");
+    let queue = body(&s, &c, "/screens/queue");
+    assert_eq!(queue["badge"], 1, "{queue}");
+}
+
+#[test]
+fn retry_on_an_owner_escalated_no_card_row_leaves_needs_human() {
+    let (c, _sh, ask) = escalated("cards-on-retry");
+    let id = ask.str("id").unwrap();
+    let a = run(&c, &Fake::default(), &["answer", "sendmeter", id, "retry"]);
+    assert_eq!(a.0, 0, "{}", a.1);
+    drive(&c, &fake());
+    let st = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
+    assert_eq!(st.state, "queued", "{st:?}");
+    let q = run(&c, &Fake::default(), &["queue", "sendmeter", "ls"]);
+    assert!(q.1.contains("12"), "{}", q.1);
+}
