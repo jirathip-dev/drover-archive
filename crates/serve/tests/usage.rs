@@ -56,7 +56,7 @@ fn secret_in_config_is_refused() {
         );
     }
     let legit = format!(
-        "{CONFIG}\nmodels = [\"deepseek-ai/DeepSeek-V3.2-Exp-instruct-20261031-preview\"]\n[providers.deepseek]\nkey_env = \"DEEPSEEK_API_KEY\"\nenv_file = \"/Users/someone/.config/claude-accounts/a1b2c3d4e5f6/tokens-for-personal-account.env\"\n"
+        "{CONFIG}\nmodels = [\"deepseek-ai/DeepSeek-V3.2-Exp-instruct-20261031-preview\"]\n[providers.deepseek]\nkey_env = \"DEEPSEEK_API_KEY\"\nenv_file = \"/Users/me/.config/claude-accounts/a1b2c3d4e5f6/tokens-for-personal-account.env\"\n"
     );
     let ok = ctx(&tmpdir("usage-nosecret"), &legit);
     let (code, out) = run(&ok, &Fake::default(), &["config", "show"]);

@@ -26,7 +26,7 @@ fn setup(name: &str) -> (std::path::PathBuf, drover::Ctx, String, String, FakeSh
 fn lsof(mine: &str, sibling: &str) -> String {
     format!(
         "p101\ncnode\nfcwd\nn{mine}/web\np102\ncChrome Helper\nfcwd\nn{mine}\n\
-         p103\ncvite\nfcwd\nn{sibling}\np104\ncnode\nfcwd\nn/Users/someone\np105\ncdrover\nfcwd\nn{mine}\n"
+         p103\ncvite\nfcwd\nn{sibling}\np104\ncnode\nfcwd\nn/Users/me\np105\ncdrover\nfcwd\nn{mine}\n"
     )
 }
 

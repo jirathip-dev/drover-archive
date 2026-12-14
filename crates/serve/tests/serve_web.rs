@@ -595,8 +595,8 @@ fn secrets_in_shown_text_are_masked() {
             "cargo test --release -p drover-serve --test serve_web",
         ),
         (
-            "/Users/jirathip/.herdr/worktrees/drover/issue-16/src",
-            "/Users/jirathip/.herdr/worktrees/drover/issue-16/src",
+            "/Users/me/.herdr/worktrees/drover/issue-16/src",
+            "/Users/me/.herdr/worktrees/drover/issue-16/src",
         ),
     ];
     for (raw, want) in secrets {

@@ -7,6 +7,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const HOSTS: &str = "\n[hosts.bazzite]\nmachine = \"me@bazzite.example\"\n";
+const US: &str = concat!("/Users/", "alice");
+const HOME: &str = concat!("/home/", "alice");
 
 fn fleets() -> String {
     let fleet = |(n, extra): (&str, &str)| {
@@ -53,15 +55,15 @@ fn bash(d: &Path, fleet: &str, cmd: &str) -> String {
 #[test]
 fn a_lanes_gh_text_with_a_home_path_is_refused_by_pattern_never_by_value() {
     let d = dir("hygiene-gh");
-    std::fs::write(d.join("body.md"), "logs in /Users/alice/proj/x.log\n").unwrap();
+    std::fs::write(d.join("body.md"), format!("logs in {US}/proj/x.log\n")).unwrap();
     for cmd in [
-        "gh issue create -R o/open --title t --body 'see /Users/alice/proj/x.log'",
-        "cd /home/alice/wt && gh pr create --title t --body-file body.md",
-        "gh pr edit 3 --body \"$(cat <<'EOF'\nat /Users/alice/proj\nEOF\n)\"",
-        "gh issue comment 3 --body=/Users/alice/proj",
-        "gh api repos/o/open/issues/3/comments -f body='/Users/alice/proj'",
+        format!("gh issue create -R o/open --title t --body 'see {US}/proj/x.log'"),
+        format!("cd {HOME}/wt && gh pr create --title t --body-file body.md"),
+        format!("gh pr edit 3 --body \"$(cat <<'EOF'\nat {US}/proj\nEOF\n)\""),
+        format!("gh issue comment 3 --body={US}/proj"),
+        format!("gh api repos/o/open/issues/3/comments -f body='{US}/proj'"),
     ] {
-        let out = bash(&d, "open", cmd);
+        let out = bash(&d, "open", &cmd);
         assert!(
             out.contains("REFUSED PUBLIC_LEAK") && out.contains("home-path"),
             "{cmd}: {out}"
@@ -71,10 +73,14 @@ fn a_lanes_gh_text_with_a_home_path_is_refused_by_pattern_never_by_value() {
     let clean = bash(
         &d,
         "open",
-        "cd /home/alice/wt && gh pr create --title t --body 'adds the meter'",
+        &format!("cd {HOME}/wt && gh pr create --title t --body 'adds the meter'"),
     );
     assert!(!clean.contains("PUBLIC_LEAK"), "{clean}");
-    let private = bash(&d, "closed", "gh issue create --title t --body 'see /Users/alice/proj'");
+    let private = bash(
+        &d,
+        "closed",
+        &format!("gh issue create --title t --body 'see {US}/proj'"),
+    );
     assert!(
         !private.contains("PUBLIC_LEAK"),
         "a private repo is not checked: {private}"
@@ -89,7 +95,7 @@ fn a_placeholder_home_passes_but_a_real_or_the_running_users_home_is_a_hit() {
         let out = gh(&d, path);
         assert!(!out.contains("PUBLIC_LEAK"), "{path}: {out}");
     }
-    let out = gh(&d, "/home/alice/project");
+    let out = gh(&d, &format!("{HOME}/project"));
     assert!(
         out.contains("REFUSED PUBLIC_LEAK") && out.contains("home-path"),
         "{out}"
@@ -276,7 +282,7 @@ fn merge_fake(base: &str, body: &str) -> Fake {
 #[test]
 fn merges_squash_message_and_closing_comment_go_through_the_check() {
     let c = merge_setup("hygiene-merge", CONFIG);
-    let r = merge_fake("staging", "## For humans\nLogs land in /home/alice/meter.\n");
+    let r = merge_fake("staging", &format!("## For humans\nLogs land in {HOME}/meter.\n"));
     let (code, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(code, 3, "{out}");
     assert!(
@@ -342,11 +348,11 @@ fn kill_refuses_a_wip_snapshot_with_a_home_path_and_pushes_nothing() {
         json!({"role": "impl", "agent": lane, "pane": lane, "worktree": wt, "branch": "issue-12", "runtime": "shed"});
     append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", sp)).unwrap();
     sh.lane(lane, "idle", &wt);
-    let diff = "diff --git a/run.sh b/run.sh\n+++ b/run.sh\n@@ -0,0 +1,2 @@\n+set -e\n+cd /Users/alice/meter\n";
+    let diff = format!("diff --git a/run.sh b/run.sh\n+++ b/run.sh\n@@ -0,0 +1,2 @@\n+set -e\n+cd {US}/meter\n");
     let r = Fake::default()
         .reply(&format!("git -C {wt} status --porcelain"), "")
         .reply(&format!("git -C {wt} rev-list --count"), "1\n")
-        .reply(&format!("git -C {wt} log -p"), diff)
+        .reply(&format!("git -C {wt} log -p"), &diff)
         .reply(&format!("git -C {wt} "), "")
         .reply("date -r", "20261031-120000\n");
     let (code, out) = run(&c, &r, &["kill", lane, "--yes"]);
@@ -376,11 +382,11 @@ fn doctor_warns_once_for_public_fleets_with_no_private_names() {
 fn scan_lists_hits_by_pattern_with_links_and_changes_nothing() {
     let c = ctx(&tmpdir("hygiene-scan"), &fleets());
     let issues = json!([{"title": "t", "body": "runs on bazzite:22", "url": "https://github.com/o/open/issues/1",
-        "comments": [{"body": "see /Users/alice/x", "url": "https://github.com/o/open/issues/1#c2"}]}]);
+        "comments": [{"body": format!("see {US}/x"), "url": "https://github.com/o/open/issues/1#c2"}]}]);
     let prs = json!([{"title": "Globex port", "body": "", "url": "https://github.com/o/open/pull/2", "comments": []}]);
     let sha = "a".repeat(40);
     let log = format!(
-        "commit {sha}\nAuthor: t\n\n    clean message\n\ndiff --git a/x b/x\n+++ b/x\n@@ -0,0 +1,2 @@\n+ok\n+/home/bob/y\n"
+        "commit {sha}\nAuthor: t\n\n    clean message\n\ndiff --git a/x b/x\n+++ b/x\n@@ -0,0 +1,2 @@\n+ok\n+{HOME}/y\n"
     );
     let r = Fake::default()
         .reply("gh issue list -R o/open", &issues.to_string())
@@ -529,6 +535,45 @@ fn check_fails_on_a_name_in_the_tree_a_commit_message_and_the_pr_body_never_prin
     );
     let (code, out) = check(&d, &[("DROVER_PRIVATE_NAMES", "Initech")], &["--base", "main~1"]);
     assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn check_fails_on_a_real_home_path_in_a_tracked_file_naming_file_line_never_the_value() {
+    let d = checkout("hygiene-check-home");
+    let repo = d.join("repo");
+    std::fs::write(repo.join("b.rs"), format!("ok /home/user/x\nlet p = \"{US}/proj\";\n")).unwrap();
+    git(&repo, &["add", "b.rs"]);
+    git(&repo, &["commit", "-qm", "fixture"]);
+    let env = [("DROVER_PRIVATE_NAMES", "Initech")];
+    let (code, out) = check(&d, &env, &[]);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            1,
+            "home-path at b.rs:2\n1 hit(s) of 1 private name(s); names are never printed\n"
+        )
+    );
+    std::fs::write(repo.join("b.rs"), "let p = format!(\"/Users/{}\", name);\n").unwrap();
+    let (code, out) = check(&d, &env, &[]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn check_passes_on_this_repos_tracked_files() {
+    let d = tmpdir("hygiene-check-head");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let o = Command::new(crate::common::drover_bin())
+        .env_remove("DROVER_LANE")
+        .env("DROVER_PRIVATE_NAMES", concat!("qz", "xv-no-such-name"))
+        .env("HOME", &d)
+        .env("FLEET_CONFIG", d.join("none.toml"))
+        .env("FLEET_STATE", d.join("state/events.jsonl"))
+        .args(["hygiene", "check"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "{out}");
 }
 
 #[test]

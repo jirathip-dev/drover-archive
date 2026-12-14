@@ -776,7 +776,7 @@ fn a_recipe_tool_the_main_host_lacks_ends_the_design_turn_blocked_before_it_star
     let r = Both(
         Fake::default()
             .reply("git -C /tmp/does-not-matter/sendmeter show", &need)
-            .reply("sh -c uname -s", "Darwin\narm64\n/Users/o\nxcode\n"),
+            .reply("sh -c uname -s", "Darwin\narm64\n/Users/me\nxcode\n"),
         &base,
     );
     drive(&c, &r);

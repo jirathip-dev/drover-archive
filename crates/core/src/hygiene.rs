@@ -326,7 +326,7 @@ pub enum Cmd {
     )]
     Scan { fleet: String },
     #[command(
-        about = "#1483: the tree, the commit messages since --base and the --pr-body against the private-names list (the fleet's, else $DROVER_PRIVATE_NAMES); exit 1 on a hit"
+        about = "#1483: the tree (its real home paths too), the commit messages since --base and the --pr-body against the private-names list (the fleet's, else $DROVER_PRIVATE_NAMES); exit 1 on a hit"
     )]
     Check {
         #[arg(help = "The fleet whose private_names to read (default: the lane's)")]
@@ -523,7 +523,7 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, cmd: Cmd) -> Result<i
     }
 }
 
-/// `drover hygiene check`: each private name in the tracked files, the commit messages since `base` and the PR body, as `private-name #N at file:line`; 1 on a hit, or `list-missing` for a public repo with no list.
+/// `drover hygiene check`: each private name or real home path in the tracked files, the commit messages since `base` and the PR body, as `private-name #N at file:line`; 1 on a hit, or `list-missing` for a public repo with no list.
 pub fn check(
     ctx: &Ctx,
     r: &dyn Runner,
@@ -554,10 +554,12 @@ pub fn check(
         return Ok(1);
     }
     let find = |l: &str| named(&names, &l.to_lowercase());
+    let home = Check::default();
+    let tree = |l: &str| home.find(l).or_else(|| find(l));
     let mut rows = vec![];
     for p in ok(r, "git", &["ls-files", "-z"])?.split('\0').filter(|p| !p.is_empty()) {
         let text = std::fs::read_to_string(p).unwrap_or_default();
-        rows.extend((text.lines().zip(1..)).filter_map(|(l, n)| Some(format!("{} at {p}:{n}", find(l)?))));
+        rows.extend((text.lines().zip(1..)).filter_map(|(l, n)| Some(format!("{} at {p}:{n}", tree(l)?))));
     }
     if let Some(b) = base {
         let log = ok(r, "git", &["log", &format!("{b}..HEAD")])?;

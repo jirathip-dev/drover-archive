@@ -287,7 +287,7 @@ fn a_worktree_whose_gitfile_points_at_another_host_is_reported_not_removed() {
     let c = setup("hosts-wronghost-664", "");
     let wt = local_spawn(&c, NOW - 900);
     merged(&c);
-    let gitdir = "/Users/jkmacmini/src/sendmeter/.git/worktrees/issue-12";
+    let gitdir = "/Users/me/src/sendmeter/.git/worktrees/issue-12";
     std::fs::write(format!("{wt}/.git"), format!("gitdir: {gitdir}\n")).unwrap();
     let r = fake(70).reply("git ", "");
     let _sh = FakeShed::attached(&c);
