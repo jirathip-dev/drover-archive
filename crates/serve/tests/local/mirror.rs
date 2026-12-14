@@ -510,7 +510,7 @@ fn a_public_mirror_holds_only_the_tag_whose_tree_still_has_the_line_and_pushes_s
         ("meter.txt", "one\nfor acmecorp\n"),
         "meter: plain subject",
     );
-    let tag = format!("build-staging-{added:.7}");
+    let tag = "v2".to_string();
     g(&w.forge, &["tag", &tag, &added]);
     let tip = push(&w, "staging", ("meter.txt", "one\nfor everyone\n"), "meter: reword it");
     let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
@@ -1230,4 +1230,30 @@ fn the_ops_tabs_mirrors_through_v1_are_mirror_status_json_drawn_as_a_table_with_
     assert_eq!(get("/api/v1/ops/sendmeter/pipelines"), pipes);
     staging_behind_one_with_no_push_control(&api, &get("/screens/ops?fleet=sendmeter"));
     assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "no git on a request");
+}
+
+#[test]
+fn a_public_mirror_gets_the_v_tags_and_never_the_build_tags() {
+    let tail = |a: &Path, b: &Path| mirror("a", &url(a), "") + &mirror("b", &url(b), "public = false\n");
+    let w = world("mirror-build-tags", "", tail);
+    let (a, b) = (w.d.join("mirror-a.git"), w.d.join("mirror-b.git"));
+    let sha = g(&w.forge, &["rev-parse", "staging"]);
+    for t in ["v2", &format!("build-{sha:.7}"), &format!("build-staging-{sha:.7}")] {
+        g(&w.forge, &["tag", t, &sha]);
+    }
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let out = pass(&w, &r);
+    for t in ["v1", "v2"] {
+        assert_eq!(at(&a, &format!("refs/tags/{t}")), at(&w.forge, t), "{t}: {out}");
+    }
+    for t in [format!("build-{sha:.7}"), format!("build-staging-{sha:.7}")] {
+        assert_eq!(at(&a, &format!("refs/tags/{t}")), None, "{t} stays home: {out}");
+        assert_eq!(
+            at(&b, &format!("refs/tags/{t}")),
+            Some(sha.clone()),
+            "{t} on the private one"
+        );
+    }
+    assert_eq!(at(&a, "staging").as_deref(), Some(sha.as_str()), "{out}");
 }

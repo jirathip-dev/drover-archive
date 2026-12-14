@@ -3,8 +3,9 @@
 Text bound for a public repo is checked before it is sent: a lane's `gh issue|pr create|edit|comment|review|close`
 and writing `gh api` text (the hook), the commits a lane pushes (the pre-push hook), every wip save, and drover's own
 texts (`merge`'s squash message and closing comment, `amend`, the issues `lesson`, `triage` and `hotspots` file, a
-revert PR). Built-in patterns: home paths (a name under the root's `Users` or `home` folder), the names and machines of `[hosts]`,
-paths inside drover's state and orchestrator folders, and session ids (UUIDs). A hit refuses `PUBLIC_LEAK`, naming
+revert PR). Built-in patterns: home paths (a name under the root's `Users` or `home` folder, where that folder begins the
+path: `$dir/home/x` is no hit), the names and machines of `[hosts]`, paths inside a thread's orchestrator folder
+(drover's own state files, `~/.local/state/drover/serve.log`, are no hit), and session ids (UUIDs). A hit refuses `PUBLIC_LEAK`, naming
 the pattern (`home-path`, `host`, `session-path`, `session-id`, `private-name #N`) and where, never the value.
 
 | key | default | what |

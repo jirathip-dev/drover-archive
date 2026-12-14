@@ -269,7 +269,8 @@ fleet. Production approvals stay in the mirror's own system.
 ## Public release asset mirroring (`publish_releases = true`)
 
 By default, a mirror carries git refs only (`publish_releases = false`). A `v*` tag reaches it like any other ref
-(fast-forward only, the leak check first), and a mirror's own CI can build its own release page without drover calling
+(fast-forward only, the leak check first). A public mirror gets no other tag (`build-*` markers stay home) unless it
+is a release: the fleet's `release = "mirror"` tag, or a tag with a local release to publish here (#3051); and a mirror's own CI can build its own release page without drover calling
 the mirror's release API.
 
 For `release = "local"` fleets that build and Developer ID sign binaries locally on the main host, set

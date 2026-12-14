@@ -23,13 +23,17 @@ fn fleets() -> String {
 }
 
 fn hook(d: &Path, cwd: &Path, lane: &str, args: &[&str], stdin: &str) -> (i32, String) {
+    hook_in(d, &d.join("state/events.jsonl"), (cwd, lane), args, stdin)
+}
+
+fn hook_in(d: &Path, state: &Path, (cwd, lane): (&Path, &str), args: &[&str], stdin: &str) -> (i32, String) {
     let mut child = Command::new(crate::common::drover_bin())
         .env_remove("DROVER_RULES")
         .env_remove("DROVER_SCRATCH_TARGET")
         .env("HOME", d)
         .env("DROVER_LANE", lane)
         .env("FLEET_CONFIG", d.join("fleet.toml"))
-        .env("FLEET_STATE", d.join("state/events.jsonl"))
+        .env("FLEET_STATE", state)
         .args([&["hook", "--role", "impl"][..], args].concat())
         .current_dir(cwd)
         .stdin(Stdio::piped())
@@ -667,4 +671,34 @@ fn the_guard_matches_private_names_as_the_shared_set_says() {
         .filter_map(|(l, n)| Some(format!("{} at lines.md:{n}", check.find(l)?)))
         .collect();
     assert_eq!(hits.join("\n"), read("expect").trim());
+}
+
+#[test]
+fn drovers_default_state_files_are_no_session_path_but_a_thread_folder_is() {
+    let d = dir("hygiene-state-path");
+    let state = d.join(".local/state/drover/events.jsonl");
+    let gh = |body: &str| {
+        let cmd = format!("gh issue create -R o/open --title t --body '{body}'");
+        let input =
+            json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": d});
+        hook_in(&d, &state, (&d, "open:24:impl"), &[], &input.to_string()).1
+    };
+    let docs = gh("logs to `~/.local/state/drover/serve.log`");
+    assert!(!docs.contains("PUBLIC_LEAK"), "{docs}");
+    let thread = gh("see ~/.local/state/drover/conductor/t12/.brief.md");
+    assert!(
+        thread.contains("REFUSED PUBLIC_LEAK") && thread.contains("session-path"),
+        "{thread}"
+    );
+}
+
+#[test]
+fn a_home_path_hits_only_where_it_begins_a_path() {
+    let check = drover::hygiene::Check::default();
+    for clean in ["$dir/home/registry", "CARGO_HOME=$dir/home", "${root}/home/x"] {
+        assert_eq!(check.find(clean), None, "{clean}");
+    }
+    for hit in [format!("{HOME}/x"), format!("HOME={US}"), format!("\"{HOME}\"")] {
+        assert_eq!(check.find(&hit).as_deref(), Some("home-path"), "{hit}");
+    }
 }

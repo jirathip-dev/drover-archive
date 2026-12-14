@@ -49,19 +49,25 @@ impl Check {
             .copied()
             .filter(|p| me.as_deref() != Some(p))
             .collect();
-        let under_but = |d: &str, but: &[&str]| {
+        let begins = |i: usize| {
+            low.get(..i)
+                .and_then(|b| b.chars().next_back())
+                .is_none_or(|c| c.is_whitespace() || "\"'`=:(,".contains(c))
+        };
+        let under_but = |d: &str, but: &[&str], start: bool| {
             (low.match_indices(&d.to_lowercase())).any(|(i, m)| {
-                low.get(i + m.len()..).is_some_and(|r| {
-                    r.starts_with(name)
-                        && !but
-                            .iter()
-                            .any(|b| r.strip_prefix(b).is_some_and(|t| !t.starts_with(name)))
-                })
+                (!start || begins(i))
+                    && low.get(i + m.len()..).is_some_and(|r| {
+                        r.starts_with(name)
+                            && !but
+                                .iter()
+                                .any(|b| r.strip_prefix(b).is_some_and(|t| !t.starts_with(name)))
+                    })
             })
         };
-        let under = |d: &str| under_but(d, &[]);
+        let under = |d: &str| under_but(d, &[], false);
         let uuid = uuids(text).any(|u| self.session(&u));
-        let hit = if ["/users/", "/home/"].iter().any(|d| under_but(d, &but)) {
+        let hit = if ["/users/", "/home/"].iter().any(|d| under_but(d, &but, true)) {
             "home-path".to_string()
         } else if self.dirs.iter().any(|d| under(d)) {
             "session-path".into()
@@ -193,7 +199,13 @@ pub fn patterns(ctx: &Ctx, cfg: &Config, name: &str) -> Option<Check> {
                 .trim_end_matches('/')
         )
     };
-    let state = ctx.state.parent().unwrap_or(&ctx.state);
+    let mut dirs: Vec<String> = ["orchestrator", "conductor"]
+        .map(|n| rel(&ctx.state.with_file_name(n)))
+        .into_iter()
+        .chain([rel(&crate::orchestrator::dir(ctx, cfg, ""))])
+        .collect();
+    dirs.sort();
+    dirs.dedup();
     let hosts = cfg.hosts.iter().flat_map(|(k, h)| {
         let m = h
             .machine
@@ -205,7 +217,7 @@ pub fn patterns(ctx: &Ctx, cfg: &Config, name: &str) -> Option<Check> {
         repo: f.repo.clone(),
         hosts: hosts.collect(),
         private: f.private_names.clone(),
-        dirs: vec![rel(state), rel(&crate::orchestrator::dir(ctx, cfg, ""))],
+        dirs,
         private_repos: (cfg.fleet.iter())
             .filter(|(n, _)| !public(ctx, None, cfg, n))
             .map(|(_, f)| slug(&f.repo))

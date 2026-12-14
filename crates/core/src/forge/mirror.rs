@@ -472,7 +472,12 @@ fn one(
     let theirs = heads(r, home, &creds, &m.url)?;
     let mut push = vec![];
     let mut synced = SyncedTags::default();
-    for (name, sha) in ours {
+    let released = |t: &str| m.publish_releases && f.releases_dir().is_some_and(|d| d.join(t).is_dir());
+    let internal = |n: &str| {
+        n.strip_prefix("refs/tags/")
+            .is_some_and(|t| !t.starts_with('v') && !f.release_mode().is_mirror() && !released(t))
+    };
+    for (name, sha) in ours.iter().filter(|(n, _)| !(m.public && internal(n))) {
         let t = theirs.get(name).map(Oid::as_str);
         match standing(r, home, (name, sha.as_str()), t) {
             Standing::Same => {
