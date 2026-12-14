@@ -191,19 +191,27 @@ fn static_gates(
         Err(why) => return crate::gate::refused(CODE, format!("{why}: retry `drover turn done`")),
     };
     let (mut failures, mut infra) = (Vec::new(), Vec::new());
-    let mut run = |gate: &crate::gatekeeper::Gate| {
-        let limit = crate::gatekeeper::cheap_gate_timeout(gate, &cfg.limits);
-        match crate::gatekeeper::run_gate(r, wt, gate, (base, head, body), &f.private_names, limit) {
-            Ok(o) if o.code == 0 => {}
-            Ok(o) if o.code == 124 => infra.push(format!("- {} timed out after {}s", gate.id, limit.as_secs())),
-            Ok(o) if matches!(o.code, 126 | 127) => infra.push(format!("- {} cannot start (exit {})", gate.id, o.code)),
-            Ok(o) => failures.push(format_gate_failure(&gate.id, &o)),
-            Err(e) => infra.push(format!("- {} cannot start: {e:#}", gate.id)),
-        }
+    let mut run = |gate: &crate::gatekeeper::Gate, limit: std::time::Duration| match crate::gatekeeper::run_gate(
+        r,
+        wt,
+        gate,
+        (base, head, body),
+        &f.private_names,
+        limit,
+    ) {
+        Ok(o) if o.code == 0 => {}
+        Ok(o) if o.code == 124 => infra.push(format!("- {} timed out after {}s", gate.id, limit.as_secs())),
+        Ok(o) if matches!(o.code, 126 | 127) => infra.push(format!("- {} cannot start (exit {})", gate.id, o.code)),
+        Ok(o) => failures.push(format_gate_failure(&gate.id, &o)),
+        Err(e) => infra.push(format!("- {} cannot start: {e:#}", gate.id)),
     };
-    gates.cheap.iter().for_each(&mut run);
+    for gate in &gates.cheap {
+        run(gate, crate::gatekeeper::cheap_gate_timeout(gate, &cfg.limits));
+    }
     let slots = ctx.state.with_file_name("heavy");
-    if let Err(e) = crate::gatekeeper::run_slotted(r, &slots, (cfg, f), &gates.slotted, &mut run) {
+    let slotted =
+        |gate: &crate::gatekeeper::Gate| run(gate, crate::gatekeeper::slotted_gate_timeout(gate, &cfg.limits));
+    if let Err(e) = crate::gatekeeper::run_slotted(r, &slots, (cfg, f), &gates.slotted, slotted) {
         let named: Vec<&str> = gates.slotted.iter().map(|g| g.id.as_str()).collect();
         infra.push(format!(
             "- {} cannot start: no heavy cargo slot: {e:#}",
@@ -219,7 +227,7 @@ fn static_gates(
     }
     if !infra.is_empty() {
         let why = format!(
-            "could not run static gate(s):\n{}\nretry `drover turn done`",
+            "could not run static gate(s):\n{}\nretry `drover turn done`, not `drover turn blocked`",
             infra.join("\n")
         );
         return crate::gate::refused(CODE, why);

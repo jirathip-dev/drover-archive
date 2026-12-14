@@ -1286,3 +1286,118 @@ fn turn_done_on_a_non_rust_diff_runs_no_rust_lint_gate_and_takes_no_heavy_slot()
     );
     assert!(!c.state.with_file_name("heavy").exists(), "no heavy slot taken");
 }
+
+struct Slotted<'a> {
+    git: GitSh<'a>,
+    slots: PathBuf,
+    seen: std::sync::Mutex<Vec<(String, std::time::Duration, bool)>>,
+}
+
+impl Runner for Slotted<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.git.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.git.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        let line = args.join(" ");
+        if let Some(id) = ["rust/clippy", "rust/complexity"]
+            .iter()
+            .find(|g| line.contains(&format!("--gate '{g}'")))
+        {
+            let held = std::fs::read_dir(&self.slots).into_iter().flatten().flatten().any(|e| {
+                let t = std::fs::read_to_string(e.path()).unwrap_or_default();
+                serde_json::from_str::<Value>(&t).is_ok_and(|v| v["running"] == true && v["kind"] == "cargo")
+            });
+            self.seen.lock().unwrap().push((id.to_string(), limit, held));
+        }
+        self.git.run_for(prog, args, input, limit)
+    }
+    fn sleep(&self, secs: u64) {
+        self.git.sleep(secs);
+    }
+}
+
+fn slow_clippy(at: &Repo, clippy_exit: i32) {
+    let list = at.dir.join("list.json");
+    let mut slow: Value = serde_json::from_str(&sample_gatekeeper_list()).unwrap();
+    for g in slow["jobs"][0]["gates"].as_array_mut().unwrap() {
+        if g["gate"]["id"] == "rust/clippy" {
+            g["gate"]["budget"] = json!(600);
+        }
+    }
+    std::fs::write(&list, slow.to_string()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\n\
+         if [ \"$3\" = \"rust/clippy\" ]; then exit {clippy_exit}; fi\nexit 0\n",
+        list.display()
+    );
+    install_gatekeeper(&at.wt, &script);
+}
+
+fn slotted<'a>(c: &drover::Ctx, r: &'a Fake) -> Slotted<'a> {
+    Slotted {
+        git: GitSh::new(r),
+        slots: c.state.with_file_name("heavy"),
+        seen: std::sync::Mutex::default(),
+    }
+}
+
+#[test]
+fn a_slotted_clippy_with_a_600s_budget_gets_its_budget_not_the_180s_cheap_cap() {
+    let at = repo("done-slotted-budget");
+    let (c, _sh) = lane(&at);
+    slow_clippy(&at, 0);
+    let r = fake(&at.head);
+    let s = slotted(&c, &r);
+    let (code, out) = run(&c, &s, &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    let seen = s.seen.lock().unwrap();
+    let clippy = seen.iter().find(|(id, ..)| id == "rust/clippy").expect("clippy ran");
+    assert_eq!(clippy.1, std::time::Duration::from_secs(600), "{seen:?}");
+    assert!(clippy.1 > std::time::Duration::from_secs(180), "{seen:?}");
+}
+
+#[test]
+fn a_slotted_gates_timeout_starts_once_it_holds_its_slot() {
+    let at = repo("done-slotted-clock");
+    let (c, _sh) = lane(&at);
+    slow_clippy(&at, 0);
+    let r = fake(&at.head);
+    let s = slotted(&c, &r);
+    let (code, out) = run(&c, &s, &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    let seen = s.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    for (id, limit, held) in seen.iter() {
+        assert!(held, "{id}'s clock started before it held a cargo slot: {seen:?}");
+        let want = if id == "rust/clippy" { 600 } else { 180 };
+        assert_eq!(*limit, std::time::Duration::from_secs(want), "{id}: {seen:?}");
+    }
+}
+
+#[test]
+fn three_slotted_gate_timeouts_at_one_head_file_no_owner_card() {
+    let at = repo("done-slotted-timeout");
+    let (c, _sh) = lane(&at);
+    slow_clippy(&at, 124);
+    let r = fake(&at.head);
+    for _ in 0..3 {
+        let (code, out) = run(&c, &GitSh::new(&r), &["turn", "done"]);
+        assert_eq!(code, 3, "{out}");
+        assert!(
+            out.contains("REFUSED DONE_CHECK:")
+                && out.contains("rust/clippy timed out after 600s")
+                && out.contains("retry `drover turn done`, not `drover turn blocked`"),
+            "{out}"
+        );
+    }
+    assert!(kinds(&c, "done-refused").is_empty());
+    assert!(kinds(&c, "turn-end").is_empty());
+    passes(&c, &GitSh::new(&r));
+    assert!(
+        kinds(&c, "needs-human").is_empty(),
+        "no owner card from slotted-gate timeouts"
+    );
+}

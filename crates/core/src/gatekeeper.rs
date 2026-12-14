@@ -457,6 +457,11 @@ pub(crate) fn run_slotted(
     crate::heavy::in_slot(r, slots, &heavy, (who, "cargo", line.join(" && ")), batch).map(drop)
 }
 
+pub(crate) fn slotted_gate_timeout(gate: &Gate, limits: &Limits) -> Duration {
+    let max = crate::gate_clock::backstop(limits, 0).as_secs();
+    Duration::from_secs(gate.budget.clamp(limits.gate_kill.min_secs.min(max), max))
+}
+
 pub(crate) fn cheap_gate_timeout(gate: &Gate, limits: &Limits) -> Duration {
     let min = limits.gate_kill.min_secs;
     let max = limits.guard_secs.max(min);
