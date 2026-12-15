@@ -1,0 +1,1 @@
+- GENERATE_FAILED: release (#3087): the `generate` command `.drover/release.toml` names failed to start or exited non-zero in the bump checkout; nothing is pushed and no PR is opened; fix the command on the integration branch and rerun `drover release <fleet> resume`

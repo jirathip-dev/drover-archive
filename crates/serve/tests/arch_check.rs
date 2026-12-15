@@ -884,7 +884,7 @@ impl drover_core::runner::Runner for Slow {
         _: &str,
         limit: std::time::Duration,
     ) -> anyhow::Result<drover_core::runner::Out> {
-        let secs: u64 = args[1].strip_prefix("takes ").unwrap().parse().unwrap();
+        let secs: u64 = args.last().unwrap().strip_prefix("takes ").unwrap().parse().unwrap();
         let late = secs > limit.as_secs();
         Ok(drover_core::runner::Out {
             code: if late { 124 } else { 0 },

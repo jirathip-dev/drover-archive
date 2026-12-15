@@ -259,7 +259,7 @@ pub fn check(
     bad.extend(due);
     bad.extend(frozen_adds(&a, &frozen, &diff));
     bad.extend(unsized_shared(&a, config));
-    bad.extend(stale_generated(&a, r)?);
+    bad.extend(stale_generated(&a, Path::new("."), r)?);
     match &a.comments {
         Some(c) if c.policy == Policy::Off => bad.extend(new_comments(&diff, &c.except)),
         Some(c) if c.policy == Policy::Strict => {
@@ -372,40 +372,61 @@ fn frozen_adds(a: &Arch, base: &Frozen, diff: &[Change]) -> Vec<String> {
     .collect()
 }
 
-fn stale_generated(a: &Arch, r: &dyn Runner) -> Result<Vec<String>> {
+pub(crate) fn stale_in(root: &Path, r: &dyn Runner) -> Result<Vec<String>> {
+    let Ok(text) = std::fs::read_to_string(root.join(".drover/arch.toml")) else {
+        return Ok(vec![]);
+    };
+    let a: Arch = toml::from_str(&text).context("parsing .drover/arch.toml")?;
+    stale_generated(&a, root, r)
+}
+
+fn stale_generated(a: &Arch, root: &Path, r: &dyn Runner) -> Result<Vec<String>> {
     let Some(cmd) = a.generate.as_deref().filter(|_| !a.generated.is_empty()) else {
         return Ok(vec![]);
     };
     let globs: Vec<String> = a.generated.iter().filter(|g| g.contains('*')).cloned().collect();
+    let rel = |p: String| {
+        let inside = Path::new(&p)
+            .strip_prefix(root)
+            .ok()
+            .map(|x| x.to_string_lossy().into_owned());
+        inside.unwrap_or(p)
+    };
     let matched = || {
         let mut f = vec![];
-        walk(Path::new("."), &globs.iter().collect::<Vec<_>>(), &mut f);
-        f.into_iter().filter(|p| any(&globs, p)).collect::<Vec<_>>()
+        walk(root, &globs.iter().collect::<Vec<_>>(), &mut f);
+        f.into_iter().map(rel).filter(|p| any(&globs, p)).collect::<Vec<_>>()
     };
     let mut before = BTreeMap::<String, Option<Vec<u8>>>::new();
     for p in a.generated.iter().filter(|g| !g.contains('*')) {
-        before.insert(p.clone(), std::fs::read(p).ok());
+        before.insert(p.clone(), std::fs::read(root.join(p)).ok());
     }
     for p in matched() {
-        before.insert(p.clone(), std::fs::read(&p).ok());
-        std::fs::remove_file(&p)?;
+        before.insert(p.clone(), std::fs::read(root.join(&p)).ok());
+        std::fs::remove_file(root.join(&p))?;
     }
     let limit = std::time::Duration::from_secs(r.limits().gate_check_minutes * 60);
-    let o = r.run_for("sh", &argv(&["-c", cmd]), "", limit);
+    let dir = root.to_string_lossy();
+    let o = r.run_for(
+        "sh",
+        &argv(&["-c", "cd \"$1\" && eval \"$2\"", "sh", &dir, cmd]),
+        "",
+        limit,
+    );
     let mut paths: BTreeSet<String> = before.keys().cloned().collect();
     paths.extend(matched());
     let mut bad = vec![];
     for p in paths {
         let was = before.get(&p).cloned().flatten();
-        if std::fs::read(&p).ok() == was {
+        if std::fs::read(root.join(&p)).ok() == was {
             continue;
         }
         bad.push(format!(
             "{p}: differs from what `{cmd}` writes: run it and commit the output, never hand-merge a generated file"
         ));
         match was {
-            Some(b) => std::fs::write(&p, b)?,
-            None => std::fs::remove_file(&p)?,
+            Some(b) => std::fs::write(root.join(&p), b)?,
+            None => std::fs::remove_file(root.join(&p))?,
         }
     }
     let o = o?;

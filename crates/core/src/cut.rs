@@ -485,6 +485,9 @@ fn print_dry_run(out: &mut dyn Write, fleet: &str, plan: &CutPlan) -> Result<()>
     for lp in &plan.lock_plans {
         writeln!(out, "  lockfile {}", lp.file())?;
     }
+    if let Some(cmd) = plan.spec.generate_for(plan.next) {
+        writeln!(out, "  generate `{cmd}`")?;
+    }
     Ok(())
 }
 
@@ -533,13 +536,7 @@ fn bump_step(
     (dir, worktree, is_local): (&Path, &Path, bool),
     (plan, staging_sha): (&CutPlan, &str),
 ) -> Result<()> {
-    let bumped = commit_and_push_bump(
-        r,
-        (dir, worktree, is_local),
-        (&plan.branch, staging_sha, &plan.next_tag),
-        (&plan.edits, plan.changelog_edit.as_ref(), &plan.spec),
-    )
-    .and_then(|b| {
+    let bumped = commit_and_push_bump(r, (dir, worktree, is_local), staging_sha, plan).and_then(|b| {
         b.map(|(head, paths)| open_bump_pr(ctx, cfg, r, out, (fleet, f, rel), (&head, &paths)).map(|pr| (head, pr)))
             .transpose()
     });
@@ -612,39 +609,65 @@ fn close_released(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f, rel): (&st
 fn commit_and_push_bump(
     r: &dyn Runner,
     (dir, worktree, is_local): (&Path, &Path, bool),
-    (branch, staging_sha, next_tag): (&str, &str, &str),
-    (edits, changelog_edit, spec): (&[bump::Edit], Option<&bump::Edit>, &spec::ReleaseSpec),
+    staging_sha: &str,
+    plan: &CutPlan,
 ) -> Result<Option<(String, Vec<String>)>> {
-    bump::write_edits(worktree, edits)?;
-    if let Some(cl) = changelog_edit {
+    bump::write_edits(worktree, &plan.edits)?;
+    if let Some(cl) = &plan.changelog_edit {
         bump::write_edits(worktree, std::slice::from_ref(cl))?;
     }
-    let locked = lock::refresh(r, worktree, spec.lockfile, &spec.target)?;
+    lock::refresh(r, worktree, plan.spec.lockfile, &plan.spec.target)?;
+    regenerate(r, worktree, &plan.spec, plan.next)?;
     if !git::dirty(r, worktree) {
         return Ok(None);
     }
 
-    let mut changed_paths: Vec<String> = edits.iter().map(|e| e.path.clone()).collect();
-    if let Some(cl) = changelog_edit {
-        changed_paths.push(cl.path.clone());
-    }
-    for lf in locked {
-        if !changed_paths.contains(&lf) {
-            changed_paths.push(lf);
-        }
-    }
-
-    git::checkout_new_branch(r, worktree, branch, staging_sha)?;
+    git::checkout_new_branch(r, worktree, &plan.branch, staging_sha)?;
     git::stage_all(r, worktree)?;
-    let subject = format!("chore(release): {next_tag}");
+    let subject = format!("chore(release): {}", plan.next_tag);
     git::commit(r, worktree, Ident::Drover, (&subject, ""))?;
     let head_sha = git::rev_parse(r, worktree, "HEAD")?.into_string();
+    let changed_paths = git::changed_files(r, worktree, &format!("{staging_sha}..HEAD"))?
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
 
-    git::push_head(r, worktree, &push_target(r, dir, is_local), branch)?;
+    git::push_head(r, worktree, &push_target(r, dir, is_local), &plan.branch)?;
     if !is_local {
-        git::fetch(r, dir, "origin", &crate::clone::refspec(branch)).ok();
+        git::fetch(r, dir, "origin", &crate::clone::refspec(&plan.branch)).ok();
     }
     Ok(Some((head_sha, changed_paths)))
+}
+
+fn regenerate(r: &dyn Runner, worktree: &Path, spec: &spec::ReleaseSpec, next: version::Version) -> Result<()> {
+    if let Some(cmd) = spec.generate_for(next) {
+        let limit = std::time::Duration::from_secs(r.limits().gate_check_minutes * 60);
+        let at = worktree.to_string_lossy();
+        let args = crate::runner::argv(&["-c", "cd \"$1\" && eval \"$2\"", "sh", &at, &cmd]);
+        let o = r
+            .run_for("sh", &args, "", limit)
+            .or_else(|e| gate::refused("GENERATE_FAILED", format!("`{cmd}` failed to start: {e:#}")))?;
+        if o.code != 0 {
+            let said = if o.stderr.trim().is_empty() {
+                &o.stdout
+            } else {
+                &o.stderr
+            };
+            return gate::refused("GENERATE_FAILED", format!("`{cmd}` exited {}: {}", o.code, said.trim()));
+        }
+    }
+    let stale = crate::arch::stale_in(worktree, r)?;
+    if stale.is_empty() {
+        return Ok(());
+    }
+    gate::refused(
+        "GENERATED_STALE",
+        format!(
+            "the bump commit leaves generated files stale, so no PR was opened: {}; set `generate` in {} to the command that rewrites them",
+            stale.join("; "),
+            spec::SPEC_PATH
+        ),
+    )
 }
 
 fn checkout_scratch(
@@ -1216,6 +1239,7 @@ fn resolve_pure_bump_conflict(
         )?;
     }
     let _ = lock::refresh(r, scratch.path(), spec.lockfile, &spec.target)?;
+    regenerate(r, scratch.path(), &spec, rel.next)?;
     let merged = commit_bump_merge(r, scratch.path(), (f, rel), (old_bump.as_str(), staging_sha.as_str()))?;
     git::push_oid(
         r,

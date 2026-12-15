@@ -1223,3 +1223,102 @@ fn a_failed_git_step_names_gits_stdout() {
         .to_string();
     assert!(err.contains("nothing to commit"), "{err}");
 }
+
+const GEN_SH: &str = "v=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' Cargo.toml)\n\
+if [ \"${1:-}\" = --release ]; then\n\
+  { printf '# Changelog\\n\\n## [%s]\\n\\n' \"$2\"; cat changelog.d/*.md; tail -n +2 CHANGELOG.md; } > CHANGELOG.new\n\
+  mv CHANGELOG.new CHANGELOG.md\n\
+  rm -f changelog.d/*.md\n\
+fi\n\
+printf 'version %s\\n' \"$v\" > docs/version.md\n\
+for f in changelog.d/*.md; do [ -f \"$f\" ] && cat \"$f\"; done > docs/unreleased.md\n\
+exit 0\n";
+
+fn generated_repo(name: &str, generate: &str) -> Repo {
+    let release = format!("{generate}[[target]]\nkind = \"cargo\"\n");
+    setup_repo(
+        name,
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"solo\"\nversion = \"0.2.4\"\nedition = \"2021\"\n",
+            ),
+            (".drover/release.toml", &release),
+            (
+                ".drover/arch.toml",
+                "generated = [\"docs/version.md\", \"docs/unreleased.md\"]\ngenerate = \"sh scripts/gen.sh\"\n",
+            ),
+            ("scripts/gen.sh", GEN_SH),
+            ("changelog.d/.keep", ""),
+            ("changelog.d/fix.md", "- Fixed the widget\n"),
+            ("docs/version.md", "version 0.2.4\n"),
+            ("docs/unreleased.md", "- Fixed the widget\n"),
+            ("CHANGELOG.md", "# Changelog\n"),
+        ],
+        Some("v0.2.4"),
+    )
+}
+
+#[test]
+fn generate_runs_in_the_bump_so_its_generated_files_are_current_on_the_bump_pr() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = generated_repo("rel-generate", "generate = \"sh scripts/gen.sh --release {version}\"\n");
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(
+        out.contains("generate `sh scripts/gen.sh --release 0.2.5`"),
+        "out={out}"
+    );
+
+    let (_, head) = start_patch(&c, &repo.forge);
+    assert_eq!(show_file(&repo.forge, &head, "docs/version.md"), "version 0.2.5");
+    let changelog = show_file(&repo.forge, &head, "CHANGELOG.md");
+    assert!(changelog.contains("## [0.2.5]\n\n- Fixed the widget"), "{changelog}");
+    assert_eq!(
+        g(&repo.forge, &["ls-tree", "--name-only", &head, "changelog.d/"]),
+        "changelog.d/.keep"
+    );
+
+    let check = repo.dir.join("check");
+    g(
+        &repo.dir,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "release/v0.2.5",
+            &repo.forge.to_string_lossy(),
+            "check",
+        ],
+    );
+    let o = std::process::Command::new("sh")
+        .arg("scripts/gen.sh")
+        .current_dir(&check)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(g(&check, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn without_generate_stale_generated_files_halt_the_cut_before_the_pr_naming_them() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = generated_repo("rel-generate-stale", "");
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(!out.contains("generate"), "out={out}");
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch"]);
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED GENERATED_STALE"), "out={out}");
+    assert!(out.contains("docs/version.md"), "out={out}");
+    assert!(!out.contains("docs/unreleased.md"), "out={out}");
+    assert_eq!(g(&repo.forge, &["branch", "--list", "release/*"]), "");
+    assert_cut_failed(&c, "bump-pr", "GENERATED_STALE");
+}

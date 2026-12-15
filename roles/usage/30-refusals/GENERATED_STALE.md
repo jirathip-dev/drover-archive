@@ -1,0 +1,1 @@
+- GENERATED_STALE: release (#3087): after the bump (versions, lockfiles, `generate`) a file `.drover/arch.toml` lists as `generated` differs from what its `generate` command writes; it names each file; nothing is pushed and no PR is opened; set `generate` in `.drover/release.toml` to the command that rewrites them, then `drover release <fleet> resume`

@@ -1014,6 +1014,7 @@ mod tests {
                 path: "Cargo.toml".into(),
             }],
             changelog: None,
+            generate: None,
         };
         let next = Version {
             major: 0,
@@ -1087,6 +1088,7 @@ mod tests {
                 },
             ],
             changelog: None,
+            generate: None,
         };
         let next = Version {
             major: 0,
@@ -1121,6 +1123,7 @@ mod tests {
                 path: "Cargo.toml".into(),
             }],
             changelog: None,
+            generate: None,
         };
         let err = plan(
             &d,

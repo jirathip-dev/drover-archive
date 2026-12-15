@@ -468,6 +468,13 @@ section = "## [{version}] - {date}" # default "## [{version}] - {date}"
 require_notes = false # when false and Unreleased is empty, synthesizes bullets from git commits
 ```
 
+#3087: a top-level `generate = "scripts/changelog.py --release {version}"` (optional, above the first `[[target]]`)
+is a shell command run at the repo root after the versions, changelog and lockfiles are written, `{version}` filled
+in; its output goes in the bump commit, and a failure halts the cut (`GENERATE_FAILED`). Then, with or without
+`generate`, each file `.drover/arch.toml` lists as `generated` must match what its `generate` command writes at the
+bump commit: any that do not are named and the cut halts before the branch is pushed or the PR opened
+(`GENERATED_STALE`). `--dry-run` prints the command it would run as ``generate `<command>` ``.
+
 Defaults when `.drover/release.toml` is absent:
 
 - Root `Cargo.toml` -> `kind = "cargo"`, `path = "Cargo.toml"`, `lockfile = "auto"` (refreshes `Cargo.lock` via

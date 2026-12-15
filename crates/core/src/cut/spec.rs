@@ -17,6 +17,16 @@ pub struct ReleaseSpec {
     pub target: Vec<Target>,
     #[serde(default)]
     pub changelog: Option<Changelog>,
+    #[serde(default)]
+    pub generate: Option<String>,
+}
+
+impl ReleaseSpec {
+    /// The `generate` command for `next`, its `{version}` filled in.
+    pub fn generate_for(&self, next: super::version::Version) -> Option<String> {
+        let v = next.to_string();
+        self.generate.as_ref().map(|g| g.replace("{version}", &v))
+    }
 }
 
 /// Closed set of supported lockfile refreshers.
@@ -164,6 +174,7 @@ fn detect(root: &Path) -> Result<ReleaseSpec> {
         lockfile: Lockfile::Auto,
         target,
         changelog,
+        generate: None,
     })
 }
 
@@ -214,6 +225,9 @@ fn validate(root: &Path, spec: &ReleaseSpec) -> Result<()> {
                 }
             }
         }
+    }
+    if spec.generate.as_deref().is_some_and(|g| g.trim().is_empty()) {
+        return refused("SPEC_INVALID", format!("`generate` in {SPEC_PATH} cannot be empty"));
     }
     if let Some(c) = &spec.changelog {
         check_rel_file(root, &c.path)?;
