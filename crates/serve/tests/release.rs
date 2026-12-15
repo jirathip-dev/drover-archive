@@ -8,14 +8,14 @@ use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-struct Repo {
-    dir: PathBuf,
-    forge: PathBuf,
-    work: PathBuf,
+pub(crate) struct Repo {
+    pub(crate) dir: PathBuf,
+    pub(crate) forge: PathBuf,
+    pub(crate) work: PathBuf,
     main_sha: String,
 }
 
-fn setup_repo(name: &str, files: &[(&str, &str)], tag: Option<&str>) -> Repo {
+pub(crate) fn setup_repo(name: &str, files: &[(&str, &str)], tag: Option<&str>) -> Repo {
     let dir = tmpdir(name);
     let forge = dir.join("forge.git");
     let work = dir.join("work");
@@ -50,7 +50,7 @@ fn setup_repo(name: &str, files: &[(&str, &str)], tag: Option<&str>) -> Repo {
     }
 }
 
-fn install_pre_receive_recorder(forge: &Path, log: &Path, require_force_for_main: bool) {
+pub(crate) fn install_pre_receive_recorder(forge: &Path, log: &Path, require_force_for_main: bool) {
     let hook = forge.join("hooks/pre-receive");
     let guard = if require_force_for_main {
         "if [ \"$ref\" = \"refs/heads/main\" ]; then\n\
@@ -76,7 +76,7 @@ fn install_pre_receive_recorder(forge: &Path, log: &Path, require_force_for_main
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn pass_ci_and_verdict(c: &Ctx, issue: u64, head: &str) {
+pub(crate) fn pass_ci_and_verdict(c: &Ctx, issue: u64, head: &str) {
     let cfg = Config::load(&c.config).unwrap();
     let pass = Event::new(
         c.now,
@@ -368,7 +368,7 @@ fn defaults_auto_detect_cargo_and_npm_without_config_and_refuse_empty_repo() {
     assert!(out.contains("REFUSED NO_RELEASE_CONFIG"), "out={out}");
 }
 
-fn solo_repo(name: &str) -> Repo {
+pub(crate) fn solo_repo(name: &str) -> Repo {
     setup_repo(
         name,
         &[(
@@ -379,7 +379,7 @@ fn solo_repo(name: &str) -> Repo {
     )
 }
 
-fn start_patch(c: &Ctx, forge: &Path) -> (u64, String) {
+pub(crate) fn start_patch(c: &Ctx, forge: &Path) -> (u64, String) {
     let (code, out) = run(c, &Real, &["release", "sendmeter", "patch"]);
     assert_eq!(code, 0, "out={out}");
     let head = g(forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
@@ -392,7 +392,7 @@ fn refused(c: &Ctx, args: &[&str], code: &str) {
     assert!(out.contains(&format!("REFUSED {code}")), "out={out}");
 }
 
-fn record_fail(c: &Ctx, dir: &Path, issue: u64, head: &str, text: &str) {
+pub(crate) fn record_fail(c: &Ctx, dir: &Path, issue: u64, head: &str, text: &str) {
     let note = dir.join("verdict.md");
     std::fs::write(&note, text).unwrap();
     let issue = issue.to_string();

@@ -208,6 +208,40 @@ pub(crate) fn is_bump_issue(events: &[Event], fleet: &str, issue: u64) -> bool {
     active(events, fleet).is_some_and(|r| r.issue == issue)
 }
 
+/// A release bump issue's card: the halt as `drover release <fleet> status` names it, and the answers that can work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Halt {
+    pub why: String,
+    pub force: bool,
+    pub abort: bool,
+}
+
+impl Halt {
+    /// The card's answers: [resume], [force resume] for a guarded promote, [abort] while the bump PR is unmerged.
+    pub fn choices(&self) -> Vec<&'static str> {
+        let force = self.force.then_some("force resume");
+        let abort = self.abort.then_some("abort");
+        std::iter::once("resume").chain(force).chain(abort).collect()
+    }
+}
+
+/// The halt of `fleet`'s active release when `issue` is its bump issue.
+pub fn halt(events: &[Event], fleet: &str, issue: u64) -> Option<Halt> {
+    let rel = active(events, fleet).filter(|r| r.issue == issue)?;
+    Some(match &rel.phase {
+        Phase::Failed { step, code, reason } => Halt {
+            why: format!("{code}: {reason}"),
+            force: matches!(code.as_str(), "PROMOTE_BLOCKED" | "PROMOTE_GUARD"),
+            abort: *step == FailStep::BumpPr,
+        },
+        p => Halt {
+            why: format!("release {} at {}: no halt recorded", rel.tag, super::phase_word(p)),
+            force: false,
+            abort: rel.merge_sha.is_none(),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +343,21 @@ mod tests {
             rel.merge_sha.as_deref(),
             Some("4444444444444444444444444444444444444444")
         );
+    }
+
+    #[test]
+    fn a_halt_offers_resume_force_only_for_a_guarded_promote_and_abort_only_before_merge() {
+        let fail = |step: &str, code: &str| ev(20, "cut-failed", json!({"step": step, "code": code, "reason": "why"}));
+        let at = |e: Event| halt(&[started_patch(), e], "drover", 500).unwrap();
+        let red = at(fail("bump-pr", "REV_FAIL"));
+        assert_eq!(red.why, "REV_FAIL: why");
+        assert_eq!(red.choices(), ["resume", "abort"]);
+        for code in ["PROMOTE_BLOCKED", "PROMOTE_GUARD"] {
+            assert_eq!(at(fail("promote", code)).choices(), ["resume", "force resume"]);
+        }
+        assert_eq!(at(fail("tag", "TAG_EXISTS")).choices(), ["resume"]);
+        assert_eq!(halt(&[started_patch()], "drover", 501), None);
+        let open = halt(&[started_patch()], "drover", 500).unwrap();
+        assert_eq!(open.why, "release v0.2.5 at bump-pr: no halt recorded");
     }
 }

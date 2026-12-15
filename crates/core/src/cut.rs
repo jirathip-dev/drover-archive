@@ -253,6 +253,62 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
     }
 }
 
+/// A halted release card's answer: [resume] and [abort] run `drover release <fleet> resume|abort`, [force resume] its `--force --reason <why>`.
+pub fn answer(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    (choice, why): (&str, &str),
+) -> Result<i32> {
+    let Some(halt) = state::halt(&working(&ctx.state)?, fleet, issue) else {
+        return gate::refused(
+            "BAD_VALUE",
+            format!("{fleet}#{issue} is no active release's bump issue"),
+        );
+    };
+    let why = Some(why.trim()).filter(|w| !w.is_empty()).map(String::from);
+    let cmd = match choice {
+        "resume" => Sub::Resume {
+            wait: false,
+            timeout: None,
+            force: false,
+            reason: None,
+        },
+        "force resume" if halt.force && why.is_some() => Sub::Resume {
+            wait: false,
+            timeout: None,
+            force: true,
+            reason: why,
+        },
+        "force resume" if halt.force => {
+            return gate::refused(
+                "BAD_VALUE",
+                "[force resume] needs a reason: it is logged on the override",
+            )
+        }
+        "abort" if halt.abort => Sub::Abort { reason: why },
+        c => {
+            let offered = halt.choices().join("], [");
+            return gate::refused(
+                "BAD_VALUE",
+                format!("{fleet}#{issue}'s halt offers [{offered}], not [{c}]"),
+            );
+        }
+    };
+    cli(
+        ctx,
+        cfg,
+        r,
+        out,
+        Args {
+            fleet: fleet.into(),
+            cmd,
+        },
+    )
+}
+
 fn refuse_main_integration(fleet: &str, f: &Fleet) -> Result<()> {
     if gate::is_main(&f.integration) {
         return gate::refused(

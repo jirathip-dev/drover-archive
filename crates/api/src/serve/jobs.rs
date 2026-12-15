@@ -1,9 +1,10 @@
 use super::{lock, mtime, refused, shown, BTreeMap, Config, Ctx, Refusal, Relaxed, Result, Sender, Server};
 use crate::api::Job;
 use crate::events::Event;
+use anyhow::Context;
 use serde_json::json;
 
-pub(super) const OPS: [&str; 10] = [
+pub(super) const OPS: [&str; 11] = [
     "drive",
     "override",
     "park",
@@ -14,6 +15,7 @@ pub(super) const OPS: [&str; 10] = [
     "forge-rerun",
     "pipeline-rerun",
     "job-run",
+    "release",
 ];
 const KEEP: u64 = 900;
 
@@ -159,6 +161,12 @@ impl Server<'_> {
             "job-run" => {
                 let by = Some(g("by")).filter(|b| !b.is_empty()).unwrap_or("web");
                 crate::jobs::by_hand(ctx, &Config::kept(ctx)?, &self.r, (g("fleet"), g("job")), (by, "web"))
+            }
+            "release" => {
+                let (n, mut out) = (g("issue").parse().context("no issue")?, vec![]);
+                let cfg = Config::kept(ctx)?;
+                crate::cut::answer(ctx, &cfg, &self.r, &mut out, (g("fleet"), n), (g("choice"), g("why")))?;
+                Ok(format!("#{n}: {}", g("choice")))
             }
             op if super::v1::writes::NAMES.contains(&op) => super::v1::writes::run(self, ctx, f, "web"),
             _ => self.write(ctx, f),

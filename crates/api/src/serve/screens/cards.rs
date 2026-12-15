@@ -110,6 +110,15 @@ fn needs_human(s: &Server<'_>, c: &Call<'_>) -> Result<String> {
     let op = match pick.as_str() {
         "merge" => "override",
         o @ ("extend" | "park") => o,
+        "resume" | "force resume" | "abort" => {
+            let kv = [
+                ("fleet", c.fleet()),
+                ("issue", c.issue()?.to_string()),
+                ("choice", pick),
+                ("why", c.s("other")),
+            ];
+            return s.form_op(c.ctx, "release", &kv);
+        }
         o => anyhow::bail!("no needs-human choice `{o}`"),
     };
     s.form_op(c.ctx, op, &[("fleet", c.fleet()), ("issue", c.issue()?.to_string())])
@@ -240,30 +249,41 @@ fn ask_sheet(ctx: &Ctx, q: &Q) -> Option<k::Block> {
 fn needs_card(i: &NeedIssue, ev: &crate::events::Log) -> k::Block {
     let (f, n) = (&i.fleet, i.issue);
     let st = ev.states.get(&(f.clone(), n));
+    let halt = crate::cut::state::halt(ev, f, n);
     let action = st.map_or("one more round", |s| s.card());
     let vals = fields([("fleet", f.as_str().into()), ("issue", n.into())]);
-    let opts = needs_options(i, action, &vals);
+    let (value, action) = if halt.is_some() {
+        ("resume", "resume")
+    } else {
+        ("extend", action)
+    };
+    let opts = halt
+        .as_ref()
+        .map_or_else(|| needs_options(i, action, &vals), |h| halt_options(h, &vals));
     let fail = if i.fail.is_empty() {
         String::new()
     } else {
         format!("\n\n{}", i.fail)
     };
-    let mut blocks = vec![k::Text::new().markdown(format!("**{}**{fail}", i.why)).block()];
+    let why = halt.as_ref().map_or(i.why.as_str(), |h| h.why.as_str());
+    let mut blocks = vec![k::Text::new().markdown(format!("**{why}**{fail}")).block()];
     blocks.extend(needs_shots(i));
     if !i.pending {
-        blocks.push(
-            k::Choice::new(opts)
-                .action("needs-human")
-                .id(format!("nh-{f}-{n}"))
-                .block(),
-        );
+        let mut c = k::Choice::new(opts).action("needs-human").id(format!("nh-{f}-{n}"));
+        if halt.as_ref().is_some_and(|h| h.force) {
+            c = c.other(k::Other {
+                placeholder: Some("force resume: why (logged)…".into()),
+                r#for: Some("force resume".into()),
+            });
+        }
+        blocks.push(c.block());
     }
     let age = i.who.rsplit(" · ").next().unwrap_or_default();
     let main = (!i.pending).then(|| k::FoldMain {
         label: action.into(),
         action: "needs-human".into(),
         block: Some(format!("nh-{f}-{n}")),
-        value: Some("extend".into()),
+        value: Some(value.into()),
         values: Some(vals.clone()),
     });
     k::Card::new()
@@ -272,9 +292,19 @@ fn needs_card(i: &NeedIssue, ev: &crate::events::Log) -> k::Block {
         .tone(Tone::Bad)
         .title(format!("{f} #{n} · {}", i.title))
         .meta(format!("needs-human · {age}"))
-        .fold(fold(Some(n), "needs-human", &i.why, age, main))
+        .fold(fold(Some(n), "needs-human", why, age, main))
         .blocks(blocks)
         .block()
+}
+
+fn halt_options(h: &crate::cut::state::Halt, vals: &k::Fields) -> Vec<k::ChoiceOption> {
+    let plain = h.choices().into_iter().filter(|c| *c != "force resume");
+    plain
+        .map(|c| k::ChoiceOption {
+            values: Some(vals.clone()),
+            ..option(c, c)
+        })
+        .collect()
 }
 
 fn needs_options(i: &NeedIssue, action: &str, vals: &k::Fields) -> Vec<k::ChoiceOption> {

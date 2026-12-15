@@ -203,13 +203,14 @@ impl Server<'_> {
         let needs = (tab_issues.iter())
             .filter(|i| {
                 let n = i.issue.to_string();
-                !["extend", "override", "park"]
+                !["extend", "override", "park", "release"]
                     .iter()
                     .any(|op| self.flying(&[("op", op), ("fleet", &i.fleet), ("issue", &n)]))
             })
             .map(|i| {
                 let (mut card, n) = (wire(&needs_card(i, ev)), i.issue.to_string());
-                let taps = ["extend", "override", "park"].map(|op| [("op", op), ("fleet", &i.fleet), ("issue", &n)]);
+                let taps = ["extend", "override", "park", "release"]
+                    .map(|op| [("op", op), ("fleet", &i.fleet), ("issue", &n)]);
                 refusal(&mut card, taps.iter().find_map(|t| self.refusal(t)));
                 Owned::of(ctx, ev, card, Some((&i.fleet, i.issue)))
             });

@@ -466,7 +466,7 @@ pub fn tone(state: &str) -> &'static str {
 
 const PAIRED_OPS: &[&str] = &[
     "unpair", "answer", "drive", "override", "extend", "park", "unpark", "orphans", "reap", "host", "bqueue", "cond",
-    "card", "config",
+    "card", "config", "release",
 ];
 
 fn join(parts: &[&str]) -> String {

@@ -39,6 +39,10 @@ fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Optio
     if last.is_empty() {
         last.extend(raw(events, s, ep).and_then(|e| e.str("reason")).map(String::from));
     }
+    if let Some(h) = crate::cut::state::halt(events, &s.fleet, s.issue) {
+        let opts = h.choices().into_iter().filter(|c| *c != "force resume");
+        return (format!("{}: {}", step.row, h.why), opts.map(String::from).collect());
+    }
     let mut opts = vec!["retry".to_string(), "park".to_string()];
     if code.is_some_and(|c| LIMITS.contains(&c)) {
         opts.push("one more round".into());
@@ -260,7 +264,7 @@ fn owner_card(
     )
 }
 
-/// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries and takes a needs-human issue back out, [one more round] extends (the desk's at any round), [park] parks (the owner's). Whether it applied.
+/// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries and takes a needs-human issue back out, [one more round] extends (the desk's at any round), [park] parks, a halted release's [resume] or [abort] runs it (the owner's). Whether it applied.
 pub fn settle(
     pass: &Pass,
     cfg: &Config,
@@ -281,6 +285,9 @@ pub fn settle(
         }
         "park" if !orchestrator => {
             crate::gate::park(ctx, cfg, r, out, (&s.fleet, s.issue), by, Some(row)).map(|()| true)
+        }
+        c @ ("resume" | "abort") if !orchestrator => {
+            crate::cut::answer(ctx, cfg, r, out, (&s.fleet, s.issue), (c, "")).map(|_| true)
         }
         "one more round" => crate::gate::extend_ask(ctx, cfg, r, out, (&s.fleet, s.issue), (true, by)).map(|()| true),
         _ => Ok(false),

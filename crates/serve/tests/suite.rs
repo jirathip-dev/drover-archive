@@ -387,6 +387,8 @@ mod reap;
 mod reclaim;
 #[path = "release.rs"]
 mod release;
+#[path = "release_card.rs"]
+mod release_card;
 #[path = "remote_rules.rs"]
 mod remote_rules;
 #[path = "remote_sheet.rs"]
