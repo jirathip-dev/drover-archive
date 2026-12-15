@@ -571,6 +571,14 @@ fn staged<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     })
 }
 
+pub(crate) fn round_turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
+    if s.state == "design" {
+        staged(events, s)
+    } else {
+        crate::waiting::turn(events, s)
+    }
+}
+
 pub(crate) fn turn_of<'a>(events: &'a [Event], s: &IssueState, sp_ts: u64) -> Option<&'a Event> {
     let extended = crate::events::last_of(events, "round-extended", (&s.fleet, s.issue));
     let at = extended.map_or(sp_ts, |e| e.ts.max(sp_ts));
@@ -585,11 +593,7 @@ pub(crate) fn turn_of<'a>(events: &'a [Event], s: &IssueState, sp_ts: u64) -> Op
 /// What the build lane last said with `drover turn` since the last verdict; a later `drover done --no-change` is its turn done.
 pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
     let round = crate::events::last_of(events, "verdict", (&s.fleet, s.issue));
-    let t = if s.state == "design" {
-        staged(events, s)
-    } else {
-        crate::waiting::turn(events, s)
-    };
+    let t = round_turn(events, s);
     let t = t.filter(|t| round.is_none_or(|v| t.seq > v.seq));
     let fixed = crate::waiting::fix_done(events, &s.fleet, s.issue).filter(|d| t.is_none_or(|t| d.seq > t.seq));
     let v = match fixed.map_or(t.and_then(|e| e.str("state")), |_| Some("done")) {

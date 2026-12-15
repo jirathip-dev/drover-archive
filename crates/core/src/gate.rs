@@ -1808,10 +1808,9 @@ pub fn extend_ask(
 }
 
 fn extended(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), (spawn, by): (bool, &str), state: &str) -> Result<()> {
-    let nh = working(&ctx.state)?
-        .iter()
-        .rfind(|e| e.is("needs-human", fleet, n))
-        .cloned();
+    let events = working(&ctx.state)?;
+    let nh = events.iter().rfind(|e| e.is("needs-human", fleet, n)).cloned();
+    let unapproved = crate::queue::wants_design(&events, fleet, n);
     let update = state == "needs-human"
         && nh
             .as_ref()
@@ -1823,7 +1822,11 @@ fn extended(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), (spawn, by): (bool
         _ if spawn => (crate::pending::REQUEUED, json!({"by": by})),
         _ => return Ok(()),
     };
-    crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), kind, e))?;
+    let mut e = Event::new(ctx.now, fleet, Some(n), kind, e);
+    if let Some(role) = unapproved.filter(|_| kind == "round-extended" && !update) {
+        e.data.insert("stage".into(), json!(role));
+    }
+    crate::events::append(&ctx.state, &e)?;
     if spawn && !update {
         requeue(ctx, cfg, &working(&ctx.state)?, fleet, n)?;
     }

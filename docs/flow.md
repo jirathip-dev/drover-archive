@@ -138,13 +138,14 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `ask-open` | | | open | | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | answered | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
+| `waiting-on` | | | none | waiting | await-target | lane | `wait_max_hours` |  | owner |  | the lane waits on a target that clears by itself: released when it clears |
 | `no-lane` | none | up, loaded | none | | wait | owner | `ask_waiting_minutes` |  | owner |  | no design lane: spawn its role |
 | `working` | running | up | none | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | none | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
 | `limited` | limited | up, loaded | none | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
 | `ended` | done, asleep, exited, gone | up, loaded | none | done | hand-off | drive | `escalate_minutes` |  |  | design-review | the design lane ended: hand off for review, retried each pass |
-| `ended-no-push` | done, asleep | up, loaded | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane ended with no turn done: respawn it |
-| `lost` | exited, gone | up, loaded | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
+| `ended-no-push` | done, asleep | up, loaded | none | none, working, blocked, need-input | respawn | drive | `act_minutes` |  |  |  | the design lane ended with no turn done: respawn it |
+| `lost` | exited, gone | up, loaded | none | none, working, blocked, need-input | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
 
 ### `merged`, `closed` (file `ended`) · reads lane
 

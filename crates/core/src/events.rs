@@ -1471,6 +1471,8 @@ fn fold_extended(s: &mut IssueState, e: &Event) {
         s.state = "ready".into();
     } else if s.state == "needs-human" && on("queued") {
         s.state = "queued".into();
+    } else if s.state == "needs-human" && e.str("stage").is_some() {
+        s.state = "design".into();
     } else if s.state == "needs-human" {
         s.state = if s.verdicts.is_empty() {
             "impl".into()

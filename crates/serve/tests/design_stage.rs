@@ -18,6 +18,8 @@ mod park;
 mod renders;
 #[path = "design_stage/rounds.rs"]
 mod rounds;
+#[path = "design_stage/waits.rs"]
+mod waits;
 
 static ONE: Mutex<()> = Mutex::new(());
 const ADDR: &str = "127.0.0.1:7777";

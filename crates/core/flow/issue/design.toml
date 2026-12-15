@@ -22,6 +22,15 @@ timeout = "act_minutes"
 say = "apply the answer"
 
 [[row]]
+id = "waiting-on"
+when = { lane = "*", host = "*", ask = ["none"], turn = ["waiting"] }
+do = "await-target"
+owner = "lane"
+timeout = "wait_max_hours"
+escalate = "owner"
+say = "the lane waits on a target that clears by itself: released when it clears"
+
+[[row]]
 id = "no-lane"
 when = { lane = ["none"], host = ["up", "loaded"], ask = ["none"], turn = "*" }
 do = "wait"
@@ -71,7 +80,7 @@ say = "the design lane ended: hand off for review, retried each pass"
 
 [[row]]
 id = "ended-no-push"
-when = { lane = ["done", "asleep"], host = ["up", "loaded"], ask = ["none"], turn = ["none", "working", "blocked", "need-input", "waiting"] }
+when = { lane = ["done", "asleep"], host = ["up", "loaded"], ask = ["none"], turn = ["none", "working", "blocked", "need-input"] }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"
@@ -79,7 +88,7 @@ say = "the design lane ended with no turn done: respawn it"
 
 [[row]]
 id = "lost"
-when = { lane = ["exited", "gone"], host = ["up", "loaded"], ask = ["none"], turn = ["none", "working", "blocked", "need-input", "waiting"] }
+when = { lane = ["exited", "gone"], host = ["up", "loaded"], ask = ["none"], turn = ["none", "working", "blocked", "need-input"] }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"

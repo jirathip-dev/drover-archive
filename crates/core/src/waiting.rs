@@ -228,7 +228,7 @@ pub(crate) fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Eve
 }
 
 pub(crate) fn open_wait<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
-    let t = turn(events, s).filter(|t| t.str("state") == Some("waiting"))?;
+    let t = crate::flow::facts::round_turn(events, s).filter(|t| t.str("state") == Some("waiting"))?;
     wait_cleared(events, t).is_none().then_some(t)
 }
 
