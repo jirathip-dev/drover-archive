@@ -83,6 +83,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
             };
             let used = match &end {
                 Ok(End::Slot(_, why)) => Used::Drop(why.clone()),
+                Ok(End::Waits(_)) => Used::Wait,
                 _ => Used::Keep,
             };
             co.release(ctx, r, &run, used);

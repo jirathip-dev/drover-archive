@@ -12,6 +12,8 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "approve.rs"]
+mod approve;
 #[path = "paths.rs"]
 mod paths;
 #[path = "pipeline_on.rs"]
@@ -621,7 +623,7 @@ fn an_approve_step_waits_for_the_owners_card() {
 }
 
 #[test]
-fn an_approved_step_finds_the_earlier_steps_kept_files_in_its_fresh_checkout() {
+fn an_approved_step_finds_the_earlier_steps_kept_files() {
     let w = world("pl-restore");
     let fake = Fake::default();
     let r = Host::new(&fake);
@@ -631,7 +633,7 @@ fn an_approved_step_finds_the_earlier_steps_kept_files_in_its_fresh_checkout() {
         [[step]]\nname = \"flop\"\nrun = \"mkdir -p junk && echo bad > junk/x && exit 1\"\n\
         heavy = false\noptional = true\nkeep = [\"junk/*\"]\n\n\
         [[step]]\nname = \"stage\"\n\
-        run = \"cat dist/SHA256SUMS && test ! -e loose.txt && test ! -e junk/x && echo staged\"\n\
+        run = \"cat dist/SHA256SUMS && echo staged\"\n\
         heavy = false\napprove = true\nsecrets = []\n";
     pipeline(&w, "publish", toml);
     let (id, code, out) = started(&w, &r, "publish");

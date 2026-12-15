@@ -693,6 +693,11 @@ pub(crate) fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<
     .map(drop)
 }
 
+pub(crate) fn worktree_move(r: &dyn Runner, repo: &Path, from: &Path, to: &Path) -> Result<(), GitError> {
+    let (f, t) = (from.to_string_lossy(), to.to_string_lossy());
+    ok_in(r, "worktree-move", repo, &["worktree", "move", f.as_ref(), t.as_ref()]).map(drop)
+}
+
 pub(crate) fn worktree_unlock(r: &dyn Runner, repo: &Path, at: &Path) -> Result<(), GitError> {
     let d = at.to_string_lossy();
     ok_in(r, "worktree-unlock", repo, &["worktree", "unlock", d.as_ref()]).map(drop)

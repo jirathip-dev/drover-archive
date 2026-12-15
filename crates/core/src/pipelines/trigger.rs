@@ -194,7 +194,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     }
     schedule(ctx, (r, &home), out, f, &loaded)?;
     stale(ctx, (r, &home), out, fleet)?;
-    approvals(ctx, out, fleet)?;
+    approvals(ctx, (r, &home), out, fleet)?;
     let hold = cfg.limits.start_hold_hours.saturating_mul(3600);
     for (run, why) in runs::release(ctx, r, fleet, (hold, cfg.limits.ci_start_minutes.saturating_mul(60)))? {
         writeln!(out, "{}: held run queued again ({why})", super::label(&run))?;
@@ -409,7 +409,7 @@ fn idle(ctx: &Ctx, r: &dyn Runner, c: &Run, quiet: u64) -> bool {
         && r.run("pgrep", &argv(&["-P", &c.pid.to_string()])).is_ok_and(none)
 }
 
-fn approvals(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<()> {
+fn approvals(ctx: &Ctx, (r, home): (&dyn Runner, &Path), out: &mut dyn Write, fleet: &str) -> Result<()> {
     let waiting = runs::in_state(ctx, fleet, "waiting-approval")?;
     if waiting.is_empty() {
         return Ok(());
@@ -435,6 +435,7 @@ fn approvals(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<()> {
             _ => continue,
         };
         if runs::end(ctx, run.id, "cancelled", &format!("{why} ({card})"))? {
+            super::checkout::drop_dead(ctx, r, home, &run);
             writeln!(out, "{}: cancelled: {why} ({card})", super::label(&run))?;
         }
     }

@@ -41,10 +41,11 @@ pub enum Made {
     Wait(String),
 }
 
-/// How a run lets its slot go.
+/// How a run lets its slot go: `Wait` parks a checkout of its own for the run's approved steps.
 pub enum Used {
     Keep,
     Drop(String),
+    Wait,
 }
 
 struct Slot {
@@ -68,6 +69,10 @@ pub struct Checkout {
 pub fn scratch(ctx: &Ctx, run: &Run) -> PathBuf {
     ctx.state
         .with_file_name(format!("{}{}-{}-{}", prefix(run), run.id, run.attempt, run.pid))
+}
+
+fn parked(ctx: &Ctx, run: &Run) -> PathBuf {
+    ctx.state.with_file_name(format!("{}{}-wait", prefix(run), run.id))
 }
 
 fn prefix(run: &Run) -> String {
@@ -350,11 +355,15 @@ impl Checkout {
     /// Let it go once the run ends: a slot kept with its marker, or deleted and logged `slot-dropped`; a checkout of its own removed.
     pub fn release(self, ctx: &Ctx, r: &dyn Runner, run: &Run, used: Used) {
         let Some(slot) = self.slot else {
-            drop_checkout(r, &self.home, &self.dir);
+            let to = parked(ctx, run);
+            let park = matches!(used, Used::Wait) && git::worktree_move(r, &self.home, &self.dir, &to).is_ok();
+            if !park {
+                drop_checkout(r, &self.home, &self.dir);
+            }
             return;
         };
         match used {
-            Used::Keep => cache::mark(&slot.dir, &marker(run, (slot.born, ctx.now))),
+            Used::Keep | Used::Wait => cache::mark(&slot.dir, &marker(run, (slot.born, ctx.now))),
             Used::Drop(why) => drop_slot(ctx, r, &self.home, &slot.dir, (run.id, &why)),
         }
         cache::free(&slot.dir);
@@ -376,16 +385,23 @@ fn alone(ctx: &Ctx, r: &dyn Runner, home: &Path, run: &Run, (tree, cold): (Strin
     let dir = scratch(ctx, run);
     let dead = |pid: u32| !crate::drive::alive(r, &pid.to_string(), 0);
     sweep(r, home, (&dir, &prefix(run), run.pid), &dead);
-    let fresh = || {
-        drop_checkout(r, home, &dir);
-        if let Some(name) = dir.file_name() {
-            std::fs::remove_dir_all(home.join("worktrees").join(name)).ok();
+    let left = parked(ctx, run);
+    let resumed = left.exists() && git::worktree_move(r, home, &left, &dir).is_ok();
+    if !resumed {
+        if left.exists() {
+            drop_checkout(r, home, &left);
         }
+        let fresh = || {
+            drop_checkout(r, home, &dir);
+            if let Some(name) = dir.file_name() {
+                std::fs::remove_dir_all(home.join("worktrees").join(name)).ok();
+            }
+            git::worktree_add_detached(r, home, &dir, &run.sha)
+        };
         git::worktree_add_detached(r, home, &dir, &run.sha)
-    };
-    git::worktree_add_detached(r, home, &dir, &run.sha)
-        .or_else(|_| fresh())
-        .map_err(|e| format!("checkout of {:.7} failed: {e:#}", run.sha))?;
+            .or_else(|_| fresh())
+            .map_err(|e| format!("checkout of {:.7} failed: {e:#}", run.sha))?;
+    }
     let co = Checkout {
         dir,
         home: home.to_path_buf(),
@@ -466,6 +482,7 @@ fn sweep(r: &dyn Runner, home: &Path, (mine, start, me): (&Path, &str, u32), dea
 }
 
 pub(crate) fn drop_dead(ctx: &Ctx, r: &dyn Runner, home: &Path, run: &Run) {
+    drop_checkout(r, home, &parked(ctx, run));
     drop_checkout(r, home, &scratch(ctx, run));
 }
 
