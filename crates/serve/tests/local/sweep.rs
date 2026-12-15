@@ -569,7 +569,7 @@ impl drover::runner::Runner for SweepJob<'_> {
     }
 }
 
-fn land_red_tiers(w: &World) -> String {
+fn land_red_tiers(w: &World, gk: &str) -> String {
     let mut cfg = std::fs::read_to_string(&w.c.config).unwrap();
     for off in [
         "lesson",
@@ -587,7 +587,7 @@ fn land_red_tiers(w: &World) -> String {
     land(
         w,
         &[
-            (".gatekeeper/run", Some(GK)),
+            (".gatekeeper/run", Some(gk)),
             (".drover/tiers.toml", Some(TIERS)),
             ("red-rust-dead-code", Some(DEAD)),
         ],
@@ -604,7 +604,7 @@ fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
         .reply("which shed", "/opt/shed/bin/shed\n")
         .pressure("1\n");
     let r = Host::new(&fake);
-    let head = land_red_tiers(&w);
+    let head = land_red_tiers(&w, GK);
     assert_eq!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap(), []);
 
     let run_job = |c: &drover::Ctx, args: &[&str]| run(c, &SweepJob { c: c.clone(), host: &r }, args);
@@ -649,6 +649,70 @@ fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
     assert!(out.contains("filed sendmeter#2300: cleanup: sendmeter"), "{out}");
     assert_eq!(kinds(&w, "job-filed").len(), 1);
     assert_eq!(kinds(&w, "sweep-checked").len(), 1);
+}
+
+#[test]
+fn a_red_gates_full_log_outlives_the_checkout_and_the_cleanup_issue_names_it() {
+    let w = world("sweep-full-log");
+    let _sh = FakeShed::attached(&w.c);
+    let fake = Fake::default()
+        .reply("herdr status", "server:\n  status: running\n")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .pressure("1\n");
+    let r = Host::new(&fake);
+    let full_gk = GK.replacen(
+        "printf 'FAIL",
+        "mkdir -p target/gatekeeper && { seq -f 'x.rs:%g: dead' 1 108; echo 'dead-code: 9 files, 108 findings'; } \
+         > \"target/gatekeeper/$(echo \"$gate\" | tr / -).log\"\nprintf 'FAIL",
+        1,
+    );
+    land_red_tiers(&w, &full_gk);
+    let job = |c: &drover::Ctx| {
+        run(
+            c,
+            &SweepJob { c: c.clone(), host: &r },
+            &["job", "sendmeter", "cleanup"],
+        )
+    };
+    assert_eq!(job(&w.c).0, 0);
+    let id = runs::list(&w.c, "sendmeter", Some("daily")).unwrap()[0].id;
+    swept(&w, &r, id, 1);
+    let (code, out) = job(&at(&w, 2));
+    assert!(code == 0 || code == 4, "{code} {out}");
+    assert!(out.contains("filed sendmeter#2300: cleanup: sendmeter"), "{out}");
+
+    let pipelines = w.c.state.with_file_name("pipelines");
+    let scratch = format!("pipeline-sendmeter-{id}-");
+    let left = std::fs::read_dir(w.c.state.parent().unwrap()).unwrap().flatten();
+    let left: Vec<_> = left
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&scratch))
+        .collect();
+    assert!(left.is_empty(), "the sweep's checkout is removed: {left:?}");
+    let all = runs::steps(&w.c, id).unwrap();
+    let dead = all.iter().find(|s| s.name == "rust/dead-code").unwrap();
+    let full = Path::new(&dead.kept_dir).join("gatekeeper/rust-dead-code.log");
+    assert!(
+        full.starts_with(pipelines.join("sendmeter").join(id.to_string())),
+        "{}",
+        full.display()
+    );
+    assert!(
+        std::fs::read_to_string(&full).unwrap().contains("x.rs:108: dead"),
+        "{}",
+        full.display()
+    );
+
+    let (code, body) = run(&w.c, &r, &["issue", "show", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{body}");
+    let named = format!(
+        "- crates/core/src/x.rs: pub fn held_row: no other crate names it\nfull log: {} (108 findings)\n",
+        full.display()
+    );
+    assert!(body.contains(&named), "{body}");
+
+    let (code, shown) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &id.to_string()]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains(&format!("    kept {}\n", full.display())), "{shown}");
 }
 
 const SCOPE_AWARE_GK: &str = "#!/bin/sh\n\

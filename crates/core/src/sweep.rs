@@ -289,6 +289,20 @@ fn found(s: &StepRun) -> Vec<Finding> {
     all
 }
 
+fn full_log(s: &StepRun) -> Option<String> {
+    let full = crate::forge::checks::full_findings(Path::new(&s.kept_dir), &s.name);
+    let text = std::fs::read_to_string(&full).ok()?;
+    let count = text.lines().rev().find_map(|l| {
+        let words: Vec<&str> = l.split([' ', ',', ':']).filter(|w| !w.is_empty()).collect();
+        words.windows(2).find_map(|w| match w {
+            [n, "findings" | "finding"] => n.parse::<u64>().ok(),
+            _ => None,
+        })
+    });
+    let count = count.map_or_else(String::new, |n| format!(" ({n} findings)"));
+    Some(format!("full log: {}{count}", full.display()))
+}
+
 fn ended(
     ctx: &Ctx,
     cfg: &Config,
@@ -340,6 +354,9 @@ fn ended(
         }
         for f in findings {
             writeln!(out, "- {f}")?;
+        }
+        if let Some(line) = full_log(s) {
+            writeln!(out, "{line}")?;
         }
     }
     let logs = (steps.first()).and_then(|s| Path::new(&s.log_path).parent().map(|d| d.display().to_string()));

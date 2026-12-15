@@ -34,7 +34,9 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
   `soak: <gate>` per red gate, as it does from gatekeeper's scheduled run on a GitHub fleet.
 - Once that run ends it is read once and logged `sweep-checked`. Clean: the open cleanup issue closes. Red: one
   `cleanup: <fleet> <date>` issue goes on top of the queue for an `impl` lane, listing each finding line by gate and
-  the PRs merged since the last clean sweep. A red sweep while that issue is open files nothing.
+  the PRs merged since the last clean sweep. Each red gate also names its full log, kept under
+  `pipelines/<fleet>/<run>/` once the checkout is gone, with its finding count when the log states one (#3047).
+  A red sweep while that issue is open files nothing.
 - A run that is held, cancelled or ends in error (an infrastructure fault) is never read: it files nothing, logs no
   `sweep-checked`, and the next sweep is asked once `sweep_hours` passed.
 
