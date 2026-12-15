@@ -31,8 +31,13 @@ fn fake(extra: &[(&str, &str)]) -> Fake {
 }
 
 fn lane(name: &str) -> (drover::Ctx, FakeShed) {
+    lane_in(name, &|_| String::new())
+}
+
+fn lane_in(name: &str, extra: &dyn Fn(&std::path::Path) -> String) -> (drover::Ctx, FakeShed) {
     set_env("DROVER_LANE", "sendmeter:12:impl");
-    let c = ctx(&tmpdir(name), CONFIG);
+    let dir = tmpdir(name);
+    let c = ctx(&dir, &format!("{CONFIG}{}", extra(&dir)));
     let sh = FakeShed::new();
     sh.attach(&c);
     let wt = c.worktrees.join("sendmeter/issue-12");
@@ -353,4 +358,103 @@ fn a_hibernated_lanes_cleared_wait_lands_before_it_is_logged_then_the_stall_ladd
         "{why}"
     );
     assert!(kinds(&c, "needs-human").is_empty());
+}
+
+const GATEKEEPER: &str = "release:jirathip-dev/gatekeeper@1.13.0";
+
+fn gatekeeper_fleet(dir: &std::path::Path, mirror: &str) -> String {
+    format!(
+        "\n[fleet.gatekeeper]\nrepo = \"jirathip-dev/gatekeeper\"\nlocal = \"{}\"\nintegration = \"staging\"\n\
+         tracker = \"local\"\nissue_start = 100\nforge = \"local\"\nforge_path = \"{}\"\nlocal_check = \"./check.sh\"\n{mirror}",
+        dir.join("gatekeeper").display(),
+        dir.join("forge/gatekeeper.git").display()
+    )
+}
+
+const PUBLISHING: &str =
+    "[[fleet.gatekeeper.mirror]]\nname = \"github\"\nurl = \"https://github.com/jirathip-dev/gatekeeper\"\npublish_releases = true\n";
+
+fn release_dir(c: &drover::Ctx, tag: &str) -> std::path::PathBuf {
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let forge = cfg.fleet("gatekeeper").unwrap().forge_origin().unwrap();
+    let d = std::path::Path::new(&forge)
+        .parent()
+        .unwrap()
+        .join("releases/gatekeeper")
+        .join(tag);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn assets(c: &drover::Ctx, tag: &str) {
+    let d = release_dir(c, tag);
+    std::fs::write(d.join("gatekeeper-aarch64-apple-darwin.tar.gz"), "bin").unwrap();
+    std::fs::write(d.join("SHA256SUMS"), "00  gatekeeper-aarch64-apple-darwin.tar.gz\n").unwrap();
+}
+
+fn mirrored(c: &drover::Ctx, tag: &str) {
+    let d = json!({"mirror": "github", "tag": tag, "assets": ["SHA256SUMS"]});
+    append(&c.state, &Event::new(10, "gatekeeper", None, "release-mirrored", d)).unwrap();
+}
+
+#[test]
+fn a_tag_whose_release_has_no_assets_does_not_clear_a_release_wait() {
+    let (c, sh) = lane_in("wait-release-unpublished", &|d| gatekeeper_fleet(d, PUBLISHING));
+    assets(&c, "v1.12.0");
+    mirrored(&c, "v1.12.0");
+    wait(&c, &fake(&[]), GATEKEEPER);
+    let r = fake(&[(TAGS, &tags(&["v1.12.0", "v1.13.0"]))]);
+    drive(&c, &r);
+    release_dir(&c, "v1.13.0");
+    drive(&at(&c, 600), &r);
+    assert!(r.called(TAGS));
+    assert_eq!(told(&sh, GATEKEEPER), 0, "a tag is not a release: {:?}", sh.methods());
+    assert!(kinds(&c, "wait-cleared").is_empty());
+    assert!(kinds(&c, "wait-check-failed").is_empty());
+    no_card(&c);
+}
+
+#[test]
+fn a_release_wait_clears_once_its_assets_are_published_on_the_mirror() {
+    let (c, sh) = lane_in("wait-release-published", &|d| gatekeeper_fleet(d, PUBLISHING));
+    wait(&c, &fake(&[]), GATEKEEPER);
+    let r = fake(&[(TAGS, &tags(&["v1.13.0"]))]);
+    assets(&c, "v1.13.0");
+    drive(&c, &r);
+    assert_eq!(
+        told(&sh, GATEKEEPER),
+        0,
+        "built but not on the mirror's release page yet"
+    );
+    mirrored(&c, "v1.13.0");
+    let out = drive(&at(&c, 60), &r);
+    assert!(
+        out.contains(&format!("sendmeter #12 wait cleared: {GATEKEEPER}")),
+        "{out}"
+    );
+    assert_eq!(told(&sh, GATEKEEPER), 1, "{:?}", sh.methods());
+    no_card(&c);
+}
+
+#[test]
+fn a_local_release_with_no_mirror_publishing_clears_once_its_assets_are_built() {
+    let (c, sh) = lane_in("wait-release-local", &|d| gatekeeper_fleet(d, ""));
+    assets(&c, "v1.12.0");
+    wait(&c, &fake(&[]), GATEKEEPER);
+    let r = fake(&[(TAGS, &tags(&["v1.12.0", "v1.13.0"]))]);
+    drive(&c, &r);
+    assert_eq!(told(&sh, GATEKEEPER), 0);
+    assets(&c, "v1.13.0");
+    drive(&at(&c, 60), &r);
+    assert_eq!(told(&sh, GATEKEEPER), 1, "{:?}", sh.methods());
+}
+
+#[test]
+fn a_fleet_that_publishes_no_releases_clears_a_release_wait_on_the_tag() {
+    let (c, sh) = lane_in("wait-release-unpublishing", &|d| gatekeeper_fleet(d, ""));
+    wait(&c, &fake(&[]), GATEKEEPER);
+    let r = fake(&[(TAGS, &tags(&["v1.13.0"]))]);
+    drive(&c, &r);
+    no_gh(&r);
+    assert_eq!(told(&sh, GATEKEEPER), 1, "{:?}", sh.methods());
 }

@@ -1,4 +1,4 @@
-use crate::config::{Config, ForgeKind};
+use crate::config::{Config, ForgeKind, ReleaseKind};
 use crate::events::{append, Event, IssueState, Json, States};
 use crate::runner::Runner;
 use crate::Ctx;
@@ -30,7 +30,7 @@ pub fn target(on: &str) -> Result<()> {
     )
 }
 
-fn tagged(cfg: &Config, r: &dyn Runner, repo: &str, version: &str) -> Result<bool, String> {
+fn tagged(cfg: &Config, r: &dyn Runner, repo: &str, version: &str) -> Result<Option<String>, String> {
     let own = cfg.fleet.values().find(|f| f.repo == repo);
     let url = match own {
         Some(f) if f.forge == ForgeKind::Local => f.forge_origin(),
@@ -50,7 +50,37 @@ fn tagged(cfg: &Config, r: &dyn Runner, repo: &str, version: &str) -> Result<boo
         .stdout
         .lines()
         .filter_map(|l| l.split_once('\t')?.1.strip_prefix("refs/tags/"));
-    Ok(names.map(|t| t.trim_end_matches("^{}")).any(|t| bare(t) == want))
+    let tag = names.map(|t| t.trim_end_matches("^{}")).find(|t| bare(t) == want);
+    Ok(tag.map(String::from))
+}
+
+fn published(ctx: &Ctx, cfg: &Config, repo: &str, tag: &str) -> Result<bool, String> {
+    let own = cfg
+        .fleet
+        .values()
+        .find(|f| f.repo == repo && f.release_mode() == ReleaseKind::Local);
+    let Some(f) = own else { return Ok(true) };
+    let root = f.releases_dir().filter(|d| d.is_dir());
+    let mirrors: Vec<&str> = f
+        .mirror
+        .iter()
+        .filter(|m| m.publish_releases)
+        .map(|m| m.name.as_str())
+        .collect();
+    if root.is_none() && mirrors.is_empty() {
+        return Ok(true);
+    }
+    let sums = crate::forge::releases::SUMS;
+    if !root.is_some_and(|d| d.join(tag).join(sums).is_file()) {
+        return Ok(false);
+    }
+    let mirrored = crate::events::since(&ctx.state, &["release-mirrored"], 0).map_err(|e| format!("{e:#}"))?;
+    let on = |m: &str| {
+        mirrored
+            .iter()
+            .any(|e| e.fleet == f.name && e.str("mirror") == Some(m) && e.str("tag") == Some(tag))
+    };
+    Ok(mirrors.into_iter().all(on))
 }
 
 fn cleared(
@@ -74,7 +104,10 @@ fn cleared(
         return Ok(moved || ran);
     }
     if let Some((repo, version)) = on.strip_prefix("release:").and_then(|x| x.split_once('@')) {
-        return tagged(cfg, r, repo, version);
+        return match tagged(cfg, r, repo, version)? {
+            Some(tag) => published(ctx, cfg, repo, &tag),
+            None => Ok(false),
+        };
     }
     let Some((at, Ok(n))) = on.rsplit_once('#').map(|(a, n)| (a, n.parse::<u64>())) else {
         return Ok(false);
