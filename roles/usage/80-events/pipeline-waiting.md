@@ -1,0 +1,1 @@
+- `pipeline-waiting` (a pipeline run): an `approve` step waits for the owner's run card in the desk thread.

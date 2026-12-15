@@ -808,16 +808,16 @@ fn drive_halts_a_red_bump_ci_with_cut_failed_and_spawns_no_lane() {
 }
 
 fn documented_release_toml() -> &'static str {
-    let docs = include_str!("../../../docs/releases.md");
+    let docs = include_str!("../../../docs/releases/cut.md");
     let section = docs
         .split("### `.drover/release.toml`")
         .nth(1)
-        .expect("docs/releases.md missing release.toml section");
+        .expect("docs/releases/cut.md missing release.toml section");
     section
         .split("```toml\n")
         .nth(1)
         .and_then(|s| s.split("\n```").next())
-        .expect("docs/releases.md missing toml code block")
+        .expect("docs/releases/cut.md missing toml code block")
 }
 
 fn docs_fixture_files() -> Vec<(&'static str, &'static str)> {

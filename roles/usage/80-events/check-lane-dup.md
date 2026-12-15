@@ -1,0 +1,1 @@
+- `lane-dup` (`drover check`): two live processes of one key; the next drive pass stops all but the newest.

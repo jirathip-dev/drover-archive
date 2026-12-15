@@ -1,0 +1,1 @@
+- `handoff-failed` (drive, #2783): a design or architect lane's `turn done` at its pushed head whose hand-off still fails `escalate_minutes` (30) after it, naming the error; once per head. Till then drive retries the hand-off each pass, never respawns the lane or files a card, and `drover waiting` shows `waits on: design hand-off`.

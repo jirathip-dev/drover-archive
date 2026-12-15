@@ -50,6 +50,15 @@
               "value": ""
             },
             {
+              "doc": "a lane `working` this long with an unchanged screen, ~0% CPU and no child process is hung: its turn is cancelled and prompted to continue; hung this long again, its work is saved to `wip/` and it respawns",
+              "keyboard": "number",
+              "label": "hang_minutes",
+              "name": "limits.hang_minutes",
+              "placeholder": "default 15",
+              "type": "text",
+              "value": ""
+            },
+            {
               "doc": "a PR head with no checks this long after its push alerts `ci-missing`; a check run held this long alerts `check-held`, or is queued again when a load-scaled kill held it",
               "keyboard": "number",
               "label": "ci_start_minutes",
@@ -1010,6 +1019,15 @@
               "keyboard": "number",
               "label": "orchestrator_reply_minutes",
               "name": "limits.orchestrator_reply_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an orchestrator `working` this long with no output, CPU or reply to an owner message has its turn cancelled and the message retyped; silent this long again, its session restarts",
+              "keyboard": "number",
+              "label": "orchestrator_hung_minutes",
+              "name": "limits.orchestrator_hung_minutes",
               "placeholder": "default 10",
               "type": "text",
               "value": ""

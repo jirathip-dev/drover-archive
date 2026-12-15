@@ -1,0 +1,1 @@
+- `watch-red-long` (the release watch): a release issue's job red past `base_red_hours`, once per episode.

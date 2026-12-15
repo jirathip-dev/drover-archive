@@ -1,0 +1,1 @@
+- `pipeline-invalid` (a pipeline run): a pipeline file did not load: file, line, error; once per error; the other pipelines still run.

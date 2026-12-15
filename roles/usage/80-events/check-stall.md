@@ -1,0 +1,1 @@
+- `stall` (`drover check`): a lane quiet past `stall_minutes`.

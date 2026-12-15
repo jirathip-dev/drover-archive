@@ -1,0 +1,1 @@
+- `check-error` (a check run): a `check` run that cannot run as written: told to the fleet's orchestrator once, then one pushed owner card until a check passes; the PR's check stays pending.

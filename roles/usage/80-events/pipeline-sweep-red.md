@@ -1,0 +1,1 @@
+- `sweep-red` (the cleanup sweep, #2648): a cleanup issue open through `sweep_red_max` (3) red sweeps, once per cleanup issue: every other queued issue's first start is held `SWEEP_RED` until it merges or closes.

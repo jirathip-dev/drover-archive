@@ -29,13 +29,13 @@
 ### A new screen or block
 
 - Edit: its builder in crates/api/src/serve/screens/<area>.rs (the route in `build_screen`, crates/api/src/serve/screens/mod.rs), its renderer in web/src/blocks.ts, its doc in docs/serve/screens.md; a mockup first under docs/design/<slug>/ when the issue asks for one.
-- Rerun: `just types` (assets/types/api.d.ts), `just gen` (web/dist), `BLESS=1 cargo test -p drover-serve --test screen_fixtures` (fixtures/screens), then `just guard`.
+- Rerun: `just types` (assets/types/api.d.ts), `just gen` (web/dist), `just gen` (fixtures/screens), then `just guard`.
 - Proof: crates/serve/tests/screen_fixtures.rs and the 390 px UI gates (crates/serve/tests/ui/).
 - Don't: build HTML in crates/api or crates/server, hand-copy a generated type, or retype a key of crates/serve/tests/golden/contract/v1/.
 
 ### A new event kind
 
-- Edit: `Event::new(ts, fleet, issue, "kind", data)` where it happens (crates/core/src/events.rs), with `.passive()` or `.push()` set at that call; a kind that moves an issue gets its row in crates/core/flow/<flow>/<state>.toml; an alerting kind its line in roles/usage/80-events.md.
+- Edit: `Event::new(ts, fleet, issue, "kind", data)` where it happens (crates/core/src/events.rs), with `.passive()` or `.push()` set at that call; a kind that moves an issue gets its row in crates/core/flow/<flow>/<state>.toml; an alerting kind its own file in roles/usage/80-events/ (<emitter>-<event>.md).
 - Rerun: `just gen` (docs/flow.md, docs/workflow.md).
 - Proof: a crates/serve/tests/ test that drives the real command or tick and asserts the logged event; crates/serve/tests/flow_table.rs for a new row.
 - Don't: add a kind to crates/core/src/events/passive.rs or push.rs (frozen), or write the next-step line outside crate::promise::Say.

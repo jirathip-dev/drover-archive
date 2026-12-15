@@ -1,0 +1,1 @@
+- `orphan-lane` (`drover check`): a live agent named like a lane with no spawn event; `spawn` adopts it.

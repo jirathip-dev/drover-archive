@@ -1,0 +1,1 @@
+- `pipeline-failed` (a pipeline run): a run of a pipeline other than `check` failed: fleet, pipeline, step, sha, the log's tail.

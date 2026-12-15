@@ -33,10 +33,10 @@ crates/core/src/config.rs: pub fn set_value: no other crate names it
 crates/core/src/config.rs: pub fn show_md: no other crate names it
 crates/core/src/config.rs: pub fn start_max: no other crate names it
 crates/core/src/config.rs: pub fn start_release: no other crate names it
-crates/core/src/db.rs: pub fn archive_events: no other crate names it
-crates/core/src/db.rs: pub fn rename_fleet: no other crate names it
-crates/core/src/db.rs: pub fn store_now: no other crate names it
-crates/core/src/db.rs: pub fn try_list: no other crate names it
+crates/core/src/db/archive.rs: pub fn archive_events: no other crate names it
+crates/core/src/db/archive.rs: pub fn rename_fleet: no other crate names it
+crates/core/src/db/store.rs: pub fn store_now: no other crate names it
+crates/core/src/db/store.rs: pub fn try_list: no other crate names it
 crates/core/src/design.rs: pub const OPTIONS: no other crate names it
 crates/core/src/design.rs: pub fn is_approval: no other crate names it
 crates/core/src/doctor.rs: pub fn serve_plist: no other crate names it

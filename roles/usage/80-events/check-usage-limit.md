@@ -1,0 +1,1 @@
+- `usage-limit` / `signed-out` (`drover check`): a lane's banner or sign-in prompt: new lanes wait.

@@ -1,0 +1,1 @@
+- `lane-hog` (`drover check`): on the main host over its load limit, a lane over half its CPUs 3 drive passes running: drive pauses it once, the owner's ask kills its processes or lets it run.

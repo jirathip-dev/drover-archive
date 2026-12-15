@@ -1,0 +1,1 @@
+- `cut-failed` (`drover release`, #2897): an automated cut halted on bump CI/review/conflict, guarded promote, or tag; no tag is created until `drover release <fleet> resume`.

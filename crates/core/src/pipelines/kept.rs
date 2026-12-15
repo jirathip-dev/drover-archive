@@ -1,4 +1,4 @@
-use super::runs::{self, Run};
+use super::runs::{self, Run, StepRun};
 use crate::check::{du, gb};
 use crate::config::Config;
 use crate::events::{append, Event};
@@ -67,4 +67,64 @@ pub fn prune(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, dry: bool) -> Result<
         )?;
     }
     Ok(freed)
+}
+
+pub(super) fn all_files(root: &Path, d: &Path, all: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(d) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.file_name().is_some_and(|n| n == ".git") {
+            continue;
+        }
+        if p.is_dir() {
+            all_files(root, &p, all);
+        } else if let Ok(rel) = p.strip_prefix(root) {
+            all.push(rel.to_path_buf());
+        }
+    }
+}
+
+pub(super) fn keep(dir: &Path, (name, globs): (&str, &[String]), to: &Path) {
+    std::fs::remove_dir_all(to).ok();
+    let gk = dir.join("target/gatekeeper/files");
+    if gk.is_dir() {
+        if let Some(p) = to.parent() {
+            std::fs::create_dir_all(p).ok();
+        }
+        std::fs::rename(&gk, to).ok();
+    }
+    let full = crate::forge::checks::full_findings(to, name);
+    if let Some(at) = full.parent() {
+        for f in [full.file_name(), Some("report.json".as_ref())].into_iter().flatten() {
+            let from = dir.join("target/gatekeeper").join(f);
+            if from.is_file() && std::fs::create_dir_all(at).is_ok() {
+                std::fs::copy(from, at.join(f)).ok();
+            }
+        }
+    }
+    copy_kept(dir, globs, to);
+}
+
+pub(super) fn restore(dir: &Path, steps: &[StepRun]) {
+    for s in steps.iter().filter(|s| s.state == "success") {
+        copy_kept(Path::new(&s.kept_dir), &s.spec.keep, dir);
+    }
+}
+
+fn copy_kept(from: &Path, globs: &[String], to: &Path) {
+    if globs.is_empty() {
+        return;
+    }
+    let mut all = vec![];
+    all_files(from, from, &mut all);
+    for rel in all {
+        let r = rel.to_string_lossy();
+        if globs.iter().any(|g| crate::config::glob(g.as_bytes(), r.as_bytes())) {
+            let at = to.join(&rel);
+            if let Some(p) = at.parent() {
+                std::fs::create_dir_all(p).ok();
+            }
+            std::fs::copy(from.join(&rel), at).ok();
+        }
+    }
 }

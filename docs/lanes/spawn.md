@@ -113,7 +113,7 @@ deletes each fleet clone's local branch named like a lane (`issue-N`, a check's 
 worktree whose issue is merged or closed, after a `--prune` fetch (a `forge = "local"` branch deleted at merge counts as gone); commits under no remote
 ref and no reviewed head go to `wip/` first; one line per clone, `--verbose` lists each branch. A drover-made clone (a lane's first
 use of a host) takes the integration branch only, and its later fetches skip `wip/*`. drover itself never comes from
-a clone: a host installs a signed release ([A manual install](../releases.md#a-manual-install)) and `self-update`
+a clone: a host installs a signed release ([A manual install](../releases/manual.md)) and `self-update`
 keeps it current.
 `drover clean <fleet> --lane <agent>` applies `clean`'s safety to one lane and refuses
 `UNSAFE_CLEAN` with the reason. #605: a merged or closed issue's lane whose agent is not `working` for

@@ -58,7 +58,7 @@ gh auth status
 shed --version
 ```
 
-Then install drover from its latest release: [releases](releases.md#a-manual-install). Check it worked: open a new
+Then install drover from its latest release: [releases](releases/manual.md). Check it worked: open a new
 shell and run `drover --version`. After that the self-update job keeps it current on every host
 ([releases](releases.md)). drover's macOS build is Developer ID signed and notarized in CI; nothing signs it locally.
 

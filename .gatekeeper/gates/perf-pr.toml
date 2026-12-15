@@ -8,7 +8,7 @@ needs = ["quiet-host"]
 paths = [
     "crates/core/src/drive.rs",
     "crates/core/src/drive/**",
-    "crates/core/src/db.rs",
+    "crates/core/src/db/**",
     "crates/core/src/events.rs",
     "crates/core/src/events/**",
     "crates/core/src/view*",

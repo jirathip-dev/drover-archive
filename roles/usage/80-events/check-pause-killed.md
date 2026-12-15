@@ -1,0 +1,1 @@
+- `pause-killed` (`drover check`, passive): a paused fleet past `pause_kill_minutes` (15; `0` off) snapshots dirty/unpushed work to `wip/` and closes live panes while keeping worktrees and issue state; `SECRET_IN_WIP` keeps the pane and emits one `wip-blocked` per pause episode.

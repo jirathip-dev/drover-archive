@@ -1,0 +1,1 @@
+- `mirror-leak` (the mirror step): judged per ref: a public mirror's ref whose new commit messages, or a line its new commits added that is still in its own head's tree, hit a `PUBLIC_LEAK` pattern is held, once per mirror, ref and pattern; the clean refs are still pushed; the ref, pattern, commit and `file:line`, never the value.

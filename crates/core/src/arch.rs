@@ -176,8 +176,12 @@ pub fn check(
     let base_text = std::fs::read_to_string(base_path).unwrap_or_default();
     let trimmed = base_text.lines().map(str::trim);
     let crossings: BTreeSet<&str> = trimmed.filter(|l| l.contains(" -> ")).collect();
-    let base = sizes(&base_text);
-    let (mut diff, mut frozen, mut was) = (vec![], Frozen::default(), BTreeMap::new());
+    let listed: BTreeSet<&str> = base_text
+        .lines()
+        .filter(|l| !l.contains(" -> "))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    let (mut diff, mut frozen) = (vec![], Frozen::default());
     if let Some(b) = since {
         let o = r.run("git", &argv(&["diff", "-U0", "--no-color", "--no-ext-diff", b]))?;
         anyhow::ensure!(o.code == 0, "git diff {b}: {}", o.stderr.trim());
@@ -187,7 +191,6 @@ pub fn check(
             let f: Frozen = toml::from_str(&o.stdout).with_context(|| format!("parsing {b}:{}", config.display()))?;
             frozen = f;
         }
-        was = sizes(&r.run("git", &argv(&["show", &format!("{b}:./{base_path}")]))?.stdout);
     }
     let mut files = vec![];
     walk(Path::new("."), &a.named(), &mut files);
@@ -242,20 +245,26 @@ pub fn check(
             sizes.extend(each.map(|(name, at, n)| (format!("{p}:{name}"), at, n, s.max_fn_lines)));
             for (key, at, n, max) in sizes {
                 let hit = |c: &Change| c.file == *p && (key == *p || (at..=at + n).contains(&c.at));
-                let kept = was.get(&key).filter(|&w| base.get(&key) >= Some(w));
-                if let Some(w) = kept.filter(|_| diff.iter().any(hit)) {
-                    bad.push(format!("{key}: touched, so its baseline entry {w} must shrink"));
-                }
                 let Some(max) = max.filter(|&m| n > m) else { continue };
                 let e = now.entry(key.clone()).or_default();
                 *e = n.max(*e);
-                match base.get(&key) {
-                    Some(&was) if n <= was => {}
-                    was => bad.push(format!("{p}:{at}: `{key}` is {n} lines, over {max} (baseline {was:?})")),
+                if !listed.contains(key.as_str()) {
+                    bad.push(format!("{p}:{at}: `{key}` is {n} lines, over {max}"));
+                } else if let Some(b) = since.filter(|_| diff.iter().any(hit)) {
+                    let was = base_len(r, b, p, &key, ext).filter(|&w| n >= w);
+                    bad.extend(
+                        was.map(|w| format!("{key}: touched, so it must shrink: {w} lines at the base, {n} now")),
+                    );
                 }
             }
         }
     }
+    let ruled = |k: &str| {
+        let f = k.split(':').next().unwrap_or(k);
+        a.size.iter().any(|s| any(&s.paths, f) && !any(&s.exclude, f))
+    };
+    let stale = listed.iter().filter(|k| ruled(k) && !now.contains_key(**k));
+    bad.extend(stale.map(|k| format!("{k}: no longer over its limit: delete it from {base_path}")));
     bad.extend(due);
     bad.extend(frozen_adds(&a, &frozen, &diff));
     bad.extend(unsized_shared(&a, config));
@@ -278,7 +287,7 @@ pub fn check(
     if write {
         let known = |k: &&String| crossings.is_empty() || crossings.contains(k.as_str());
         let (keep, grown): (Vec<_>, Vec<_>) = crossed.iter().partition(known);
-        let sizes = now.iter().map(|(k, n)| format!("{k} {n}\n"));
+        let sizes = now.keys().map(|k| format!("{k}\n"));
         let text: String = sizes.chain(keep.iter().map(|k| format!("{k}\n"))).collect();
         std::fs::write(base_path, text)?;
         let (n, c) = (now.len(), keep.len());
@@ -294,9 +303,16 @@ pub fn check(
     Ok(i32::from(!bad.is_empty()))
 }
 
-fn sizes(baseline: &str) -> BTreeMap<String, usize> {
-    let each = baseline.lines().filter_map(|l| l.trim().rsplit_once(' '));
-    each.filter_map(|(k, n)| Some((k.into(), n.parse().ok()?))).collect()
+fn base_len(r: &dyn Runner, rev: &str, file: &str, key: &str, ext: &str) -> Option<usize> {
+    let o = r
+        .run("git", &argv(&["show", &format!("{rev}:./{file}")]))
+        .ok()
+        .filter(|o| o.code == 0)?;
+    let lines: Vec<&str> = o.stdout.lines().collect();
+    let Some(name) = key.strip_prefix(file).and_then(|k| k.strip_prefix(':')) else {
+        return Some(lines.len());
+    };
+    fns(&lines, ext).into_iter().filter(|f| f.0 == name).map(|f| f.2).max()
 }
 
 fn expired<'a>(f: &'a str, src: &'a str, today: &'a str) -> impl Iterator<Item = String> + 'a {

@@ -11,6 +11,9 @@ frozen = [
     "docs/lanes.md",
     "docs/hosts.md",
     "docs/config.md",
+    ".drover/arch-baseline.txt",
+    "docs/releases.md",
+    "roles/usage/80-events.md",
 ]
 generated = [
     "assets/types/api.d.ts",
@@ -35,6 +38,7 @@ generated = [
     "crates/serve/tests/golden/private-names/names",
     "crates/serve/tests/golden/private-names/lines.md",
     "crates/serve/tests/golden/private-names/expect",
+    "fixtures/screens/workflow.demo.json",
 ]
 generate = "sh scripts/arch-gen.sh"
 shared = [
@@ -91,6 +95,14 @@ glob = "*.md"
 
 [[collect]]
 dir = "docs/config"
+glob = "*.md"
+
+[[collect]]
+dir = "docs/releases"
+glob = "*.md"
+
+[[collect]]
+dir = "roles/usage/80-events"
 glob = "*.md"
 
 [comments]
@@ -430,6 +442,22 @@ paths = ["crates/*/tests/**/*.rs"]
 max_file_lines = 1500
 
 [[size]]
+paths = ["crates/core/src/pipelines/mod.rs"]
+max_file_lines = 200
+
+[[size]]
+paths = ["crates/core/src/pipelines/run/mod.rs"]
+max_file_lines = 400
+
+[[size]]
+paths = ["crates/core/src/forge/checks/mod.rs"]
+max_file_lines = 300
+
+[[size]]
+paths = ["crates/core/src/db/mod.rs"]
+max_file_lines = 400
+
+[[size]]
 paths = ["web/src/**/*.ts"]
 max_file_lines = 800
 max_fn_lines = 80
@@ -471,7 +499,7 @@ reason = "#1099: the runner makes every git call graft-blind; no call site adds 
 
 [[ban]]
 pattern = "Shas"
-paths = ["crates/core/src/gate.rs", "crates/core/src/events.rs", "crates/core/src/db.rs"]
+paths = ["crates/core/src/gate.rs", "crates/core/src/events.rs", "crates/core/src/db/**"]
 reason = "#1121: a verdict is pinned to the exact commit reviewed; the gate, the fold and the log never read a compact map"
 
 [[ban]]
@@ -498,7 +526,7 @@ reason = "#1691: every lane runs on the main host and writes its log; no verb is
 [[ban]]
 pattern = "lane_view"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/link/**", "crates/core/src/db.rs"]
+except = ["crates/core/src/link/**", "crates/core/src/db/**"]
 reason = "#1309: the view is written by link::intake and read through link::view::View"
 
 [[ban]]
@@ -660,7 +688,7 @@ reason = "#2444: pipelines::place is the one door to a build machine; it maps ru
 [[ban]]
 pattern = "check_results"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db.rs"]
+except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db/**"]
 reason = "#2444: only a Ran with exit 0 writes a result row, in pipelines::results"
 
 [[ban]]
@@ -672,7 +700,7 @@ reason = "#2507: only gatekeeper::ci_line points a gate at a records folder, CI'
 [[ban]]
 pattern = "pipeline_steps"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/pipelines/runs.rs", "crates/core/src/pipelines/stats.rs", "crates/core/src/db.rs"]
+except = ["crates/core/src/pipelines/runs.rs", "crates/core/src/pipelines/stats.rs", "crates/core/src/db/**"]
 reason = "#2459: a step row is written by pipelines::runs and read for numbers only by pipelines::stats"
 
 [[ban]]
@@ -684,7 +712,7 @@ reason = "#2460: a reviewer's own run is made only by pipelines::adhoc (`drover 
 [[ban]]
 pattern = "runs::start("
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/pipelines/mod.rs"]
+except = ["crates/core/src/pipelines/want.rs"]
 reason = "#2458: a run outside the queue is pipelines::run_now's alone (a merge's premerge in its stack); any other run is queued and claimed"
 
 [[ban]]

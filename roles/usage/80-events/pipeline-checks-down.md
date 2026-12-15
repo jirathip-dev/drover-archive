@@ -1,0 +1,1 @@
+- `checks-down` (a check run, #2453): a run held after `check_infra_tries` (3) infrastructure errors, or (#2687) a slot whose checkout still fails after drover unlocked and pruned its missing worktree (`slot-repaired`), named with its repo and git's error, once per fleet, place and episode until `checks-up`; an infra error is never a red check or a fix round.

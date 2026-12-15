@@ -50,8 +50,8 @@ reason = "core never names a provider"
 comments = true
 ignore_case = true
 
-# Size limits per glob. A file or function over one fails unless the baseline lists it at that size or more,
-# so only new or grown offenders fail.
+# Size limits per glob. A file or function over one fails unless the baseline lists its name,
+# so only new offenders fail.
 [[size]]
 paths = ["crates/*/src/**/*.rs"]
 max_file_lines = 2000
@@ -61,15 +61,16 @@ exclude = ["**/tests/**"]
 baseline = ".drover/arch-baseline.txt" # the default
 ```
 
-`drover arch-check --write-baseline` writes today's offenders to the baseline, one `<file> <lines>` or
-`<file>:<fn> <lines>` a line, and today's layer crossings, one `<file> -> <layer>` a line: a listed crossing passes,
+`drover arch-check --write-baseline` writes today's offenders to the baseline, one `<file>` or
+`<file>:<fn>` name a line (#2943: names only; an old `<name> <lines>` line still reads, its number ignored), and today's layer crossings, one `<file> -> <layer>` a line: a listed crossing passes,
 any other fails. Once the baseline lists crossings they may only shrink: `--write-baseline` drops fixed ones and
 exits 1 naming each new one instead of adding it. A function runs from its `fn` / `function` / `const f = (…) => {` line to the first
 later line at its indent starting with `}`, so the source must be formatted.
 
-#1650: baselines only shrink. With `--base`, a baselined file or function the diff touches (any changed line in the
-file; for a function, a changed line inside it) fails unless the baseline lists it lower than at the base, or drops
-it: lower its entry to the new size in the same PR. Retired code (a compat shim, a "for one release" alias, a
+#1650, #2943: baselines only shrink. With `--base`, a listed file or function the diff touches (any changed line in
+the file; for a function, a changed line inside it) fails unless it is now shorter than at the base (`git show
+<base>:<file>`, measured the same way); the baseline file is not edited for that. A listed name no longer over its
+limit fails as stale until the same PR deletes it, so the list only shrinks; drover's own baseline is `frozen`. Retired code (a compat shim, a "for one release" alias, a
 retired key or route) carries `remove-by: YYYY-MM-DD` on one of its lines, a `///` or `// TODO(#N)`; every checked
 file is scanned, and a marker whose date has passed fails until the code is deleted.
 

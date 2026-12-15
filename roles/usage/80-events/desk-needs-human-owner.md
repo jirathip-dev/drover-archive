@@ -1,0 +1,1 @@
+- `needs-human-owner` (the desk, #2701 / #2766): a desk-routed needs-human promoted to the owner card on an Owner Gate escalation or an unreachable desk; #3045: never on a round count, `desk_triage_cap` or an `escalate_minutes` timeout, which wakes the desk once more, passive `desk-rewake`.

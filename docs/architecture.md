@@ -9,7 +9,7 @@ GitHub poll and API v1. With it stopped every command still works this way.
 ## State database (#344)
 
 The state lives in one SQLite file, `state.db` beside the `FLEET_STATE` path, in WAL mode with a busy timeout, mode
-0600 (`crates/core/src/db.rs`). This lifts the old "no database" rule for one dependency, `rusqlite` (bundled), for
+0600 (`crates/core/src/db/`). This lifts the old "no database" rule for one dependency, `rusqlite` (bundled), for
 two reasons: **transactions** (an append is one insert, so concurrent writers never tear or lose a row, and an
 import or a device change is all or nothing) and **leases** (a lock can no longer go stale).
 

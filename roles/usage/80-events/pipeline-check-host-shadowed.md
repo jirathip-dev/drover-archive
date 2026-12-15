@@ -1,0 +1,1 @@
+- `check-host-shadowed` (a check run, #2561): a trusted `check_on` host red on a part the main host's rerun turned green goes back to shadow, never the PR's red; once per episode, with the part and the log tail; `check-host-trusted` when `check_promote_heads` heads matched.

@@ -1,0 +1,1 @@
+- `fast-reverted` (a full-tier run, #2486): a `--fast` merge's full tier ran red: the revert commit, the red part and its log; the issue is queued again on top without the mark.

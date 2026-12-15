@@ -1,0 +1,1 @@
+- `card-sent-to-desk` (the desk, passive, #2704): owner sent a card to its repo desk via `[send to desk]` or `drover card send <id> [--note <text>]`.

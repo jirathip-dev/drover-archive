@@ -115,7 +115,7 @@ fn a_banned_call_outside_its_exception_fails() {
 }
 
 #[test]
-fn a_file_or_fn_grown_past_its_baseline_fails_and_an_untouched_offender_passes() {
+fn an_unlisted_offender_fails_and_a_listed_name_passes_at_any_length_without_a_base() {
     let long_fn = "fn big() {\n    a();\n    b();\n    c();\n}\n";
     let d = repo(
         "arch-size",
@@ -127,14 +127,14 @@ fn a_file_or_fn_grown_past_its_baseline_fails_and_an_untouched_offender_passes()
     let (code, out) = arch(&d, &[]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("crates/core/src/big.rs:1: `crates/core/src/big.rs` is 10 lines, over 8 (baseline None)"),
+        out.contains("crates/core/src/big.rs:1: `crates/core/src/big.rs` is 10 lines, over 8"),
         "{out}"
     );
     assert!(out.contains("`crates/core/src/big.rs:big` is 5 lines, over 4"), "{out}");
     let (code, out) = arch(&d, &["--write-baseline"]);
     assert_eq!(code, 0, "{out}");
     let base = std::fs::read_to_string(d.join(".drover/arch-baseline.txt")).unwrap();
-    assert_eq!(base, "crates/core/src/big.rs 10\ncrates/core/src/big.rs:big 5\n");
+    assert_eq!(base, "crates/core/src/big.rs\ncrates/core/src/big.rs:big\n");
     let (code, out) = arch(&d, &[]);
     assert_eq!(
         (code, out.contains("0 violations")),
@@ -146,19 +146,12 @@ fn a_file_or_fn_grown_past_its_baseline_fails_and_an_untouched_offender_passes()
     std::fs::write(d.join("crates/core/src/new.rs"), long_fn).unwrap();
     let (code, out) = arch(&d, &[]);
     assert_eq!(code, 1, "{out}");
-    assert!(
-        out.contains("`crates/core/src/big.rs` is 11 lines, over 8 (baseline Some(10))"),
-        "{out}"
-    );
-    assert!(
-        out.contains("`crates/core/src/big.rs:big` is 6 lines, over 4 (baseline Some(5))"),
-        "{out}"
-    );
+    assert!(!out.contains("`crates/core/src/big.rs"), "{out}");
     assert!(
         out.contains("crates/core/src/new.rs:1: `crates/core/src/new.rs:big` is 5 lines"),
         "{out}"
     );
-    assert!(out.contains("3 violations"), "{out}");
+    assert!(out.contains("1 violations"), "{out}");
 }
 
 #[test]
@@ -796,10 +789,10 @@ fn a_frozen_file_missing_at_the_base_may_be_created_and_then_only_shrinks() {
 }
 
 #[test]
-fn a_touched_baselined_fn_must_lower_its_entry_and_an_untouched_one_may_stay() {
+fn a_touched_listed_fn_must_shrink_against_the_base_and_one_under_its_limit_is_stale() {
     let six = "fn big() {\n    a();\n    b();\n    c();\n    d();\n}\n";
     let other = "fn huge() {\n    a();\n    b();\n    c();\n    d();\n}\n";
-    let baseline = "crates/core/src/big.rs:big 6\ncrates/core/src/other.rs:huge 6\n";
+    let baseline = "crates/core/src/big.rs:big\ncrates/core/src/other.rs:huge 6\n";
     let d = committed(
         "arch-shrink",
         ARCH,
@@ -815,7 +808,7 @@ fn a_touched_baselined_fn_must_lower_its_entry_and_an_untouched_one_may_stay() {
     let (code, out) = arch(&d, &["--base", "HEAD"]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("crates/core/src/big.rs:big: touched, so its baseline entry 6 must shrink"),
+        out.contains("crates/core/src/big.rs:big: touched, so it must shrink: 6 lines at the base, 6 now"),
         "{out}"
     );
     assert!(!out.contains("other.rs:huge: touched"), "{out}");
@@ -823,10 +816,20 @@ fn a_touched_baselined_fn_must_lower_its_entry_and_an_untouched_one_may_stay() {
     let five = "fn big() {\n    a();\n    c();\n    d();\n}\n";
     std::fs::write(d.join("crates/core/src/big.rs"), five).unwrap();
     let (code, out) = arch(&d, &["--base", "HEAD"]);
-    assert_eq!(code, 1, "a shrunk fn whose entry stayed fails: {out}");
-    assert!(out.contains("big.rs:big: touched"), "{out}");
-    let lowered = "crates/core/src/big.rs:big 5\ncrates/core/src/other.rs:huge 6\n";
-    std::fs::write(d.join(".drover/arch-baseline.txt"), lowered).unwrap();
+    assert_eq!(
+        (code, out.contains("0 violations")),
+        (0, true),
+        "shrunk, baseline untouched: {out}"
+    );
+    let four = "fn big() {\n    a();\n    d();\n}\n";
+    std::fs::write(d.join("crates/core/src/big.rs"), four).unwrap();
+    let (code, out) = arch(&d, &["--base", "HEAD"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("crates/core/src/big.rs:big: no longer over its limit: delete it from .drover/arch-baseline.txt"),
+        "{out}"
+    );
+    std::fs::write(d.join(".drover/arch-baseline.txt"), "crates/core/src/other.rs:huge\n").unwrap();
     let (code, out) = arch(&d, &["--base", "HEAD"]);
     assert_eq!((code, out.contains("0 violations")), (0, true), "{out}");
 }
@@ -923,7 +926,7 @@ fn drovers_own_docs_name_only_real_commands_and_flags() {
     let d = tmpdir("docs-cli");
     let config = d.join("arch.toml");
     let skip = r#"skip = [".drover/**", "roles/usage-tail.md", "scripts/test-shards.txt"]"#;
-    let paths = r#"["docs/*.md", "docs/config/*.md", "docs/hosts/*.md", "docs/lanes/*.md", "docs/serve/*.md", "docs/spikes/*.md", "README.md"]"#;
+    let paths = r#"["docs/*.md", "docs/config/*.md", "docs/hosts/*.md", "docs/lanes/*.md", "docs/releases/*.md", "docs/serve/*.md", "docs/spikes/*.md", "README.md"]"#;
     std::fs::write(&config, format!("[docs]\npaths = {paths}\ncli = true\n{skip}\n")).unwrap();
     let (code, out) = arch(&root, &["--config", config.to_str().unwrap()]);
     std::fs::remove_dir_all(&d).ok();

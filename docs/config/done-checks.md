@@ -54,7 +54,7 @@ counted)`.
 them so it proves the findings are gone. #2490: a gate gatekeeper skips on a lane as CI only (the test shards) is a part
 too, run in CI mode (`GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted`); the other gates run as a lane's, so they keep
 gatekeeper's result cache. A part that passed on a tree is not run again on that tree: see "Result rows" in
-`docs/releases.md`.
+`docs/releases/local-parts.md`.
 #2528, #2974: every fast-tier part finishes before failing the check; if any fast part failed, the remaining PR-tier
 parts are `skipped` (their log says `red: <gates>`) and give up their slot place, and the check ends red naming every
 failed fast gate. Once the fast tier is green, the first red PR-tier part ends the check and skips the remaining PR-tier

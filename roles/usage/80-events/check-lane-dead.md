@@ -1,0 +1,1 @@
+- `lane-dead` (`drover check`): a lane whose agent is gone.

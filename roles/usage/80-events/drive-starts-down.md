@@ -1,0 +1,1 @@
+- `starts-down` (drive, #1997): 3+ host-wide failed starts on the main host within `runtime_down_minutes` (30): one alert per episode, never a card per issue; the issues wait for the host.

@@ -1,0 +1,1 @@
+- `mirror-failed` (the mirror step): the mirror unreachable or the push refused: the error's tail; the merge stands, the next tick's mirror step retries.

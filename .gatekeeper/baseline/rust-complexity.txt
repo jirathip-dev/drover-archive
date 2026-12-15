@@ -41,7 +41,7 @@ crates/core/src/cli.rs: fn dispatch: over 60 lines
 crates/core/src/cli/lane_hook.rs: fn run_hook: over 60 lines
 crates/core/src/config.rs: fn default: over 60 lines
 crates/core/src/config.rs: fn parse: over 60 lines
-crates/core/src/db.rs: fn project_ask: over 60 lines
+crates/core/src/db/project.rs: fn project_ask: over 60 lines
 crates/core/src/design.rs: fn handoff: over 60 lines
 crates/core/src/diagram.rs: fn charts: over 60 lines
 crates/core/src/doctor.rs: fn checks: cognitive complexity over 25
