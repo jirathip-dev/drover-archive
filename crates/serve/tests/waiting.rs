@@ -1049,8 +1049,13 @@ fn a_paused_fleets_lanes_leave_every_group_for_one_paused_row_that_opens_resume(
 
     let sheet = get(row["tap"]["sheet"].as_str().unwrap());
     assert_eq!(sheet["type"], "sheet", "{sheet}");
+    assert_eq!(
+        sheet["id"], "paused",
+        "the queue's paused chip opens this sheet too: {sheet}"
+    );
     let card = by_id(&sheet, "paused-pinto").unwrap_or_else(|| panic!("{sheet}"));
-    assert_eq!(card["subtitle"], "2 issues", "{card}");
+    assert_eq!(card["subtitle"], "0 queued", "{card}");
+    assert!(by_id(card, "queue-pinto").is_some(), "{card}");
     let resume = by_id(card, "resume-pinto").unwrap();
     assert_eq!(
         (&resume["action"], &resume["values"]),

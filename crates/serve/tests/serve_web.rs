@@ -675,16 +675,18 @@ fn queue_shows_open_work_only_and_folds_paused_retired_and_noise() {
     );
     assert_eq!(
         text.matches("\"id\":\"q-").count(),
-        2 + 2,
-        "open items only: sendmeter #17 #18, tangelo #1039 #1040"
+        2,
+        "open items only, paused tangelo left out: sendmeter #17 #18"
     );
     assert_eq!(find(&q, "done-today-sendmeter").unwrap()["value"], "30");
+    let q = screen(&s, "/screens/queue?repo=tangelo");
     let syn = find(&q, "fleet-tangelo").unwrap();
     assert_eq!(syn["subtitle"], "paused · 1 lane (dead)", "{syn}");
     assert_eq!(find(syn, "pause-tangelo").unwrap()["label"], "Resume");
     let dead = find(&q, "q-tangelo-1039").unwrap();
     assert_eq!(dead["badge"]["text"], "dead", "{dead}");
     assert!(dead.get("swipe").is_none(), "no action on a dead lane: {dead}");
+    let q = screen(&s, "/screens/queue");
     assert_eq!(
         find(&q, "q-sendmeter-17").unwrap()["badge"]["text"],
         "[▲ impl] ◆ ◫",

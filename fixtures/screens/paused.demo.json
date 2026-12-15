@@ -1,0 +1,34 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "queue-acme-ios",
+          "label": "Queue",
+          "tap": {
+            "open": "/screens/queue?repo=acme-ios"
+          },
+          "type": "button"
+        },
+        {
+          "action": "pause",
+          "id": "resume-acme-ios",
+          "label": "Resume",
+          "type": "button",
+          "values": {
+            "fleet": "acme-ios",
+            "on": false
+          }
+        }
+      ],
+      "id": "paused-acme-ios",
+      "subtitle": "0 queued",
+      "title": "acme-ios",
+      "type": "card"
+    }
+  ],
+  "cancel": "Done",
+  "id": "paused",
+  "title": "Paused fleets",
+  "type": "sheet"
+}

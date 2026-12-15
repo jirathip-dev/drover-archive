@@ -375,6 +375,8 @@ mod queue_cross_repo;
 mod queue_graph;
 #[path = "queue_lanes.rs"]
 mod queue_lanes;
+#[path = "queue_paused.rs"]
+mod queue_paused;
 #[path = "queue_titles.rs"]
 mod queue_titles;
 #[path = "readme.rs"]

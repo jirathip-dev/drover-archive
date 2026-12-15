@@ -3,7 +3,7 @@ use super::parts::{chip, chips, chips_block, list, tile, Q};
 use super::Reply;
 use crate::api::Lane;
 use crate::events::Json;
-use crate::serve::kit::{fields, sheet, text, Kind};
+use crate::serve::kit::{button, fields, open, plain, sheet, text, Kind};
 use crate::serve::{form, working, BTreeMap, Config, Ctx, Event, QueueCard, QueueRow, Result, Server};
 use anyhow::Context;
 use blocks as k;
@@ -26,6 +26,7 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     Some(Built::Block(match r.path {
         "/screens/queue" => s.queue_screen(ctx, q),
         "/screens/workflow" => workflow(ctx),
+        "/screens/paused" => paused_sheet(&Config::kept(ctx).ok()?, &s.queue_tab(ctx)),
         "/screens/hot" => s.on_row(ctx, q, card::hot_sheet)?,
         "/screens/issue" => {
             let ev = working(&ctx.state).ok()?;
@@ -297,7 +298,10 @@ impl Server<'_> {
             .get("repo")
             .filter(|r| tab.fleets.iter().any(|f| &f.name == *r))
             .map(String::as_str);
-        let mut shown: Vec<&QueueCard> = tab.fleets.iter().filter(|f| sel.is_none_or(|s| f.name == s)).collect();
+        let mut shown: Vec<&QueueCard> = match sel {
+            Some(s) => tab.fleets.iter().filter(|f| f.name == s).collect(),
+            None => active.clone(),
+        };
         shown.sort_by_key(|c| c.need == 0);
         let mut blocks = vec![
             repo_chips(&active, &off, sel),
@@ -332,15 +336,40 @@ fn repo_chips(active: &[&QueueCard], off: &[&QueueCard], sel: Option<&str>) -> k
     opts.extend(active.iter().map(|f| chip(&f.name, dot(f))));
     if !off.is_empty() {
         opts.push(k::ChoiceOption {
-            values: Some(fields([("sheet", "/screens/fleets".into())])),
+            values: Some(fields([("sheet", "/screens/paused".into())])),
             ..chip("paused", format!("paused {}", off.len()))
         });
     }
     let repos = chips("repo", opts)
         .id("repo")
-        .selected(vec![sel.unwrap_or("all").to_string()])
+        .selected(vec![match sel {
+            Some(s) if off.iter().any(|c| c.name == s) => "paused".to_string(),
+            s => s.unwrap_or("all").to_string(),
+        }])
         .action("filter");
     chips_block(repos)
+}
+
+fn paused_sheet(cfg: &Config, tab: &crate::api::QueueTab) -> k::Block {
+    let rows: Vec<k::Block> = (cfg.fleet.iter().filter(|f| f.1.paused))
+        .map(|(f, _)| {
+            let card = tab.fleets.iter().find(|c| &c.name == f);
+            let n = card.map_or(0, |c| c.rows.iter().filter(|r| r.state == "queued").count());
+            let queue = k::Button::new("Queue")
+                .id(format!("queue-{f}"))
+                .tap(open(format!("/screens/queue?repo={f}")))
+                .block();
+            let values = fields([("fleet", f.as_str().into()), ("on", false.into())]);
+            let resume = button(format!("resume-{f}"), "Resume", "pause", values).block();
+            k::Card::new()
+                .id(format!("paused-{f}"))
+                .title(f.as_str())
+                .subtitle(plain(format!("{n} queued")))
+                .blocks(vec![queue, resume])
+                .block()
+        })
+        .collect();
+    k::Modal::new("Paused fleets", rows).id("paused").cancel("Done").block()
 }
 
 fn queue_stream(q: &Q, sel: Option<&str>) -> String {

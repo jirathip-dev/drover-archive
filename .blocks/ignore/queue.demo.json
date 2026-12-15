@@ -21,16 +21,6 @@
   },
   {
     "rule": "lint/nesting",
-    "at": "screen#queue/card#fleet-acme-ios/section#inprogress-acme-ios",
-    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
-  },
-  {
-    "rule": "lint/nesting",
-    "at": "screen#queue/card#fleet-acme-ios/section#queued-acme-ios",
-    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
-  },
-  {
-    "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-docs/section#inprogress-docs",
     "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
@@ -82,11 +72,6 @@
   {
     "rule": "lint/placeholder",
     "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web/list#inprogress-list-acme-web/row#q-acme-web-48",
-    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
-  },
-  {
-    "rule": "lint/placeholder",
-    "at": "screen#queue/card#fleet-acme-ios",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

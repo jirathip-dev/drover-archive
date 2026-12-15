@@ -1,0 +1,7 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#paused/card#paused-acme-ios",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

@@ -342,27 +342,15 @@ pub(super) fn fleet_card(
         section("queued", "queued", (queued.len(), listed)),
         rows_list(&format!("done-{f}"), end),
     ];
-    let mut v = k::Card::new()
+    k::Card::new()
         .id(format!("fleet-{f}"))
         .tone(tone)
         .title(f.as_str())
         .badge(badge)
         .subtitle(subtitle)
         .buttons(buttons)
-        .blocks(blocks);
-    if let Some(p) = &c.paused {
-        let main = k::FoldMain {
-            label: "Resume".into(),
-            action: "pause".into(),
-            values: Some(fields([("fleet", f.as_str().into()), ("on", false.into())])),
-            ..k::FoldMain::default()
-        };
-        v = v.fold(k::Fold {
-            line: format!("{f} · {p} · {} open", c.rows.len()),
-            main: Some(main),
-        });
-    }
-    v.block()
+        .blocks(blocks)
+        .block()
 }
 
 pub(super) fn hot_sheet(c: &QueueCard, r: &QueueRow) -> k::Block {

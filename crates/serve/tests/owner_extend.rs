@@ -120,7 +120,7 @@ fn find<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
 }
 
 fn subtitle(c: &drover::Ctx, r: &Fake, now: u64) -> String {
-    let q = screen(c, r, "/screens/queue", now);
+    let q = screen(c, r, "/screens/queue?repo=sendmeter", now);
     let row = find(&q, "q-sendmeter-12").expect("a queue row");
     row["subtitle"].as_str().unwrap_or_default().to_string()
 }

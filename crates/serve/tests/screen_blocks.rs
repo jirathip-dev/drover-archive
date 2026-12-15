@@ -6,15 +6,15 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Write};
 
-const ADDR: &str = "127.0.0.1:7777";
-const T: u64 = 1_000_000;
+pub(crate) const ADDR: &str = "127.0.0.1:7777";
+pub(crate) const T: u64 = 1_000_000;
 
 fn fixture_json(name: &str) -> Value {
     let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/screens/{name}.json"));
     serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap()
 }
 
-fn req(s: &Server, now: u64, method: &str, path: &str, body: &str, extra: &str) -> (u16, Value) {
+pub(crate) fn req(s: &Server, now: u64, method: &str, path: &str, body: &str, extra: &str) -> (u16, Value) {
     let r = format!(
         "{method} {path} HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
         body.len()
@@ -130,7 +130,7 @@ fn like(v: &Value, fixture: &str, exact: bool) {
     }
 }
 
-fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
+pub(crate) fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
     fn go<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
         if v.get("id").and_then(Value::as_str) == Some(id) {
             return Some(v);
@@ -144,7 +144,7 @@ fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
     go(v, id).unwrap_or_else(|| panic!("no block {id} in {v}"))
 }
 
-fn paused_fleet(c: &drover::Ctx) {
+pub(crate) fn paused_fleet(c: &drover::Ctx) {
     let pinto = "\n[fleet.pinto]\nrepo = \"o/pinto\"\nlocal = \"/p/pinto\"\nintegration = \"staging\"\npaused = true\n";
     let cfg = std::fs::read_to_string(&c.config).unwrap();
     std::fs::write(&c.config, format!("{cfg}{pinto}")).unwrap();
@@ -217,7 +217,7 @@ fn the_queue_stats_and_filters_are_the_fixture_from_recorded_state() {
         .collect();
     assert_eq!(labels, [&json!("all 4"), &json!("sendmeter 4 ●"), &json!("paused 1")]);
     let paused = &find(q, "repo")["options"][2];
-    assert_eq!(paused["values"], json!({"sheet": "/screens/fleets"}), "{paused}");
+    assert_eq!(paused["values"], json!({"sheet": "/screens/paused"}), "{paused}");
     let counts: Vec<String> = (find(q, "counts")["items"].as_array().unwrap().iter())
         .map(|i| format!("{} {}", i["label"].as_str().unwrap(), i["value"].as_str().unwrap()))
         .collect();
@@ -792,7 +792,7 @@ fn a_fleet_card_says_amber_when_the_last_pass_was_killed_or_runs_past_its_limit(
     assert!(card(T).is_string(), "{}", card(T));
 }
 
-fn rows_of<'a>(v: &'a Value, list: &str) -> Vec<&'a str> {
+pub(crate) fn rows_of<'a>(v: &'a Value, list: &str) -> Vec<&'a str> {
     let rows = find(v, list)["rows"].as_array().unwrap();
     rows.iter().map(|r| r["id"].as_str().unwrap()).collect()
 }
@@ -864,18 +864,9 @@ fn parity_38_the_queue_draws_chains_as_a_folding_tree_more_rows_lock_tags_and_mo
     );
 
     ok(&["pause", "sendmeter"]);
-    let paused = find(&get("/screens/queue"), "fleet-sendmeter").clone();
-    assert!(
-        paused["fold"]["line"]
-            .as_str()
-            .unwrap()
-            .starts_with("sendmeter · paused"),
-        "{paused}"
-    );
-    assert_eq!(
-        paused["fold"]["main"],
-        json!({"action": "pause", "label": "Resume", "values": {"fleet": "sendmeter", "on": false}})
-    );
+    let paused = find(&get("/screens/queue?repo=sendmeter"), "fleet-sendmeter").clone();
+    assert_eq!(paused["badge"]["text"], "paused", "{paused}");
+    assert!(paused.get("fold").is_none(), "{paused}");
     assert_eq!(req(&s, T, "GET", "/screens/legend", "", "").0, 404);
 }
 
