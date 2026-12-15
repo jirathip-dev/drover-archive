@@ -980,7 +980,7 @@ fn local(
 ) -> Result<(Exit, Where), String> {
     let dir = co.dir.as_path();
     if let Some(exit) = crate::forge::checks::gate(ctx, cfg, r, f, (run, s, meta), co) {
-        keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
+        keep(dir, (&s.name, &s.spec.keep), Path::new(&s.kept_dir));
         return exit;
     }
     let (text, values) = secrets(ctx, &s.spec).map_err(|e| format!("{e:#}"))?;
@@ -995,7 +995,7 @@ fn local(
         std::fs::remove_file(p).ok();
     }
     scrub(Path::new(&s.log_path), &values);
-    keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
+    keep(dir, (&s.name, &s.spec.keep), Path::new(&s.kept_dir));
     if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
         return Err(bad);
     }
@@ -1135,7 +1135,7 @@ fn files(root: &Path, d: &Path, all: &mut Vec<PathBuf>) {
     }
 }
 
-fn keep(dir: &Path, globs: &[String], to: &Path) {
+fn keep(dir: &Path, (name, globs): (&str, &[String]), to: &Path) {
     std::fs::remove_dir_all(to).ok();
     let gk = dir.join("target/gatekeeper/files");
     if gk.is_dir() {
@@ -1143,6 +1143,15 @@ fn keep(dir: &Path, globs: &[String], to: &Path) {
             std::fs::create_dir_all(p).ok();
         }
         std::fs::rename(&gk, to).ok();
+    }
+    let full = crate::forge::checks::full_findings(to, name);
+    if let Some(at) = full.parent() {
+        for f in [full.file_name(), Some("report.json".as_ref())].into_iter().flatten() {
+            let from = dir.join("target/gatekeeper").join(f);
+            if from.is_file() && std::fs::create_dir_all(at).is_ok() {
+                std::fs::copy(from, at.join(f)).ok();
+            }
+        }
     }
     if globs.is_empty() {
         return;

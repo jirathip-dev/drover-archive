@@ -1038,6 +1038,13 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
                 crate::forge::checks::TAIL_LINES,
                 tail.as_deref().unwrap_or("(no log)")
             );
+            let full = crate::forge::checks::full_findings(&Path::new(path).with_extension("files"), &c.name);
+            if full.is_file() {
+                body += &format!(
+                    "  full findings: {}: fix every finding in it, not only the ones in the tail above.\n",
+                    full.display()
+                );
+            }
             continue;
         }
         let run = c.run.as_deref().unwrap_or_default();

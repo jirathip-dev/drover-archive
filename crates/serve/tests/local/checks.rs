@@ -456,6 +456,10 @@ fn a_failing_check_is_red_and_its_fix_brief_carries_the_log_tail() {
     );
     assert!(!body.contains("\n20\n"), "only the last 80 lines: {body}");
     assert!(body.contains("# drover check gates: failure (exit 1)"), "{body}");
+    assert!(
+        !body.contains("full findings"),
+        "no gatekeeper log, only the tail: {body}"
+    );
 
     for (i, h) in heads.iter().enumerate() {
         let pr = json!({"headRefOid": h, "statusCheckRollup": pr["statusCheckRollup"]});
@@ -949,6 +953,33 @@ fn the_gates_kept_files_land_beside_its_log() {
     let log = PathBuf::from(row(&w, &head).unwrap().log_path);
     let kept = log.with_extension("files").join("ui-390/board.png");
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "png\n", "{}", kept.display());
+}
+
+#[test]
+fn a_red_gates_full_findings_file_is_kept_and_its_fix_round_names_it() {
+    let w = world("checks-findings", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let gk = "mkdir -p target/gatekeeper && seq -f 'finding %g' 1 12 > target/gatekeeper/gates.log \
+        && echo '{\"failed\":12}' > target/gatekeeper/report.json && seq -f 'finding %g' 1 5";
+    let head = opened(&w, &r, (gk, 1));
+    done_at(&w, &head);
+    assert_eq!(ran(&w, &r, &head).0, 1);
+    let kept = PathBuf::from(row(&w, &head).unwrap().log_path).with_extension("files");
+    let full = kept.join("gatekeeper/gates.log");
+    assert!(
+        std::fs::read_to_string(&full).unwrap().contains("finding 12"),
+        "{}",
+        full.display()
+    );
+    assert!(kept.join("gatekeeper/report.json").is_file());
+    let cfg = Config::load(&w.c.config).unwrap();
+    let body = drover::gh::findings(&w.c, &r, cfg.fleet("sendmeter").unwrap(), &pr_json(&w, &r), &head, &[]);
+    assert!(body.contains(&format!("full findings: {}", full.display())), "{body}");
+    assert!(
+        body.contains("fix every finding in it, not only the ones in the tail"),
+        "{body}"
+    );
 }
 
 #[test]

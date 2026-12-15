@@ -461,6 +461,10 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     crate::pipelines::run::run(ctx, cfg, r, out, (fleet, run.id))
 }
 
+pub(crate) fn full_findings(kept: &Path, gate: &str) -> PathBuf {
+    kept.join("gatekeeper").join(format!("{}.log", gate.replace('/', "-")))
+}
+
 /// The last `TAIL_LINES` lines of a check's log (`detailsUrl`), masked; None when it is not a local log.
 pub fn tail(path: &str) -> Option<String> {
     if !path.starts_with('/') {

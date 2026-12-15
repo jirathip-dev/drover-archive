@@ -8,7 +8,7 @@ Every fleet is driven by drover itself. `drover drive [fleet]` does one pass, fr
 | queued, unblocked, no lane (every such item, in queue order) | `spawn impl` (start) |
 | impl/fix lane idle, head pushed, PR open, not reviewed at that head, CI green there (or no checks `ci_start_minutes` after the push, or the PR conflicts) | `spawn rev` (review) |
 | the same, CI still running at that head (#2161) | no rev: `waiting CI at <head>: <checks running>` in `status` / `waiting` |
-| the same, CI red at that head (#2161) | no rev: a drive `FAIL` naming each failed check with its log tail (last 40 lines, 4000 chars), `ci-red-fix` logged, `spawn impl --supersede` (fix); red at the same check (for `gates`, the same part, #2855) for 2 fix rounds is `needs-human STUCK` |
+| the same, CI red at that head (#2161) | no rev: a drive `FAIL` naming each failed check with its log tail (last 40 lines, 4000 chars) and, when the part kept gatekeeper's full findings (`<log>.files/gatekeeper/<gate>.log`, #3085), that file as the list to fix in full, `ci-red-fix` logged, `spawn impl --supersede` (fix); red at the same check (for `gates`, the same part, #2855) for 2 fix rounds is `needs-human STUCK` |
 | `verdict.md` written since the rev spawn, first line `PASS` or `FAIL`, rev spawned at the PR head | `verdict --sha <head>` |
 | the same, but the PR head moved since the rev spawn (its logged `sha`) | `spawn rev --supersede` at the new head (review) |
 | `ready`, CI green | `merge`; CI pending: wait |
