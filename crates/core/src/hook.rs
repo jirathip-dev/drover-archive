@@ -1149,6 +1149,22 @@ fn owner_only_verb(r: &[&str]) -> Option<String> {
     None
 }
 
+fn orchestrator_verb(r: &[&str]) -> Option<String> {
+    if r.first() == Some(&"pipeline") && matches!(r.get(1), Some(&("start" | "rerun" | "run"))) {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner starts or reruns a pipeline".into());
+    }
+    if r.first() == Some(&"mirror") && matches!(r.get(1), Some(&("push" | "step"))) {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner pushes a fleet's mirrors".into());
+    }
+    if r.first() == Some(&"pr") && r.get(1) == Some(&"close") {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner closes a PR (#3091)".into());
+    }
+    if r.first() == Some(&"job") && r.len() > 2 {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs a job by hand (#1756)".into());
+    }
+    None
+}
+
 fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let orchestrator = p.orchestrator;
     let i = t
@@ -1192,14 +1208,8 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
             "REFUSED OWNER_ONLY: only the owner approves a pipeline step, through its run card, never a lane".into(),
         );
     }
-    if !orchestrator && r.first() == Some(&"pipeline") && matches!(r.get(1), Some(&("start" | "rerun" | "run"))) {
-        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner starts or reruns a pipeline".into());
-    }
-    if !orchestrator && r.first() == Some(&"mirror") && matches!(r.get(1), Some(&("push" | "step"))) {
-        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner pushes a fleet's mirrors".into());
-    }
-    if !orchestrator && r.first() == Some(&"job") && r.len() > 2 {
-        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs a job by hand (#1756)".into());
+    if let Some(no) = (!orchestrator).then(|| orchestrator_verb(r)).flatten() {
+        return Some(no);
     }
     let triage = lane.split(':').nth(2) == Some("triage");
     let acts = matches!(

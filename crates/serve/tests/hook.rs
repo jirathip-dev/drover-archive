@@ -406,6 +406,15 @@ fn only_a_orchestrator_pushes_mirrors() {
 }
 
 #[test]
+fn only_an_orchestrator_or_the_owner_closes_a_pr() {
+    let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": "drover pr close tangelo 12 --why moot"}});
+    assert_eq!(hook_in(Some("tangelo:-:orchestrator"), "impl", &input), "");
+    assert_eq!(hook_in(None, "impl", &input), "");
+    assert!(hook_in(Some("tangelo:12:impl"), "impl", &input).contains("REFUSED ORCHESTRATOR_ONLY"));
+}
+
+#[test]
 fn only_the_owner_approves_a_pipeline_step_and_lanes_only_read_runs() {
     let run = |lane: Option<&str>, cmd: &str| {
         let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});

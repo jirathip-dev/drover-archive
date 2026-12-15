@@ -947,3 +947,122 @@ fn may(head: &str) -> MayMerge {
     };
     grant(&facts).unwrap()
 }
+
+fn fix_lane(w: &World, head: &str) -> String {
+    let lane = "sendmeter-impl-2300";
+    let wt = w.work.display().to_string();
+    let ev = |ts: u64, kind: &str, d: Value| {
+        append(&w.c.state, &Event::new(ts, "sendmeter", Some(2300), kind, d)).unwrap();
+    };
+    let sp = json!({"role": "impl", "agent": lane, "pane": lane, "worktree": wt, "branch": "issue-2300"});
+    ev(w.c.now - 900, "spawn", sp.clone());
+    ev(w.c.now - 800, "verdict", json!({"sha": head, "verdict": "FAIL"}));
+    ev(w.c.now - 700, "spawn", sp);
+    wt
+}
+
+fn in_flight(w: &World) -> Vec<u64> {
+    let cfg = Config::load(&w.c.config).unwrap();
+    let ev = drover::events::working(&w.c.state).unwrap();
+    let st = drover::events::fold(&ev);
+    let f = cfg.fleet("sendmeter").unwrap();
+    drover::queue::flight(&w.c, &ev, &st, f, "sendmeter").unwrap().0
+}
+
+fn state_of(w: &World) -> String {
+    let ev = drover::events::read(&w.c.state).unwrap();
+    drover::events::fold(&ev)[&("sendmeter".to_string(), 2300)]
+        .state
+        .clone()
+}
+
+#[test]
+fn closing_an_issue_ends_its_fix_lane_closes_its_pr_and_drive_spawns_nothing() {
+    let w = world("forge-close-3091", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    let wt = fix_lane(&w, &head);
+    let sh = FakeShed::attached(&w.c);
+    sh.lane("sendmeter-impl-2300", "idle", &wt);
+    assert_eq!(state_of(&w), "fix(1)");
+    assert_eq!(pr_json(&w, &r, "2300")["state"], "OPEN");
+    assert_eq!(in_flight(&w), [2300]);
+
+    let args = ["issue", "close", "sendmeter", "2300", "--reason", "not planned"];
+    let (code, out) = run(&w.c, &r, &args);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        sh.called("kill", "sendmeter-impl-2300") && !sh.has("sendmeter-impl-2300"),
+        "the lane ends: {out} {:?}",
+        sh.methods()
+    );
+    assert_eq!(pr_json(&w, &r, "2300")["state"], "CLOSED", "{out}");
+    assert!(
+        forge_of(&w, &r)
+            .pr_body("issue-2300")
+            .unwrap()
+            .contains("sendmeter/issues/2300"),
+        "the PR links the close"
+    );
+    assert_eq!(state_of(&w), "closed");
+    assert!(in_flight(&w).is_empty(), "a closed issue holds no in-flight slot");
+
+    let spawns = |w: &World| {
+        let ev = drover::events::read(&w.c.state).unwrap();
+        ev.iter().filter(|e| e.is("spawn", "sendmeter", 2300)).count()
+    };
+    let before = spawns(&w);
+    let (code, out) = passes(&w.c, &r);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(spawns(&w), before, "drive spawns nothing for a closed issue: {out}");
+    assert!(!sh.has("sendmeter-impl-2300"), "{out}");
+    assert_eq!(state_of(&w), "closed");
+}
+
+#[test]
+fn a_closed_issue_with_a_leftover_lane_and_open_pr_holds_no_in_flight_slot() {
+    let w = world("forge-closed-cap-3091", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    fix_lane(&w, &head);
+    let d = json!({"by": "external", "why": "issue closed on GitHub"});
+    append(
+        &w.c.state,
+        &Event::new(w.c.now, "sendmeter", Some(2300), "closed-other", d),
+    )
+    .unwrap();
+    assert_eq!(pr_json(&w, &r, "2300")["state"], "OPEN", "the PR is left open");
+    assert!(in_flight(&w).is_empty(), "{:?}", in_flight(&w));
+}
+
+#[test]
+fn pr_close_closes_a_local_pr_and_logs_it_with_by() {
+    let w = world("forge-pr-close-3091", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    let args = ["pr", "close", "sendmeter", "2300", "--why", "superseded by #2302"];
+    let orchestrator = [
+        ("DROVER_LANE", "sendmeter:-:orchestrator"),
+        ("DROVER_ORCHESTRATOR", "o1"),
+    ];
+    drover::sim::env(orchestrator.map(|(k, v)| (k.to_string(), v.to_string())).to_vec());
+    let (code, out) = run(&w.c, &r, &args);
+    drover::sim::env(vec![]);
+    assert_eq!((code, out.as_str()), (0, "sendmeter#2300 PR #2301 closed\n"));
+    assert_eq!(pr_json(&w, &r, "2300")["state"], "CLOSED");
+    assert!(forge_of(&w, &r)
+        .pr_body("issue-2300")
+        .unwrap()
+        .contains("superseded by #2302"));
+    let ev = drover::events::read(&w.c.state).unwrap();
+    let e = ev.iter().find(|e| e.is("pr-closed", "sendmeter", 2300)).unwrap();
+    assert_eq!((e.str("by"), e.str("pr")), (Some("orchestrator-o1"), Some("2301")));
+    assert_eq!(run(&w.c, &r, &args), (0, "sendmeter#2300: no open PR\n".into()));
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}

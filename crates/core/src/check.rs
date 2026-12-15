@@ -1632,7 +1632,7 @@ pub fn kill(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agent:
     kill_as(ctx, cfg, r, out, (agent, None), yes, None)
 }
 
-fn kill_as(
+pub(crate) fn kill_as(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,

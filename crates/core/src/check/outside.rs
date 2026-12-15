@@ -55,6 +55,12 @@ pub(crate) fn closed_on_github(
             writeln!(out, "{name} #{n} {said}")?;
             let d = json!({"by": "external", "why": why});
             emit(&ctx.state, cfg, Event::new(ctx.now, name, Some(n), "closed-other", d))?;
+            if !pr {
+                let ended = crate::issue::closed(ctx, cfg, r, out, (name, n), ("closed outside drover", "external"));
+                if let Err(e) = ended {
+                    writeln!(out, "{name} #{n}: {e:#}")?;
+                }
+            }
             any = true;
         }
     }

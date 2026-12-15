@@ -1,4 +1,5 @@
 use crate::config::{Config, Fleet};
+use crate::events::Json;
 use crate::gate::{branch_of, issue_state, refused};
 use crate::runner::Runner;
 use crate::Ctx;
@@ -62,6 +63,13 @@ pub enum PrCmd {
         issue: u64,
         #[arg(long, value_name = "FILE")]
         body_file: PathBuf,
+    },
+    #[command(about = "Close the issue's open PR (the owner's or an orchestrator's); logged `pr-closed` with `by`")]
+    Close {
+        fleet: String,
+        issue: u64,
+        #[arg(long, help = "Why, as the PR body and the log show it")]
+        why: Option<String>,
     },
 }
 
@@ -181,8 +189,50 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             crate::gh::forget_pr(ctx, &fleet, issue);
             writeln!(out, "{fleet}#{issue} PR body edited")?;
         }
+        PrCmd::Close { fleet, issue, why } => {
+            let by = crate::orchestrator::actor();
+            match close(ctx, cfg, r, (&fleet, issue), why.as_deref().unwrap_or("closed"), &by)? {
+                Some(n) => writeln!(out, "{fleet}#{issue} PR #{n} closed")?,
+                None => writeln!(out, "{fleet}#{issue}: no open PR")?,
+            }
+        }
     }
     Ok(0)
+}
+
+pub(crate) fn close(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, n): (&str, u64),
+    why: &str,
+    by: &str,
+) -> Result<Option<String>> {
+    let f = cfg.fleet(fleet)?;
+    let branch = branch_of(issue_state(ctx, fleet, n)?.as_ref(), n);
+    let pr = crate::gh::pr(ctx, r, f, (fleet, n), &branch, ctx.now)?;
+    if pr.at("state") != "OPEN" {
+        return Ok(None);
+    }
+    let num = pr.at("number").as_u64().unwrap_or_default().to_string();
+    let forge = f.forge(ctx, r);
+    if f.forge_dir().is_none() {
+        crate::hygiene::fields(ctx, r, cfg, fleet, "pr edit", &[("--body", why)])?;
+    } else {
+        crate::hygiene::pr_text(ctx, r, cfg, fleet, "pr close --why", why)?;
+    }
+    let body = forge.pr_body(&branch)?;
+    forge.pr_edit_body(&branch, &format!("{}\n\nClosed: {why}\n", body.trim_end()))?;
+    forge.pr_close(&branch)?;
+    crate::gh::forget_pr(ctx, fleet, n);
+    crate::gh::stale(ctx, fleet);
+    let d = serde_json::json!({"pr": num, "why": why, "by": by});
+    crate::events::emit(
+        &ctx.state,
+        cfg,
+        crate::events::Event::new(ctx.now, fleet, Some(n), "pr-closed", d),
+    )?;
+    Ok(Some(num))
 }
 
 fn preflight(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, n): (&str, u64), branch: &str, body: &str) -> Result<()> {

@@ -323,6 +323,12 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
                 format!("{fleet}#{issue} is merged; a merged issue never reopens"),
             );
         }
+        if st.as_ref().is_some_and(|s| s.state == "closed") {
+            return refused(
+                "CLOSED",
+                format!("{fleet}#{issue} is closed: `drover issue reopen {fleet} {issue}` first"),
+            );
+        }
         if crate::events::with_states(&ev, |s| crate::epic::is_parent(&ev, s, fleet, issue)) {
             return refused(
                 "EPIC_PARENT",

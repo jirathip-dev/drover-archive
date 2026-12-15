@@ -73,6 +73,26 @@ fn spawn_and_adopt_on_merged_issue_are_refused() {
 }
 
 #[test]
+fn spawn_on_a_closed_issue_is_refused_and_starts_no_lane() {
+    let c = ctx(&tmpdir("closed-refused-3091"), CONFIG);
+    let e = |ts, kind: &str, d| append(&c.state, &Event::new(ts, "sendmeter", Some(13), kind, d)).unwrap();
+    e(
+        10,
+        "spawn",
+        json!({"role": "impl", "agent": "sendmeter-impl-13", "branch": "issue-13"}),
+    );
+    e(20, "closed", json!({"why": "closed (not planned)", "by": "owner"}));
+    let before = read(&c.state).unwrap().len();
+    let sh = FakeShed::attached(&c);
+    let r = Fake::default().reply("gh", "{}").reply("git", "").reply("sysctl", "1");
+    let (code, out) = run(&c, &r, &["spawn", "sendmeter", "13", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED CLOSED") && out.contains("issue reopen"), "{out}");
+    assert!(!started(&sh, "sendmeter-impl-13"), "{:?}", sh.methods());
+    assert_eq!(read(&c.state).unwrap().len(), before, "nothing logged");
+}
+
+#[test]
 fn clean_reaches_adopted_lanes_of_merged_issues() {
     let d = tmpdir("clean-adopted");
     let c = ctx(&d, CONFIG);

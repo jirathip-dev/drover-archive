@@ -128,6 +128,8 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             let t = cfg.fleet(&fleet)?.tracker(ctx, r);
             t.close(issue, Some(&reason), comment.as_deref())?;
             writeln!(out, "{fleet}#{issue}: closed ({reason})")?;
+            let by = crate::orchestrator::actor();
+            closed(ctx, cfg, r, out, (&fleet, issue), (&format!("closed ({reason})"), &by))?;
         }
         Verb::Reopen { fleet, issue } => reopen(ctx, cfg, r, out, &fleet, issue)?,
         Verb::Ls { fleet, state } => ls(ctx, cfg, r, out, &fleet, &state)?,
@@ -149,6 +151,41 @@ fn reopen(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
         )?;
     }
     Ok(writeln!(out, "{fleet}#{issue}: reopened")?)
+}
+
+pub(crate) fn closed(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+    (why, by): (&str, &str),
+) -> Result<()> {
+    let f = cfg.fleet(fleet)?;
+    let ev = crate::events::working(&ctx.state)?;
+    let st = crate::events::fold(&ev).remove(&(fleet.to_string(), n));
+    let queued = crate::queue::replay(&ev, fleet).iter().any(|i| i.issue == n);
+    if st.as_ref().map_or(queued, |s| !s.done()) {
+        let d = serde_json::json!({"why": why, "by": by});
+        let e = crate::events::Event::new(ctx.now, fleet, Some(n), "closed", d);
+        crate::events::emit(&ctx.state, cfg, e)?;
+    }
+    let Some(st) = st else { return Ok(()) };
+    let live = crate::session::live_on(r).unwrap_or_default();
+    for agent in st.lanes.values().filter(|a| live.iter().any(|l| l.name == **a)) {
+        if let Err(e) = crate::check::kill_as(ctx, cfg, r, out, (agent, None), true, Some("issue closed")) {
+            writeln!(out, "{agent}: {e:#}")?;
+        }
+    }
+    let link = match f.tracker {
+        TrackerKind::Local => LocalTracker::new(ctx, fleet, f.issue_start.unwrap_or_default()).url(n),
+        TrackerKind::Gh => crate::links::issue(f, n).text().into(),
+    };
+    let text = format!("{link} was {why}");
+    if let Some(pr) = crate::forge::cmd::close(ctx, cfg, r, (fleet, n), &text, by)? {
+        writeln!(out, "{fleet}#{n} PR #{pr} closed")?;
+    }
+    Ok(())
 }
 
 /// `drover issue new`: file `title` and `body` with `labels`; the new number and its url.
