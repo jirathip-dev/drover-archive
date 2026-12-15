@@ -64,13 +64,13 @@ toml = "1"
 # #375: TS bindings for the board (assets/types/), behind the `ts` feature only: never in the release build.
 ts-rs = { version = "12", features = ["serde-json-impl"] }
 # #298, #455, #1666, #1667, #2381: shed's one client (its wire types as `shed_client::proto`); #2853, #2899: the published crate.
-shed-client = "0.2.5"
+shed-client = "0.3.0"
 # #1676: launchd and systemd jobs (the tick, the service, housekeeping, serve, backup), owner-approved in #1567's ADR.
 farrier-service = "0.1"
 # #2571: a repo's .agents/skills/ listed in lane briefs, read the way shed reads it.
-shed-skills = "0.2"
+shed-skills = "0.3"
 # #2853: a repo's .agents/tools.toml and .mcp.json, parsed the way shed and cooee parse them (ADR #2852); same version as shed-client (#2899).
-shed-tools = "0.2.5"
+shed-tools = "0.3.0"
 # #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; #2756: published 3.2.0 crate (chips, layered diagram, board lint).
 blocks = "3.2.0"
 drover = { path = "crates/cli" }

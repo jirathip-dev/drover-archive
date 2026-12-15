@@ -1439,9 +1439,9 @@ dependencies = [
 
 [[package]]
 name = "shed-client"
-version = "0.2.5"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99bccd4fabf864514c4faee1cbf6fc7d156fd7f8f042047e390df49d44398d5b"
+checksum = "f7dde7a22c99c896948962b153ddab48af26f91c0633d8d41a3e5d0b1536e325"
 dependencies = [
  "serde",
  "serde_json",
@@ -1451,9 +1451,9 @@ dependencies = [
 
 [[package]]
 name = "shed-proto"
-version = "0.2.5"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff742fa0c760c16cebaee747284b3efdd078f201a95fac75d3bfd17b1984d41c"
+checksum = "e0ce7731560b8c6516dc779e2f6c0f73da321e945574c14eb97d5e8d7a82b40c"
 dependencies = [
  "serde",
  "serde_json",
@@ -1462,9 +1462,9 @@ dependencies = [
 
 [[package]]
 name = "shed-skills"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e35df3a703e9f5e2ec5a3cec89dde8c21cd61a1aa831549ef8ac49943df5e47e"
+checksum = "588017a25966ec7bac5c48277dfa68905fbd0f4f1fc2939e6598575fb6fa9baf"
 dependencies = [
  "serde",
  "serde_json",
@@ -1475,9 +1475,9 @@ dependencies = [
 
 [[package]]
 name = "shed-tools"
-version = "0.2.5"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "947c24501ca6574f894598e2f6b8145b0f88f6817924a383e940f7b6ff86d2b4"
+checksum = "ffb6483e68c4f60489c13d0992dc57f5af7574cee17664a0c4c7eb72f56a3566"
 dependencies = [
  "serde",
  "serde_json",

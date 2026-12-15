@@ -136,7 +136,7 @@ fn shed_at(dir: &std::path::Path, args: &[&str], program: &str) -> std::process:
 }
 
 #[test]
-fn the_usage_docs_script_example_returns_the_blocked_lanes_last_lines_on_a_real_shed() {
+fn the_usage_docs_script_example_returns_the_ended_lanes_exit_and_last_lines_from_their_flow_on_a_real_shed() {
     let c = ctx(&tmpdir("usage-script"), CONFIG);
     let (code, help) = run(&c, &Fake::default(), &["help", "--agent"]);
     assert_eq!(code, 0, "{help}");
@@ -164,18 +164,25 @@ fn the_usage_docs_script_example_returns_the_blocked_lanes_last_lines_on_a_real_
     let mut out = std::io::BufReader::new(serve.0.stdout.take().unwrap());
     std::io::BufRead::read_line(&mut out, &mut ready).unwrap();
     assert!(ready.starts_with("shed ready "), "{ready:?}");
-    for (name, cmd) in [("f-impl-1", "seq 1 20; sleep 60"), ("f-impl-2", "seq 1 20; sleep 60")] {
+    for (name, cmd) in [("f-impl-1", "seq 1 20; exit 3"), ("f-impl-2", "seq 1 20; sleep 60")] {
         let o = shed_at(
             &d,
-            &["run", "--name", name, "--label", "fleet=f", "--", "sh", "-c", cmd],
+            &[
+                "run", "--keep", "--name", name, "--label", "fleet=f", "--", "sh", "-c", cmd,
+            ],
             "",
         );
         assert!(o.status.success(), "{o:?}");
         let o = shed_at(&d, &["wait", name, "--output", "^20$", "--timeout", "10"], "");
         assert!(o.status.success(), "{o:?}");
     }
-    let o = shed_at(&d, &["state", "f-impl-1", "blocked"], "");
-    assert!(o.status.success(), "{o:?}");
+    let o = shed_at(&d, &["wait", "f-impl-1", "--until", "done", "--timeout", "10"], "");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(said.contains("exited 3"), "{o:?}");
     let o = shed_at(&d, &["script", "--check", "-"], program);
     assert!(o.status.success(), "{o:?}");
     let o = shed_at(&d, &["script", "--json", "-"], program);
@@ -183,7 +190,7 @@ fn the_usage_docs_script_example_returns_the_blocked_lanes_last_lines_on_a_real_
     let reply: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(
         reply["result"],
-        json!([{"name": "f-impl-1", "last": ["16", "17", "18", "19", "20"]}]),
+        json!([{"name": "f-impl-1", "exit": 3, "last": ["16", "17", "18", "19", "20"]}]),
         "{reply}"
     );
     assert_eq!(reply["acting"], json!([]), "the example only reads");

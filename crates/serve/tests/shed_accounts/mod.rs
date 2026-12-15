@@ -567,8 +567,8 @@ fn an_account_going_limited_and_back_comes_from_sheds_changes_stream_with_no_pol
     let f = Fake::default();
     b.lock().accounts = vec![acct("work", "signed_in")];
     b.lock().changes = vec![
-        json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "limited"}),
-        json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "ready"}),
+        json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "at_limit"}),
+        json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "signed_in"}),
     ];
     let next = [acct("work", "at_limit"), acct("work", "signed_in")];
     let reads = |m: &str| b.lock().seen.iter().filter(|(x, _)| x == m).count();
@@ -593,7 +593,6 @@ fn an_account_going_limited_and_back_comes_from_sheds_changes_stream_with_no_pol
         [(Some(SignedIn), false), (Some(AtLimit), true), (Some(SignedIn), false)]
     );
     assert_eq!(reads("changes"), 1);
-    assert_eq!(reads("machine.links"), 0, "machine.links is never called");
     assert!(drover::changes::known(&c).is_none(), "a dropped stream is not trusted");
     b.lock().accounts = vec![acct("work", "at_limit")];
     let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0]

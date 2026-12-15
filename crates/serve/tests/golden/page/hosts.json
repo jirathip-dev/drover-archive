@@ -196,7 +196,7 @@
             {
               "id": "spend-host-host_a",
               "subtitle": {
-                "text": "no rollups: SHED_VERSION: this client speaks shed protocol 3 to 11; the server is 0.2.5 (unknown) protocol 1 to 11; it does not know account.usage; update shed there (shed updates itself from its own releases: `shed self-update`, docs/self-update.md)",
+                "text": "no rollups: SHED_VERSION: this client speaks shed protocol 3 to 12; the server is 0.3.0 (unknown) protocol 1 to 12; it does not know account.usage; update shed there (shed updates itself from its own releases: `shed self-update`, docs/self-update.md)",
                 "tone": "warn"
               },
               "title": "host_a",

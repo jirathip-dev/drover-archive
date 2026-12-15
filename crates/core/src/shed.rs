@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use crate::{agents, models};
-pub use shed_client::{proto, Streamed, MIN_PROTOCOL};
+pub use shed_client::{proto, Streamed};
+
+/// The oldest shed protocol drover speaks: 12, the first with only the flow state fields.
+pub const MIN_PROTOCOL: u32 = 12;
 
 /// The fix a `SHED_VERSION` refusal names: drover never installs shed.
 pub const UPDATE: &str = "get shed with `cargo install shed-cli` or from its release page \
@@ -53,7 +56,7 @@ fn side(h: &Hello) -> String {
 
 fn checked(h: &Hello, m: Method) -> Result<()> {
     ensure!(
-        h.product == "shed" && (shed_client::check_protocol(h.protocol).is_ok() || h.protocol > proto::PROTOCOL),
+        h.product == "shed" && h.protocol >= MIN_PROTOCOL,
         "SHED_VERSION: shed serve is {}, drover needs shed protocol {MIN_PROTOCOL} or newer → {UPDATE} (refused `{}`)",
         side(h),
         m.name()
