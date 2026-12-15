@@ -9,6 +9,17 @@ is built at the head from the synthetic `demo/` data by the same screen builders
 with /desk at `desk/` and the phone page at the export's root. Live taps, POSTs and streams are covered by the repo's
 Chrome test (Drive, last step).
 
+## Browsers
+
+- `agent-browser` is the interactive driver for /desk and /play flows and the dead-control sweep (#1849): it reads a
+  page as accessibility refs (`@eN`) and taps them. If `command -v agent-browser` finds nothing, drive the same flows
+  with `node .verify-browser.mjs` (Evidence) and say so in the transcript.
+- Always pass the lane's own session, `--session "${DROVER_AGENT:-verify-$DROVER_PORT}"`, so two verify lanes never
+  share a browser. The name stays the same across shell calls, and Teardown closes it.
+- `.verify-browser.mjs` stays the evidence generator: the 1440/390 shots, console, network and a11y logs and
+  `--approved` diffs (Evidence).
+- Both run headless Chromium on the host. No containers.
+
 ## Launch
 
 Run these from the worktree root at the checked-out head. `S` is the lane's scratch folder, and the screenshots go
@@ -36,7 +47,8 @@ timeout 30 sh -c "until curl -fsS -o /dev/null http://127.0.0.1:$DROVER_PORT/; d
 
 - A cold debug build takes about 12 minutes. The export prints nothing and exits 0. It never writes `demo/`.
 - Ready signal: the `timeout … curl` line exits 0, meaning `http://127.0.0.1:$DROVER_PORT/` answers 200.
-- Teardown: `kill "$(cat "$S/server.pid")"`, then `rm -rf "${S:?}/site"`.
+- Teardown: `agent-browser --session "${DROVER_AGENT:-verify-$DROVER_PORT}" close || true`, then
+  `kill "$(cat "$S/server.pid")"`, then `rm -rf "${S:?}/site"`.
 
 ## Doctor
 
@@ -67,6 +79,38 @@ means the build or the export failed, and the verdict is a FAIL with this output
   view, the named actions (drive, pause, resume) and, once typed, the matching issues. ↑ ↓ move, Enter runs the row's
   tap, Esc closes.
 - Shoot at least `#needs`, `#issues`, `#lanes~lanes/acme-web-impl-44` and the command bar open, each at 1440 and 390.
+
+### Interactive runs (agent-browser)
+
+Run each block as one shell call; its first line pins the session (a function, so it works in sh, bash and zsh):
+
+```sh
+ab() { agent-browser --session "${DROVER_AGENT:-verify-$DROVER_PORT}" "$@"; }
+ab set viewport 1440 900
+ab open "http://127.0.0.1:$DROVER_PORT/desk/#needs"
+ab snapshot -i
+ab click @e3
+ab open "http://127.0.0.1:$DROVER_PORT/desk/#lanes~lanes/acme-web-impl-44"
+ab snapshot -i
+ab press Meta+k
+ab fill @e1 "acme"
+ab screenshot shots/desk-commands-typed.png
+ab press Escape
+ab set viewport 390 844
+ab open "http://127.0.0.1:$DROVER_PORT/#lanes"
+ab snapshot -i
+ab console
+ab errors
+```
+
+- `snapshot -i` lists only the interactive controls with their `@eN` refs; `@e3` and `@e1` above stand for the refs
+  it prints (a sidebar link, the command bar's input). Take a new one after each tap, because the refs change when
+  the page does.
+- The command bar opens on `Meta+k` (`Control+k` works too); Esc closes it.
+- Dead-control sweep: on each screen the PR touches, `click` every ref of the `snapshot -i` and check that it opens
+  a sheet, a screen or a link, or shows the demo toast.
+- Before/after shots of a flow: `ab screenshot shots/<name>.png`. They are extra to the evidence pack.
+- `console` and `errors` should print nothing (Known noise).
 
 ### /play (the phone page)
 
@@ -104,7 +148,8 @@ means the build or the export failed, and the verdict is a FAIL with this output
   when the issue had a design. The command writes `shots/<screen>-1440.png`, `-390.png`, `-console.log`,
   `-network.log` and `-a11y.json`.
 - Record each command's exit code in the transcript: Launch's build, export and ready check, Doctor, each
-  `.verify-browser.mjs` run (0 is clean, 1 is a `FAIL` line, 2 is a usage or Chrome error), and the `page` test.
+  `agent-browser` command, each `.verify-browser.mjs` run (0 is clean, 1 is a `FAIL` line, 2 is a usage or Chrome
+  error), and the `page` test.
 - The transcript goes in `shots/transcript.md`, next to the shots.
 
 ## Known noise
