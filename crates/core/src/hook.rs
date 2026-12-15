@@ -1138,7 +1138,7 @@ fn owner_only_verb(r: &[&str]) -> Option<String> {
     if r.first() == Some(&"setup") {
         return Some("REFUSED OWNER_ONLY: only the owner runs `drover setup`, never a lane (#303)".into());
     }
-    if r.first() == Some(&"promote") {
+    if r.first() == Some(&"promote") && !r.contains(&"--reconcile") {
         let msg = if r.iter().any(|w| *w == "--force" || w.starts_with("--force=")) {
             "REFUSED OWNER_ONLY: `drover promote --force` is owner-only, never a lane or orchestrator (#2787)"
         } else {
@@ -1158,6 +1158,12 @@ fn orchestrator_verb(r: &[&str]) -> Option<String> {
     }
     if r.first() == Some(&"pr") && r.get(1) == Some(&"close") {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner closes a PR (#3091)".into());
+    }
+    if r.first() == Some(&"promote") && r.contains(&"--reconcile") {
+        return Some(
+            "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover promote --reconcile` (#3055)"
+                .into(),
+        );
     }
     if r.first() == Some(&"job") && r.len() > 2 {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs a job by hand (#1756)".into());

@@ -1,0 +1,1 @@
+- MAIN_DIVERGED: promote --reconcile (#3055): `main` is not an ancestor of the integration branch and its tree equals no integration commit: `main` holds content the integration branch lacks, named by its commits; nothing changes, and bringing that content over (or dropping it) is the owner's call

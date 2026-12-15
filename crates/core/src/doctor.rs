@@ -221,6 +221,7 @@ fn local_rows(r: &dyn Runner, (name, fleet): (&str, &crate::config::Fleet), rows
         why.is_empty()
             .then(|| crate::clone::doctor(r, name, &fleet.local_path())),
     );
+    rows.extend(crate::promote::doctor_row(r, (name, fleet)));
 }
 
 fn gh_view(r: &dyn Runner, name: &str, repo: &str, rows: &mut Vec<String>) -> Option<serde_json::Value> {

@@ -373,15 +373,8 @@ fn staging_head(r: &dyn Runner, fleet: &str, f: &Fleet, dir: &Path, prefix: &str
     let main_sha =
         git::commit_at(r, dir, &format!("{prefix}main")).map_err(|e| anyhow!("{fleet}: cannot resolve `main`: {e}"))?;
     if !git::is_ancestor(r, dir, main_sha.as_str(), staging_sha.as_str())? {
-        return gate::refused(
-            "NOT_FAST_FORWARD",
-            format!(
-                "{fleet}: main ({:.7}) is not an ancestor of {} ({:.7}); reconcile main first",
-                main_sha.as_str(),
-                f.integration,
-                staging_sha.as_str()
-            ),
-        );
+        let at = (main_sha.as_str(), staging_sha.as_str());
+        return crate::promote::not_fast_forward(r, (fleet, f), dir, at, "reconcile main first");
     }
     Ok((staging_ref, staging_sha))
 }

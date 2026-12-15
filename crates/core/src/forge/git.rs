@@ -202,6 +202,14 @@ pub(crate) fn tree_of(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitE
     resolve(r, dir, &format!("{rev}^{{tree}}"))
 }
 
+pub(crate) fn commit_with_tree(r: &dyn Runner, dir: &Path, rev: &str, tree: &str) -> Result<Option<Oid>, GitError> {
+    let out = ok_in(r, "commit-with-tree", dir, &["log", "--format=%H %T", rev])?;
+    Ok(out.lines().find_map(|l| {
+        let (c, t) = l.split_once(' ')?;
+        (t == tree).then(|| Oid::parse(c)).flatten()
+    }))
+}
+
 pub(crate) fn require_commit(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     let at = format!("{rev}^{{commit}}");
     oid(

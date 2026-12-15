@@ -222,6 +222,11 @@ Two chores drover raises itself, as an owner card (an alert on the repo's cards,
   the last promotion nudge or `promoted` event: `drover promote <fleet>` on `forge = "local"` fleets (guarded by green
   promotion pipeline, cloud nightly or local nightly sweep; `--force --reason <text>` is owner-only: an owner override card,
   below), or the `gh pr create` that opens the integration→main PR on GitHub fleets.
+- **Reconcile (#3055):** a fleet whose `main` still holds old promotion merge commits refuses promote and release
+  `NOT_FAST_FORWARD`. When `main`'s tree equals an integration commit, the text names `drover promote <fleet>
+  --reconcile` (an orchestrator's or the owner's): one `-s ours` merge of `main` pushed to the integration branch like
+  a merge, never touching `main`, logged `promote-reconciled` with its undo (`git revert -m 1 <merge>`). Content only on
+  `main` is refused `MAIN_DIVERGED`, the owner's call. `drover doctor` lists each fleet in either state.
 
 ## Capability groups and run cards (#538)
 

@@ -581,3 +581,143 @@ fn github_forge_promote_fast_forwards_origin_main() {
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
     assert_eq!(events_of(&c, "promoted").len(), 1);
 }
+
+fn old_promotion_merge(repo: &Repo) -> (String, String) {
+    g(&repo.work, &["checkout", "-q", "main"]);
+    g(
+        &repo.work,
+        &["merge", "-q", "--no-ff", "-m", "promote staging", "staging"],
+    );
+    g(&repo.work, &["checkout", "-q", "staging"]);
+    write_file(&repo.work, "later.txt", "after the promotion\n");
+    g(&repo.work, &["add", "."]);
+    g(&repo.work, &["commit", "-qm", "staging moves on"]);
+    g(&repo.work, &["push", "-q", "origin", "main", "staging"]);
+    (
+        g(&repo.forge, &["rev-parse", "refs/heads/main"]),
+        g(&repo.forge, &["rev-parse", "refs/heads/staging"]),
+    )
+}
+
+#[test]
+fn reconcile_merges_a_tree_equal_main_into_staging_then_promote_fast_forwards() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-reconcile", &[]);
+    let (main, staging) = old_promotion_merge(&repo);
+    assert_eq!(
+        g(&repo.forge, &["rev-parse", "refs/heads/main^{tree}"]),
+        g(&repo.forge, &["rev-parse", &format!("{}^{{tree}}", repo.staging_sha)])
+    );
+    let hook_log = repo.dir.join("pre-receive.log");
+    crate::release::install_pre_receive_recorder(&repo.forge, &hook_log, false);
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED NOT_FAST_FORWARD"), "out={out}");
+    assert!(out.contains("drover promote sendmeter --reconcile"), "out={out}");
+    assert!(
+        out.contains(&repo.staging_sha[..7]),
+        "names the tree-equal commit: out={out}"
+    );
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED NOT_FAST_FORWARD"), "out={out}");
+    assert!(out.contains("drover promote sendmeter --reconcile"), "out={out}");
+
+    set_env("DROVER_LANE", "sendmeter:-:orchestrator");
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter", "--reconcile"]);
+    clear_lane();
+    assert_eq!(code, 0, "out={out}");
+    let merged = g(&repo.forge, &["rev-parse", "refs/heads/staging"]);
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), main);
+    assert_eq!(
+        g(&repo.forge, &["rev-list", "--parents", "-n", "1", &merged]),
+        format!("{merged} {staging} {main}")
+    );
+    assert_eq!(
+        g(&repo.forge, &["rev-parse", &format!("{merged}^{{tree}}")]),
+        g(&repo.forge, &["rev-parse", &format!("{staging}^{{tree}}")])
+    );
+    let msg = g(&repo.forge, &["log", "-1", "--format=%B", &merged]);
+    assert!(msg.contains("tree-equal reconcile"), "msg={msg}");
+    assert!(msg.contains(&main) && msg.contains(&staging), "msg={msg}");
+    assert!(
+        std::fs::read_to_string(&hook_log)
+            .unwrap()
+            .contains("refs/heads/staging"),
+        "the reconcile goes through the forge's pre-receive hook"
+    );
+    let ev = events_of(&c, "promote-reconciled");
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0].str("to"), Some(merged.as_str()));
+    assert_eq!(ev[0].str("undo"), Some(format!("git revert -m 1 {merged}").as_str()));
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter", "--reconcile"]);
+    assert_eq!(code, 0, "a second reconcile is a no-op: out={out}");
+    assert!(out.contains("nothing to reconcile"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/staging"]), merged);
+    assert_eq!(events_of(&c, "promote-reconciled").len(), 1);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), merged);
+    assert_eq!(events_of(&c, "promoted").len(), 1);
+}
+
+#[test]
+fn reconcile_refuses_main_diverged_when_main_holds_content_not_on_staging() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-reconcile-diverged", &[]);
+    g(&repo.work, &["checkout", "-q", "main"]);
+    write_file(&repo.work, "hotfix.txt", "only on main\n");
+    g(&repo.work, &["add", "."]);
+    g(&repo.work, &["commit", "-qm", "hotfix on main"]);
+    g(&repo.work, &["push", "-q", "origin", "main"]);
+    let main = g(&repo.forge, &["rev-parse", "refs/heads/main"]);
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED NOT_FAST_FORWARD"), "out={out}");
+    assert!(
+        !out.contains("--reconcile"),
+        "no hint without a tree-equal commit: out={out}"
+    );
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter", "--reconcile"]);
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED MAIN_DIVERGED"), "out={out}");
+    assert!(out.contains("hotfix on main"), "names main's commits: out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), main);
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/staging"]), repo.staging_sha);
+    assert!(events_of(&c, "promote-reconciled").is_empty());
+}
+
+#[test]
+fn reconcile_is_refused_for_worker_lanes_and_allowed_for_orchestrators_by_the_hook() {
+    let _g = env_lock();
+    let repo = setup_local_repo("promote-reconcile-hook", &[]);
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+    set_env("DROVER_LANE", "sendmeter:42:impl");
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter", "--reconcile"]);
+    clear_lane();
+    assert_eq!(code, 3, "out={out}");
+    assert!(out.contains("REFUSED ORCHESTRATOR_ONLY"), "out={out}");
+
+    std::fs::write(repo.dir.join("fleet.toml"), &conf).unwrap();
+    let cmd = json!({"command": "drover promote sendmeter --reconcile"});
+    let out = hook_in(&repo.dir, "sendmeter:42:impl", "Bash", &cmd);
+    assert!(
+        out.contains("ORCHESTRATOR_ONLY"),
+        "impl hook must refuse reconcile: {out}"
+    );
+    let out = hook_in(&repo.dir, "sendmeter:-:orchestrator", "Bash", &cmd);
+    assert!(!out.contains("REFUSED"), "orchestrator hook allows reconcile: {out}");
+}

@@ -26,11 +26,18 @@ pub struct Args {
         help = "Why the check is bypassed (logged in state.db and passed to git as -o force-promote=<text>)"
     )]
     pub reason: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "force",
+        help = "Orchestrator or owner: merge a main whose tree equals an integration commit into the integration branch (`-s ours`), so main becomes its ancestor; main is never touched"
+    )]
+    pub reconcile: bool,
 }
 
-fn in_lane() -> bool {
-    crate::config::env("DROVER_LANE").is_some_and(|v| !v.is_empty())
-        || crate::config::env("FLEET_LANE").is_some_and(|v| !v.is_empty())
+fn lane() -> Option<String> {
+    crate::config::env("DROVER_LANE")
+        .filter(|v| !v.is_empty())
+        .or_else(|| crate::config::env("FLEET_LANE").filter(|v| !v.is_empty()))
 }
 
 fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), dir: &Path, sha: &str) -> Result<()> {
@@ -132,15 +139,8 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
         });
     }
     if !git::is_ancestor(r, &dir, main_sha.as_str(), target_sha.as_str())? {
-        return gate::refused(
-            "NOT_FAST_FORWARD",
-            format!(
-                "{fleet}: main ({:.7}) is not an ancestor of {} ({:.7}); promote only fast-forwards main",
-                main_sha.as_str(),
-                f.integration,
-                target_sha.as_str()
-            ),
-        );
+        let at = (main_sha.as_str(), target_sha.as_str());
+        return not_fast_forward(r, (fleet, f), &dir, at, "promote only fast-forwards main");
     }
     if reason.is_none() {
         guard(ctx, cfg, r, (fleet, f), &dir, target_sha.as_str())?;
@@ -160,6 +160,135 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
         sha: target_sha.into_string(),
         already_at_sha: false,
         forced,
+    })
+}
+
+fn tree_twin(r: &dyn Runner, dir: &Path, main: &str, head: &str) -> Result<Option<git::Oid>> {
+    let tree = git::tree_of(r, dir, main)?;
+    Ok(git::commit_with_tree(r, dir, head, tree.as_str())?)
+}
+
+pub(crate) fn not_fast_forward<T>(
+    r: &dyn Runner,
+    (fleet, f): (&str, &Fleet),
+    dir: &Path,
+    (main, head): (&str, &str),
+    why: &str,
+) -> Result<T> {
+    let hint = tree_twin(r, dir, main, head)?.map_or_else(String::new, |x| {
+        format!(
+            "; main's tree equals {} commit {:.7}: run `drover promote {fleet} --reconcile`",
+            f.integration,
+            x.as_str()
+        )
+    });
+    gate::refused(
+        "NOT_FAST_FORWARD",
+        format!(
+            "{fleet}: main ({main:.7}) is not an ancestor of {} ({head:.7}); {why}{hint}",
+            f.integration
+        ),
+    )
+}
+
+fn diverged<T>(r: &dyn Runner, (fleet, f): (&str, &Fleet), dir: &Path, (main, head): (&str, &str)) -> Result<T> {
+    let only = git::commits(r, dir, &format!("{head}..{main}"))?;
+    let named: Vec<String> = (only.iter().rev().take(10))
+        .map(|c| format!("{:.7} {}", c.oid.as_str(), c.subject))
+        .collect();
+    let more = only.len().saturating_sub(named.len());
+    let more = if more > 0 {
+        format!("; {more} more")
+    } else {
+        String::new()
+    };
+    gate::refused(
+        "MAIN_DIVERGED",
+        format!(
+            "{fleet}: main ({main:.7})'s tree equals no {int} commit; main's {} commit(s) not on {int}: {}{more}; \
+             bringing that content to {int} is the owner's call",
+            only.len(),
+            named.join(", "),
+            int = f.integration
+        ),
+    )
+}
+
+fn reconcile(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, f): (&str, &Fleet)) -> Result<i32> {
+    let (dir, prefix, is_local) = promote_dir(ctx, r, fleet, f)?;
+    let (head, main) = resolve(r, (fleet, f), &dir, prefix, None)?;
+    let (head, main) = (head.as_str(), main.as_str());
+    let int = &f.integration;
+    if git::is_ancestor(r, &dir, main, head)? {
+        writeln!(
+            out,
+            "{fleet}: main ({main:.7}) is already an ancestor of {int} ({head:.7}); nothing to reconcile"
+        )?;
+        return Ok(0);
+    }
+    let Some(twin) = tree_twin(r, &dir, main, head)? else {
+        return diverged(r, (fleet, f), &dir, (main, head));
+    };
+    let msg = format!(
+        "Merge main {main} into {int} {head}: tree-equal reconcile\n\n\
+         main's tree equals {int} commit {}; the merge keeps {int}'s tree (-s ours).",
+        twin.as_str()
+    );
+    let tree = git::tree_of(r, &dir, head)?;
+    let merged = git::commit_tree_merge(r, &dir, tree.as_str(), (head, main), &msg)?;
+    let merged = merged.as_str();
+    let target = if is_local {
+        dir.to_string_lossy().into_owned()
+    } else {
+        "origin".into()
+    };
+    git::push_oid(r, &dir, &target, merged, int)?;
+    if !is_local {
+        git::point_branch(r, &dir, int, merged).ok();
+    }
+    let data = json!({
+        "branch": int,
+        "main": main,
+        "from": head,
+        "to": merged,
+        "twin": twin.as_str(),
+        "by": crate::card::by(),
+        "undo": format!("git revert -m 1 {merged}"),
+    });
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, fleet, None, "promote-reconciled", data).passive(),
+    )?;
+    writeln!(
+        out,
+        "reconciled {fleet}: {int} {head:.7} -> {merged:.7} (-s ours merge of main {main:.7}, tree-equal to {:.7}); main is now its ancestor",
+        twin.as_str()
+    )?;
+    Ok(0)
+}
+
+pub(crate) fn doctor_row(r: &dyn Runner, (fleet, f): (&str, &Fleet)) -> Option<String> {
+    if gate::is_main(&f.integration) {
+        return None;
+    }
+    let (dir, prefix) = f
+        .forge_dir()
+        .map_or_else(|| (f.local_path(), "refs/remotes/origin/"), |d| (d, "refs/heads/"));
+    let (head, main) = resolve(r, (fleet, f), &dir, prefix, None).ok()?;
+    let (head, main) = (head.as_str(), main.as_str());
+    if git::is_ancestor(r, &dir, main, head).unwrap_or(true) {
+        return None;
+    }
+    let int = &f.integration;
+    Some(match tree_twin(r, &dir, main, head).ok()? {
+        Some(x) => format!(
+            "! promote {fleet} — main {main:.7} is not an ancestor of {int}; its tree equals {int} commit {:.7} → drover promote {fleet} --reconcile",
+            x.as_str()
+        ),
+        None => format!(
+            "✗ promote {fleet} — main {main:.7} has content not on {int} (MAIN_DIVERGED) → the owner merges or drops it"
+        ),
     })
 }
 
@@ -259,7 +388,17 @@ fn emit_promoted(
 
 /// Run `drover promote`.
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Args) -> Result<i32> {
-    if in_lane() {
+    let lane = lane();
+    let orchestrator = lane
+        .as_deref()
+        .is_some_and(|l| l.split(':').nth(2).is_some_and(crate::orchestrator::is_role));
+    if a.reconcile && lane.is_some() && !orchestrator {
+        return gate::refused(
+            "ORCHESTRATOR_ONLY",
+            "`drover promote --reconcile` is an orchestrator's or the owner's, never a lane's",
+        );
+    }
+    if lane.is_some() && !a.reconcile {
         let msg = if a.force {
             "`drover promote --force` is owner-only, never a lane or orchestrator"
         } else {
@@ -269,6 +408,9 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Arg
     }
     let fleet = crate::rename::current(&ctx.state, &a.fleet);
     let f = cfg.fleet(&fleet)?;
+    if a.reconcile {
+        return reconcile(ctx, cfg, r, out, (&fleet, f));
+    }
     let force_reason = a.force.then(|| a.reason.as_deref().unwrap_or_default());
     let res = to_main(
         ctx,
