@@ -855,7 +855,7 @@ fn a_local_tracker_on_a_local_forge_needs_no_gh_on_the_main_host() {
 fn a_running_sccache_on_another_folder_than_cache_size_names_is_one_line_with_its_fix() {
     let (c, d) = setup("doc-sccache", "claude");
     let root = d.join("roots/a");
-    let hosts = format!("\n[hosts.mini]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
+    let hosts = format!("\n[hosts.a]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
     let text = std::fs::read_to_string(&c.config).unwrap() + &hosts;
     std::fs::write(&c.config, text).unwrap();
     let want = root.join(".cache/sccache");

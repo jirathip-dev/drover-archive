@@ -107,7 +107,7 @@ fn a_orchestrator_edits_its_fleet_toml_copy_in_place() {
     let d = tmpdir("hook-2408");
     std::fs::create_dir_all(d.join(".config/drover")).unwrap();
     std::fs::write(d.join(".config/drover/fleet.toml"), CONFIG).unwrap();
-    let own = d.join(".local/state/drover/orchestrator/t6");
+    let own = d.join(".local/state/drover").join("orchestrator").join("t6");
     std::fs::create_dir_all(&own).unwrap();
     let o = own.display().to_string();
     for cmd in [

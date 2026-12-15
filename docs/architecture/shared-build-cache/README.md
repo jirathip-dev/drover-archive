@@ -81,7 +81,7 @@ Decided: D for CI, C under it for dependencies, B only to start a new lane or a 
 The owner's config lines, after the slices land (each slice's PR body repeats its own):
 
 ```toml
-[hosts.mini]
+[hosts.<name>]
 cache_size = "30G"         # slice 2: the compiler cache, for lanes and CI parts; today 10 GB and full
 
 [limits]

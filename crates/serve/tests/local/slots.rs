@@ -319,7 +319,7 @@ fn caches_seen(l: &str) -> Vec<&str> {
 
 fn with_cache_size(w: &World) -> PathBuf {
     let root = w.c.state.parent().unwrap().join("roots/a");
-    let hosts = format!("\n[hosts.mini]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
+    let hosts = format!("\n[hosts.a]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
     let text = std::fs::read_to_string(&w.c.config).unwrap() + &hosts;
     std::fs::write(&w.c.config, text).unwrap();
     root

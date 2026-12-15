@@ -1,0 +1,8 @@
+about = "no line the PR adds names a fleet host, a home or session path or a private name, so staging still reaches the public mirror (#3081); the main host's check runs it, a runner without drover skips it"
+fix = "reword the line the hit points at: a placeholder host such as [hosts.a], no real home or orchestrator path"
+budget_secs = 30
+run = '''
+set -- {--base}
+command -v drover >/dev/null 2>&1 || { echo "no drover on this runner: the main host's check runs this gate"; exit 0; }
+drover hygiene check drover --base "${2:-HEAD^1}"
+'''

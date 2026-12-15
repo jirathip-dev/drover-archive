@@ -56,7 +56,7 @@ Queue: plain. Needs 1 (`Checkout::env`).
 - A part's environment holds the four variables with the key set and none of them with it unset; on a cold start
   and in a release (a plan with a `secrets` or `approve` part) `RUSTC_WRAPPER` is empty (tests).
 - The doctor line shows on a mismatch and not otherwise (test).
-- PR body: `## Rollout` with `[hosts.mini] cache_size = "30G"`, the one `sccache --stop-server`, and the wrapper
+- PR body: `## Rollout` with `[hosts.<name>] cache_size = "30G"`, the one `sccache --stop-server`, and the wrapper
   line the owner removes from the user's cargo config.
 
 ## 3. lanes: a new lane's build folder comes from an idle slot; a shared `CARGO_TARGET_DIR` is refused

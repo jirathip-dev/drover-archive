@@ -89,7 +89,7 @@ $ drover top
 pipeline cache 31.2 GB of 80 GB · drover 2 slots 19.4 GB · shed 1 slot 9.8 GB · cooee 1 slot 2.0 GB
 
 $ drover doctor
-compiler cache: sccache serves ~/Library/Caches/Mozilla.sccache, [hosts.mini] cache_size names <root>/.cache/sccache: stop it once (`sccache --stop-server`)
+compiler cache: sccache serves ~/Library/Caches/Mozilla.sccache, [hosts.<name>] cache_size names <root>/.cache/sccache: stop it once (`sccache --stop-server`)
 ```
 
 - A dropped slot is one passive event, `slot-dropped`, with the sign's line. It is no card and no alert: the run
@@ -105,7 +105,7 @@ check_slots = 3                    # a fleet's warm working copies on a host; `[
 pipeline_cache_max_age_days = 14   # a slot older than this is deleted when idle
 pipeline_cache_gb = 80             # as today; the Mini's value for one warm slot per fleet in use
 
-[hosts.mini]
+[hosts.<name>]
 cache_size = "30G"                 # #1641's key: now the compiler cache of CI parts too
 
 [fleet.web]

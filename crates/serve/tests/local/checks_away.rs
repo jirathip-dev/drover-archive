@@ -286,13 +286,13 @@ fn a_step_with_secrets_or_approve_and_an_on_is_refused_at_load() {
     assert!(e.error.contains("`on` sends it through runners"), "{e:?}");
     let ask = file.replace("secrets = [\"KEY\"]", "approve = true");
     assert!(drover::pipelines::spec::parse("release", "r.toml", &ask, f).is_err());
-    let mini = file.replace("on = \"macos\"\n", "");
-    let s = drover::pipelines::spec::parse("release", "r.toml", &mini, f).unwrap();
+    let local = file.replace("on = \"macos\"\n", "");
+    let s = drover::pipelines::spec::parse("release", "r.toml", &local, f).unwrap();
     assert_eq!(
         s.steps[0].on, None,
         "a secret step ignores check_on: it stays on the Mini"
     );
-    let plain = mini.replace("secrets = [\"KEY\"]\n", "");
+    let plain = local.replace("secrets = [\"KEY\"]\n", "");
     let s = drover::pipelines::spec::parse("release", "r.toml", &plain, f).unwrap();
     assert_eq!(
         s.steps[0].on,
