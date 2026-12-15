@@ -489,7 +489,10 @@ fn kept_fields(t: &Value) -> Value {
         "acp",
         "account",
     ];
-    let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
+    let mut k: serde_json::Map<String, Value> = keys
+        .iter()
+        .filter_map(|&f| t.get(f).map(|v| (f.into(), v.clone())))
+        .collect();
     k.insert("cmd".into(), json!([]));
     k.insert("state".into(), json!("running"));
     let s = &t["session"];

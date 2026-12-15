@@ -165,7 +165,38 @@ impl L<'_> {
     }
 
     pub(crate) fn diagram(&mut self, b: &Value) {
-        let rows: Vec<Vec<_>> = s(b, "source").lines().map(|l| vec![seg(l, st(CODE))]).collect();
+        let nodes: Vec<(&str, &Value)> = match b.at("nodes") {
+            Value::Array(a) => a.iter().map(|n| (s(n, "id"), n)).collect(),
+            Value::Object(m) => m.iter().map(|(k, n)| (k.as_str(), n)).collect(),
+            _ => vec![],
+        };
+        let shown = |id: &'_ str, n: &Value| -> String {
+            let label = s(n, "label");
+            if label.is_empty() { id } else { label }.to_string()
+        };
+        let name = |id: &str| {
+            nodes
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map_or(id.to_string(), |(k, n)| shown(k, n))
+        };
+        let mut rows: Vec<Vec<_>> = vec![];
+        if !s(b, "title").is_empty() {
+            rows.push(vec![seg(s(b, "title"), st(BLUE).add_modifier(Modifier::BOLD))]);
+        }
+        rows.extend(s(b, "source").lines().map(|l| vec![seg(l, st(CODE))]));
+        rows.extend(
+            nodes
+                .iter()
+                .map(|(id, n)| vec![seg(format!("● {}", shown(id, n)), tone(s(n, "state")))]),
+        );
+        rows.extend(
+            b.at("edges")
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| vec![seg(format!("{} → {}", name(s(e, "from")), name(s(e, "to"))), st(GREY))]),
+        );
         self.add(boxed(&rows, self.w, st(GREY), None));
     }
 }

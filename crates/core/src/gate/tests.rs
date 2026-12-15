@@ -4,16 +4,13 @@ use crate::events::Event;
 use serde_json::json;
 
 fn fleet() -> Config {
-    Config::parse(
-        "[fleet.sendmeter]\nrepo = \"jirathip-dev/sendmeter\"\nlocal = \"/tmp/sendmeter\"\nintegration = \"staging\"\n",
-    )
-    .unwrap()
+    Config::parse("[fleet.app]\nrepo = \"o/app\"\nlocal = \"/tmp/app\"\nintegration = \"staging\"\n").unwrap()
 }
 
 fn verdict(stage: &str, body: &str) -> Event {
     Event::new(
         100,
-        "sendmeter",
+        "app",
         Some(12),
         "verdict",
         json!({"verdict": "FAIL", "sha": "a".repeat(40), "stage": stage, "body": body}),
@@ -23,7 +20,7 @@ fn verdict(stage: &str, body: &str) -> Event {
 #[test]
 fn ci_only_rejects_non_ci_blocking_findings_even_on_gate_stage() {
     let cfg = fleet();
-    let f = cfg.fleet("sendmeter").unwrap();
+    let f = cfg.fleet("app").unwrap();
     for body in [
         "FAIL\n\n- blocking [ac] src/x.rs:9: missing check\n  Proof: spec\n  > AC 1\n",
         "FAIL\n\n- blocking [rules] src/x.rs:2: violates hard rule\n",
