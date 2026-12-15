@@ -5,3 +5,12 @@
 # #565: or one fleet's own, e.g. to pilot ACP lanes (cooee's Workflow list) on it:
 # [fleet.drover.runtime]
 # kind = "shed-acp"   # each lane a claude-acp session, guarded by the profile's hook
+
+# #2929: a host CLI a matching lane's brief names (docs/config/host-tools.md); a bin not on PATH is skipped.
+# [[host_tools]]
+# bin = "cargo-nextest"
+# name = "nextest"
+# detect = ["Cargo.toml"]
+# roles = ["impl", "verify"]
+# hint = "Use `cargo nextest run` for targeted Rust tests instead of `cargo test`."
+# env = { NEXTEST_TEST_THREADS = "4" }

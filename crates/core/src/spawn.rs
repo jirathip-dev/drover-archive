@@ -158,6 +158,8 @@ pub struct Plan {
     pub sandbox: Option<crate::config::Sandbox>,
     /// The shed account an ACP start on the main host asks for; shed sets its login, so the start keeps the token variable.
     pub account: Option<crate::config::Account>,
+    /// The `[[host_tools]]` it matched (`host_tools::matched`): its brief's section, its env, its `spawn` event's names.
+    pub host_tools: Vec<crate::host_tools::HostTool>,
 }
 
 /// Off macOS, a build or check lane's shell and all it starts at `nice 10` and idle I/O; on macOS `UTILITY_EXEC` sets its `QoS`.
@@ -393,7 +395,14 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
         .collect();
     let port = lane_port(f.port_range.as_deref(), &format!("{fleet}/{branch}"), &taken);
     let title = lane_title(&head, &crate::gh::cached_title(ctx, fleet, issue).unwrap_or_default());
-    let env = shared_target(&ctx.worktrees, f, &agent)
+    let root = if worktree.exists() {
+        worktree.clone()
+    } else {
+        f.local_path()
+    };
+    let host_tools = crate::host_tools::matched(cfg, fleet, f, role, &root);
+    let env = (host_tools.iter().flat_map(|t| t.env.clone()))
+        .chain(shared_target(&ctx.worktrees, f, &agent))
         .chain(f.env.clone())
         .chain(f.shared_cache.clone())
         .collect();
@@ -419,6 +428,7 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
         title,
         sandbox: f.sandbox,
         account: None,
+        host_tools,
     })
 }
 
@@ -1006,7 +1016,7 @@ fn integration_view(
     (fleet, issue, update, acp): (&str, u64, bool, &str),
     local: &str,
 ) -> Result<(RepoDocs, Option<String>)> {
-    let skills = repo::skills(&p.worktree, acp);
+    let skills = repo::skills(&p.worktree, acp) + &crate::host_tools::section(&p.host_tools);
     let own = || std::fs::read_to_string(p.worktree.join(".drover/rules.md")).ok();
     let int = &f.integration;
     if p.family != "rev" {
@@ -1784,9 +1794,14 @@ fn runs_on(p: &Plan, agent: &str, placed: Option<&crate::hosts::Placed>) -> Valu
 }
 
 fn lane_data(p: &Plan, pane: &str, runs_on: &Value) -> Value {
-    json!({"role": p.role, "runs_on": runs_on, "stage": p.stage, "check": p.family == "rev", "harness": p.harness, "profile": p.profile, "model": p.model, "effort": p.effort, "agent": p.agent,
+    let mut d = json!({"role": p.role, "runs_on": runs_on, "stage": p.stage, "check": p.family == "rev", "harness": p.harness, "profile": p.profile, "model": p.model, "effort": p.effort, "agent": p.agent,
         "pane": pane, "worktree": p.worktree, "branch": p.branch, "port": p.port, "qos": p.qos(),
-        "account": p.account.as_ref().map(crate::config::Account::word)})
+        "account": p.account.as_ref().map(crate::config::Account::word)});
+    let tools = crate::host_tools::names(&p.host_tools);
+    if !tools.is_empty() {
+        d.put("host_tools", json!(tools));
+    }
+    d
 }
 
 pub fn adopt(

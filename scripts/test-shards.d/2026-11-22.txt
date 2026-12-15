@@ -76,6 +76,7 @@
 2 hosts
 2 host_sample
 2 host_slots
+2 host_tools
 3 hosts_screen
 3 host_sync
 4 host_tab

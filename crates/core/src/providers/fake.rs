@@ -52,6 +52,7 @@ mod tests {
             title: s(),
                 sandbox: None,
             account: None,
+            host_tools: Vec::new(),
         }
     }
 

@@ -34,6 +34,8 @@ pub struct Config {
     pub job: BTreeMap<String, toml::Table>,
     /// `[backup]`, state.db's off-site copies (docs/backup.md); none: no backup runs.
     pub backup: Option<Backup>,
+    /// `[[host_tools]]`, host CLIs a matching lane's brief names (docs/config/host-tools.md).
+    pub host_tools: Vec<crate::host_tools::HostTool>,
 }
 
 /// `[backup]`: the R2 bucket, its S3 endpoint, the `secret:<NAME>` keys, the age public key and the retention.
@@ -539,6 +541,11 @@ pub struct Fleet {
     /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
     #[serde(default)]
     pub mirror: Vec<Mirror>,
+    /// `[[host_tools]]` names this fleet never gets (`host_tools_skip`) or always gets (`host_tools_add`).
+    #[serde(default)]
+    pub host_tools_skip: Vec<String>,
+    #[serde(default)]
+    pub host_tools_add: Vec<String>,
 }
 
 /// `[fleet.<n>] tracker`.
@@ -1389,7 +1396,7 @@ impl Config {
                 format!("{k} looks like a secret; keep keys in an env file (docs/providers.md)"),
             );
         }
-        fleet_env(&c)?;
+        fleet_env(&c).and_then(|()| crate::host_tools::check(&c))?;
         if raw.get("limits").and_then(|l| l.get("max_agents")).is_some() {
             crate::stderr!("drover: [limits].max_agents is no longer used; ignoring it");
         }

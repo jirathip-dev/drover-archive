@@ -56,6 +56,7 @@ pub mod health;
 pub mod heavy;
 pub mod hook;
 pub mod host;
+pub mod host_tools;
 pub mod hosts;
 pub mod hotspots;
 pub mod housekeep;

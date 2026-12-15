@@ -1322,6 +1322,7 @@ fn start(
         head,
         sandbox: None,
         account: Some(account_of(cfg, fleet, &role)),
+        host_tools: Vec::new(),
     };
     p.env.insert("DROVER_THREAD".into(), id.into());
     p.env.insert("DROVER_ORCHESTRATOR".into(), id_of(t).into());

@@ -10,6 +10,9 @@ integration = "staging"
 # sensitive_paths = ["crates/core/src/hook.rs", "crates/core/src/hook/**", "crates/api/src/serve/**", "crates/server/src/**"]
 # #2897: who may cut patch/minor releases ("owner" default; "orchestrator" for internal tooling; major is always owner-only).
 # release_by = "orchestrator"
+# #2929: [[host_tools]] names this fleet never gets or always gets (docs/config/host-tools.md).
+# host_tools_skip = ["agent-browser"]
+# host_tools_add = ["nextest"]
 
 [fleet.drover.role.impl]
 harness = "claude"

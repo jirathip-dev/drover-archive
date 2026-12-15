@@ -40,6 +40,9 @@ integration = "staging"
 # sensitive_paths = ["crates/core/src/hook.rs", "crates/core/src/hook/**", "crates/api/src/serve/**", "crates/server/src/**"]
 # #2897: who may cut patch/minor releases ("owner" default; "orchestrator" for internal tooling; major is always owner-only).
 # release_by = "orchestrator"
+# #2929: [[host_tools]] names this fleet never gets or always gets (docs/config/host-tools.md).
+# host_tools_skip = ["agent-browser"]
+# host_tools_add = ["nextest"]
 
 [fleet.drover.role.impl]
 harness = "claude"
@@ -182,3 +185,12 @@ on = ["stall", "lane-dead", "ready-unmerged", "blocked", "merged", "needs-human"
 # #565: or one fleet's own, e.g. to pilot ACP lanes (cooee's Workflow list) on it:
 # [fleet.drover.runtime]
 # kind = "shed-acp"   # each lane a claude-acp session, guarded by the profile's hook
+
+# #2929: a host CLI a matching lane's brief names (docs/config/host-tools.md); a bin not on PATH is skipped.
+# [[host_tools]]
+# bin = "cargo-nextest"
+# name = "nextest"
+# detect = ["Cargo.toml"]
+# roles = ["impl", "verify"]
+# hint = "Use `cargo nextest run` for targeted Rust tests instead of `cargo test`."
+# env = { NEXTEST_TEST_THREADS = "4" }

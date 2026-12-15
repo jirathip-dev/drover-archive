@@ -223,6 +223,8 @@ mod host_slots;
 mod host_sync;
 #[path = "host_tab.rs"]
 mod host_tab;
+#[path = "host_tools.rs"]
+mod host_tools;
 #[path = "host_words.rs"]
 mod host_words;
 #[path = "hosts.rs"]
