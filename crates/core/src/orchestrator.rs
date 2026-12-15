@@ -11,8 +11,10 @@ use std::io::Write;
 
 mod brief;
 mod hang;
+mod skills;
 pub use brief::skill;
 pub use hang::recover;
+pub use skills::Cmd as SkillCmd;
 
 /// How many times `of` ran (`WALKS`, the events it looked at).
 pub static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

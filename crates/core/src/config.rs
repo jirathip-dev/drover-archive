@@ -136,7 +136,7 @@ pub struct Chat {
     pub effort: Option<String>,
 }
 
-/// The legacy owner policy file (`instructions`), skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
+/// The legacy owner policy file (`instructions`), skills folder (default `skills/` beside fleet.toml) and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct OrchestratorCfg {
     pub dir: Option<String>,

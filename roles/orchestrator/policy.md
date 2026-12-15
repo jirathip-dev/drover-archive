@@ -15,5 +15,6 @@
 ## The owner's
 
 - Product-repo promotions to main.
-- A grill on an owner-initiated brief (a new feature, product or ADR) is at most one bundled ask card per brief: every
-  question numbered in one `drover ask` text, never a 1/N series.
+- A grill on an owner-initiated brief (a new feature, product or ADR) follows `drover skill read grill`: facts checked
+  silently first, then one `drover ask` card per open decision of its design tree, root decisions first and moot
+  branches skipped, each card at most 4 options with the recommended one first.

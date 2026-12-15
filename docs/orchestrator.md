@@ -78,14 +78,16 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   `drover config propose <thread> <copy> --base <sha> --policy` (the same card as a fleet.toml change;
   a policy proposal takes no `--rollout`). The skill is
   `roles/orchestrator/role.md`, `thread.md`, the hard nos and the usage doc of the installed binary, then
-  `## This setup` (each fleet and the runners platforms, rendered from fleet.toml) and the `[orchestrator]` profile:
+  `## This setup` (each fleet and the runners platforms, rendered from fleet.toml), the `[orchestrator]` profile and
+  `## Skills`: one `name: description` line per skill, the built-in ones (`roles/orchestrator/skills/`, `grill`) with
+  the skills folder's merged over them by name; `drover skill <cmd>` (`cmd`: `ls` lists them, `read <name>` prints one):
 
   ```toml
   [orchestrator]
   dir = "~/orchestrator"                            # optional: the threads' folders' root (default <state dir>/orchestrator)
   instructions = "~/notes/orchestrator/AGENTS.md"   # legacy (#2572): the owner policy while policy.md is missing
   memory = "~/notes/orchestrator/memory"            # each *.md inlined
-  skills = "~/notes/orchestrator/skills"            # listed, read on demand
+  skills = "~/notes/orchestrator/skills"            # #2914: default `skills/` beside fleet.toml; each <name>/SKILL.md over the built-in of that name
   allow = ["design", "clean", "hosts"]           # #538: capability groups (default: all but pause and set)
   name = "Conductor"                               # #780: what you call it (default "Orchestrator"), labels only
 

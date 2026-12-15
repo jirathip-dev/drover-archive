@@ -206,3 +206,32 @@ fn the_skills_setup_facts_follow_fleet_toml() {
         "{after}"
     );
 }
+
+#[test]
+fn skill_read_and_ls_merge_the_skills_folder_beside_fleet_toml_over_built_ins() {
+    let b = FakeShed::new();
+    let c = setup("policy-skill-read", &b);
+    let (code, grill) = run(&c, &Fake::default(), &["skill", "read", "grill"]);
+    assert_eq!(code, 0, "{grill}");
+    assert!(grill.starts_with("---\nname: grill\n"), "{grill}");
+    let dir = c.config.with_file_name("skills").join("grill");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: grill\ndescription: Mine\n---\nOWN-GRILL\n",
+    )
+    .unwrap();
+    let (code, own) = run(&c, &Fake::default(), &["skill", "read", "grill"]);
+    assert_eq!(
+        (code, own.as_str()),
+        (0, "---\nname: grill\ndescription: Mine\n---\nOWN-GRILL\n")
+    );
+    let (code, ls) = run(&c, &Fake::default(), &["skill", "ls"]);
+    assert_eq!((code, ls.as_str()), (0, "- `grill`: Mine\n"));
+    assert_eq!(
+        run(&c, &Fake::default(), &["skill", "read", "nope"]),
+        (1, String::new())
+    );
+    let (_, brief) = run(&c, &Fake::default(), &["help", "--skill"]);
+    assert!(brief.contains("- `grill`: Mine\n"), "{brief}");
+}

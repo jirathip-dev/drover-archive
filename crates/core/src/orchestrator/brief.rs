@@ -32,8 +32,8 @@ pub fn thread(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event) -> String {
     )
 }
 
-/// The drover skill: the orchestrator's role and thread parts and the usage doc of this binary, then the owner's setup.
-pub fn skill(cfg: Option<&Config>) -> String {
+/// The drover skill: the orchestrator's role and thread parts and the usage doc of this binary, then the owner's setup and skills.
+pub fn skill(ctx: &Ctx, cfg: Option<&Config>) -> String {
     let head = format!(
         "# The drover skill (drover {}; read-only, source: {SOURCE})",
         crate::VERSION
@@ -41,7 +41,17 @@ pub fn skill(cfg: Option<&Config>) -> String {
     let usage = crate::cli::usage_doc();
     let hard = crate::hard_no::block();
     let parts = [head.as_str(), ROLE, THREAD, &hard, &usage].map(str::trim_end);
-    parts.join("\n\n") + "\n" + &cfg.map(standing).unwrap_or_default()
+    parts.join("\n\n") + "\n" + &cfg.map(standing).unwrap_or_default() + &skills(ctx, cfg)
+}
+
+fn skills(ctx: &Ctx, cfg: Option<&Config>) -> String {
+    let dir = super::skills::dir(ctx, cfg);
+    let index = super::skills::index(&shed_skills::Folder::at(&dir, shed_skills::Limit::CrossAgent));
+    format!(
+        "\n## Skills (built in, and {}: a folder's skill wins over a built-in one)\n\n\
+         Read one before you use it: `drover skill read <name>`.\n\n{index}",
+        dir.display()
+    )
 }
 
 fn standing(cfg: &Config) -> String {
@@ -67,14 +77,6 @@ fn standing(cfg: &Config) -> String {
         s += &format!("- `{g}` ({on}): {verbs}\n");
     }
     s += "\nA verb of an off group is refused `GROUP_OFF`: ask the owner for an `[orchestrator] allow` change.\n";
-    let skills = files(&c.skills);
-    if !skills.is_empty() {
-        s += "\n## Skills (read one when it applies)\n\n";
-        s += &skills
-            .iter()
-            .map(|p| format!("- {}\n", p.display()))
-            .collect::<String>();
-    }
     s
 }
 
@@ -148,5 +150,34 @@ mod tests {
         );
         assert!(text.contains("drover help --skill"), "{text}");
         assert!(text.contains("truncated"), "{text}");
+    }
+
+    #[test]
+    fn skill_lists_built_in_and_local_skills_as_a_name_description_index() {
+        let root = std::env::temp_dir().join(format!("fleet-test-brief-skills-{}", crate::runner::pid()));
+        let own = root.join("skills/review-notes");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(
+            own.join("SKILL.md"),
+            "---\nname: review-notes\ndescription: How I read PRs\n---\nBody.\n",
+        )
+        .unwrap();
+        let ctx = Ctx {
+            config: root.join("fleet.toml"),
+            state: root.join("events.jsonl"),
+            worktrees: root.join("wt"),
+            exe: "drover".into(),
+            now: 0,
+            home: root.clone(),
+        };
+        let text = skill(&ctx, Some(&Config::default()));
+        std::fs::remove_dir_all(&root).ok();
+        assert!(
+            text.contains("Read one before you use it: `drover skill read <name>`."),
+            "{text}"
+        );
+        assert!(text.contains("\n- `grill`: "), "{text}");
+        assert!(text.contains("\n- `review-notes`: How I read PRs\n"), "{text}");
+        assert!(!text.contains("Body."), "{text}");
     }
 }
