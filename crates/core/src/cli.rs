@@ -511,6 +511,11 @@ enum Cmd {
         #[arg(long, default_value = ".drover/rules.md")]
         rules: std::path::PathBuf,
     },
+    #[command(
+        about = "CI (#2913): .agents/skills/ valid, each SKILL.md within 150 lines (or its .drover/skill-baseline.toml entry), roles:/paths: valid, .agents/instructions.md within 40 lines; exit 1 on a problem"
+    )]
+    #[command(hide = true)]
+    SkillCheck,
     #[command(about = "`turn done`'s PR_BODY rule on --file for the --head sha; exit 1 with the reason")]
     PrBody {
         #[arg(long)]
@@ -1183,6 +1188,7 @@ pub(crate) fn run(args: &[&str], ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write)
 }
 
 fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read) -> Result<i32> {
+    let cfg = || crate::config::Config::load(&ctx.config).ok();
     match cmd {
         Cmd::Migrate { live: false } if crate::db::live(&ctx.state) => bail!(
             "{} is the live state dir: `drover migrate --live` to migrate it",
@@ -1204,16 +1210,11 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             pr_body,
         } => return crate::arch::check(&config, write_baseline, base.as_deref(), pr_body.as_deref(), r, out),
         Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &rules, out),
+        Cmd::SkillCheck => return crate::skills::check(std::path::Path::new("."), out),
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
-        Cmd::Help { skill: true, .. } => {
-            let cfg = crate::config::Config::load(&ctx.config).ok();
-            write!(out, "{}", crate::orchestrator::skill(ctx, cfg.as_ref()))?;
-        }
-        Cmd::Skill { cmd } => {
-            let cfg = crate::config::Config::load(&ctx.config).ok();
-            write!(out, "{}", cmd.run(ctx, cfg.as_ref())?)?;
-        }
+        Cmd::Help { skill: true, .. } => write!(out, "{}", crate::orchestrator::skill(ctx, cfg().as_ref()))?,
+        Cmd::Skill { cmd } => write!(out, "{}", cmd.run(ctx, cfg().as_ref())?)?,
         Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {

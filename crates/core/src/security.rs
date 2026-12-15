@@ -25,7 +25,7 @@ impl<'de> Deserialize<'de> for SensitivePaths {
     }
 }
 
-fn entry(g: &str) -> Result<(), String> {
+pub(crate) fn entry(g: &str) -> Result<(), String> {
     let bad = g.trim().is_empty()
         || g.starts_with('/')
         || g.split('/').any(|p| p == "..")

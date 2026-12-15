@@ -2,5 +2,6 @@
 - `docs/*.md`: one page per area (setup, config, pipeline, lanes, hosts, serve, architecture, …); four of them (serve, lanes, hosts, config) are a folder of sections, `docs/<page>/*.md`, under a one-line index; `docs/workflow.md` is `drover diagram`'s output and `docs/flow.md` the flow table's (`crates/core/flow/`)
 - Lanes run on the main host only; other machines run only CI parts, through runners (`check_on`). A doc that places a lane on another host describes code #1691 removes
 - `docs/design/<slug>/`: the mockups of screens that exist or are queued
+- `docs/lanes/spawn.md#the-agent-doc-contract-2913`: the four agent-doc files every fleet repo keeps and their checks
 - `roles/`: the role prompts, briefs and the usage doc's parts
 - `drover help --agent`: the CLI's usage

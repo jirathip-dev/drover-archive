@@ -94,7 +94,7 @@ profile = "lane-rev"
 model = "sonnet"
 ```
 
-A repo may list its MCP servers (defined in `.mcp.json`) and the CLIs its lanes need in `.agents/tools.toml`
+A repo may list its MCP servers (defined in `.mcp.json`) and the CLIs its lanes need in `tools.toml` in its `.agents/` folder
 (`[[server]]` and `[[cli]]` entries, each with an optional `roles` list; docs/architecture/repo-tools/). drover reads
 it from the fleet clone; a role's `mcp` then only narrows it (unset: the role's whole list, `[]`: no server), a name
 it does not give that role is `BAD_VALUE`, and `mcp_deny` still refuses `MCP_FORBIDDEN`. Before each start shed's

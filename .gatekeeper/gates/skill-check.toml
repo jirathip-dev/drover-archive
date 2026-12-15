@@ -1,0 +1,6 @@
+about = "`drover skill-check`: .agents/skills/ valid, each SKILL.md within 150 lines or its .drover/skill-baseline.toml entry, roles:/paths: valid, .agents/instructions.md within 40 lines (#2913)"
+fix = "shorten the file (move detail into examples/ beside the SKILL.md), fix the front matter, or move instructions into skills or docs"
+budget_secs = 300
+setup = ["rust"]
+paths = [".agents/**", ".drover/skill-baseline.toml", "crates/core/src/skills.rs"]
+run = "cargo run --locked -q -p drover -- skill-check"

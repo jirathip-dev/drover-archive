@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 mod lane;
-mod repo;
+pub(crate) mod repo;
 pub(crate) use lane::progressed;
 pub(crate) use repo::clear_locks;
 use repo::reopened;
@@ -1020,9 +1020,12 @@ fn integration_view(
     let own = |path: &str| std::fs::read_to_string(p.worktree.join(path)).ok();
     let tools = crate::host_tools::section(&p.host_tools);
     let int = &f.integration;
+    let wt = p.worktree.to_string_lossy();
+    let changed = || changed_files(r, &wt, int);
+    let lane = (p.role.as_str(), p.family);
     if p.family != "rev" {
         let recipes = (p.family == "impl").then(|| own(".drover/recipes.md"));
-        let agents = repo::agents(&p.worktree, own(repo::INSTRUCTIONS)) + &tools;
+        let agents = repo::agents(&p.worktree, own(repo::INSTRUCTIONS), lane, &changed) + &tools;
         return Ok((
             RepoDocs(own(".drover/rules.md"), recipes.flatten(), agents),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
@@ -1033,11 +1036,10 @@ fn integration_view(
     if let Some(v) = (p.role == "verify").then(|| at_int(".drover/verify.md")).flatten() {
         crate::hosts::write(&p.worktree.join(".verify.md"), &v)?;
     }
-    let agents = repo::agents(&p.worktree, at_int(repo::INSTRUCTIONS)) + &tools;
+    let agents = repo::agents(&p.worktree, at_int(repo::INSTRUCTIONS), lane, &changed) + &tools;
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
         return Ok((RepoDocs(own(".drover/rules.md"), None, agents), None));
     }
-    let wt = p.worktree.to_string_lossy();
     let changed = changed_note(r, &wt, int);
     let sec = security_note(r, f, p, &wt, int);
     let note = match (changed, sec) {
@@ -1070,23 +1072,19 @@ fn changed_note(r: &dyn Runner, wt: &str, int: &str) -> Option<String> {
     })
 }
 
+fn changed_files(r: &dyn Runner, wt: &str, int: &str) -> Vec<String> {
+    let out = ok(
+        r,
+        "git",
+        &["-C", wt, "diff", "--name-only", &format!("origin/{int}...HEAD")],
+    )
+    .unwrap_or_default();
+    (out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from)).collect()
+}
+
 fn security_note(r: &dyn Runner, f: &crate::config::Fleet, p: &Plan, wt: &str, int: &str) -> Option<String> {
     (!f.sensitive_paths.is_empty() && p.stage != "verify" && p.role != "verify")
-        .then(|| {
-            let out = ok(
-                r,
-                "git",
-                &["-C", wt, "diff", "--name-only", &format!("origin/{int}...HEAD")],
-            )
-            .unwrap_or_default();
-            let files: Vec<String> = out
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect();
-            crate::security::section(&f.sensitive_paths, &files)
-        })
+        .then(|| crate::security::section(&f.sensitive_paths, &changed_files(r, wt, int)))
         .flatten()
 }
 

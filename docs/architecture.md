@@ -224,6 +224,9 @@ TS: it imports them from `assets/types/api.d.ts`.
 - **Rules file and PR body (#1484):** `drover lesson-check` fails a `.drover/rules.md` line that names no enforcer
   and a file over 30 lines. `drover pr-body --file <body> --head <sha> [--base staging]`
   applies `turn done`'s `PR_BODY` rule to a file and exits 1 with the reason; neither needs a fleet config.
+- **Skills and repo instructions (#2913):** `drover skill-check` fails a refused or over-150-line `SKILL.md` (past its
+  `.drover/skill-baseline.toml` entry), bad `roles:`/`paths:` front matter and `.agents/instructions.md` over 40 lines
+  ([the agent-doc contract](lanes/spawn.md#the-agent-doc-contract-2913)); the `local/skill-check` gate runs it.
 - **Drive over time (#856):** a fix for a bug that shows only as drive runs pass after pass (a stuck tick, a lane
   never replaced, a hold that never lifts) adds its scenario to `crates/serve/tests/drive_sim.rs`: a fake clock,
   GitHub, shed terminals, hosts and processes, `tick` every 5 minutes and `drive` every minute, asserted on the

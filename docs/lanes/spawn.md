@@ -133,6 +133,30 @@ Harness: `claude` runs Claude Code as an ACP session with the synced profile fol
 shed's limits is named there as skipped and never fails the spawn. No folder, or an empty one, adds nothing. #3020: every lane brief carries the repo's
 `.agents/instructions.md` whole under "Repo instructions" (impl, update and design read it in the worktree; rev and
 verify at the integration head, so a PR cannot rewrite its reviewer's instructions); drover never pastes `AGENTS.md`.
+#2913: a `SKILL.md` may scope itself with optional `roles:` (role or family names) and `paths:` (repo-relative globs)
+front matter lists. A lane gets only the skills whose `roles:` names its role or family (none: every role). When the
+PR has a diff (`git diff --name-only origin/<integration>...HEAD`: rev, verify, a fix-round impl), a path-scoped skill
+whose `paths:` match no changed file is left out and one that matches is listed first, marked "read before
+proceeding"; with no diff yet (a first impl round) each is listed with its `(paths: …)` hint. Bad `roles:`/`paths:`
+is named as skipped, like any refused skill.
+
+### The agent-doc contract (#2913)
+
+Every fleet repo keeps its agent docs in four files, each with one job and a check:
+
+- `.agents/instructions.md` (≤ 40 lines, `drover skill-check`): repo-wide only: a 2–3 line overview and layout, the
+  core check and test commands, pointers to `.drover/rules.md`, `.drover/docs.md` and the skills (`shed skill ls`).
+  No subsystem runbooks, app inventories or hand-kept skill lists. Pasted into every brief (#3020).
+- `.drover/rules.md` (≤ 30 lines, `drover lesson-check`): the enforced "don't X" lines, each naming its enforcer.
+- `.drover/docs.md`: the map of docs an agent may trust.
+- `.agents/skills/<name>/SKILL.md` (≤ 150 lines, `drover skill-check`): on-demand runbooks, read with
+  `shed skill read`; longer detail goes in files beside it (`examples/`), which the cap does not count; optional
+  `roles:`/`paths:` scoping. A skill retires on proven drift, dead paths or promotion to a CI check, never by date.
+
+`drover skill-check` (CI, at the repo root, no fleet config) exits 1 on a skill shed-skills refuses, a `SKILL.md`
+over 150 lines, bad `roles:`/`paths:`, or `.agents/instructions.md` over 40 lines (none is fine). A `SKILL.md` already
+over the cap is listed in `.drover/skill-baseline.toml` (`<skill> = <lines>`): it may not grow past its entry, and the
+entry is dropped once the file is within 150 lines (a stale entry fails too).
 
 ## An existing PR (#2220)
 

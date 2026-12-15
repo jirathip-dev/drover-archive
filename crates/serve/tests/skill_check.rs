@@ -1,0 +1,112 @@
+use crate::common::tmpdir;
+use std::path::Path;
+
+fn skill(root: &Path, name: &str, front: &str, body_lines: usize) {
+    let dir = root.join(".agents/skills").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = format!("---\nname: {name}\ndescription: The {name} steps.\n{front}---\n");
+    let used = head.lines().count();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        head + &"step\n".repeat(body_lines.saturating_sub(used)),
+    )
+    .unwrap();
+}
+
+fn check(root: &Path) -> (i32, String) {
+    let o = std::process::Command::new(crate::common::drover_bin())
+        .arg("skill-check")
+        .env("HOME", root.join("home"))
+        .env("FLEET_CONFIG", root.join("none.toml"))
+        .current_dir(root)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap(),
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
+    )
+}
+
+#[test]
+fn a_valid_repo_passes_with_examples_beside_a_skill_and_no_instructions_file() {
+    let d = tmpdir("skill-check-ok");
+    assert_eq!(check(&d), (0, "skill-check: 0 skills, 0 problems\n".into()));
+    skill(
+        &d,
+        "ship-it",
+        "roles: [impl, rev]\npaths:\n  - crates/**\n  - \"web/src/*.ts\"\n",
+        150,
+    );
+    std::fs::create_dir_all(d.join(".agents/skills/ship-it/examples")).unwrap();
+    std::fs::write(d.join(".agents/skills/ship-it/examples/long.md"), "x\n".repeat(900)).unwrap();
+    assert_eq!(check(&d), (0, "skill-check: 1 skills, 0 problems\n".into()));
+}
+
+#[test]
+fn a_new_skill_over_150_lines_and_a_shed_refused_one_fail() {
+    let d = tmpdir("skill-check-cap");
+    skill(&d, "long", "", 151);
+    std::fs::create_dir_all(d.join(".agents/skills/broken")).unwrap();
+    std::fs::write(d.join(".agents/skills/broken/SKILL.md"), "no front matter\n").unwrap();
+    let (code, out) = check(&d);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("FAIL .agents/skills/long/SKILL.md: 151 lines, over 150"),
+        "{out}"
+    );
+    assert!(
+        out.contains("FAIL .agents/skills/broken/SKILL.md: no front matter"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_baselined_skill_may_not_grow_and_drops_its_entry_once_within_the_cap() {
+    let d = tmpdir("skill-check-ratchet");
+    std::fs::create_dir_all(d.join(".drover")).unwrap();
+    std::fs::write(d.join(".drover/skill-baseline.toml"), "old = 300\n").unwrap();
+    skill(&d, "old", "", 300);
+    assert_eq!(check(&d).0, 0);
+    skill(&d, "old", "", 301);
+    let (code, out) = check(&d);
+    assert!(code == 1 && out.contains("301 lines, over its baseline 300"), "{out}");
+    skill(&d, "old", "", 150);
+    let (code, out) = check(&d);
+    assert!(
+        code == 1 && out.contains("drop its entry from .drover/skill-baseline.toml"),
+        "{out}"
+    );
+    std::fs::remove_dir_all(d.join(".agents/skills/old")).unwrap();
+    let (code, out) = check(&d);
+    assert!(code == 1 && out.contains("`old` is no skill"), "{out}");
+}
+
+#[test]
+fn bad_roles_or_paths_front_matter_fails() {
+    for (front, why) in [
+        ("roles: impl\n", "`roles:` is a list of strings"),
+        ("roles: [Impl]\n", "`roles:` holds \"Impl\""),
+        ("paths: []\n", "`paths:` is empty"),
+        ("paths: [\"/etc/**\"]\n", "`paths:` \"/etc/**\" is a repo-relative glob"),
+        ("paths:\n  - crates/../x\n", "is a repo-relative glob"),
+    ] {
+        let d = tmpdir("skill-check-front");
+        skill(&d, "scoped", front, 10);
+        let (code, out) = check(&d);
+        assert!(code == 1 && out.contains(why), "{front}: {out}");
+    }
+}
+
+#[test]
+fn repo_instructions_over_40_lines_fail() {
+    let d = tmpdir("skill-check-instructions");
+    std::fs::create_dir_all(d.join(".agents")).unwrap();
+    std::fs::write(d.join(".agents/instructions.md"), "line\n".repeat(40)).unwrap();
+    assert_eq!(check(&d).0, 0);
+    std::fs::write(d.join(".agents/instructions.md"), "line\n".repeat(41)).unwrap();
+    let (code, out) = check(&d);
+    assert!(
+        code == 1 && out.contains(".agents/instructions.md: 41 lines, over 40"),
+        "{out}"
+    );
+}

@@ -53,6 +53,20 @@ fn write_skills(wt: &Path) {
     );
 }
 
+fn write_scoped_skills(wt: &Path) {
+    let skill = |n: &str, scope: &str| {
+        std::fs::create_dir_all(wt.join(".agents/skills").join(n)).unwrap();
+        let text = format!("---\nname: {n}\ndescription: The {n} steps.\n{scope}---\nBody.\n");
+        std::fs::write(wt.join(".agents/skills").join(n).join("SKILL.md"), text).unwrap();
+    };
+    skill("everyone", "");
+    skill("rev-only", "roles: [rev]\n");
+    skill("impl-only", "roles: [\"impl\"]\n");
+    skill("core-docs", "paths:\n  - crates/core/**\n");
+    skill("web-ui", "paths: [\"web/**\"]\n");
+    skill("bad-scope", "roles: impl\n");
+}
+
 fn brief_runner(c: &drover::Ctx, name: &str, role: &str, diff_files: Option<&str>) -> Fake {
     let mut r = if name.ends_with("-ac") {
         fake_spec(&json!({"title": "Fix the meter", "body": AC_SPEC}).to_string())
@@ -60,8 +74,13 @@ fn brief_runner(c: &drover::Ctx, name: &str, role: &str, diff_files: Option<&str
         fake()
     };
     if let Some(files) = diff_files {
-        let wt = c.worktrees.join(format!("api/{role}-12-r1"));
+        let wt = brief_path(c, role).parent().unwrap().to_path_buf();
         r = r.once(&format!("git -C {} diff --name-only", wt.display()), 0, files);
+    }
+    if name.ends_with("scoped") {
+        let wt = brief_path(c, role).parent().unwrap().to_path_buf();
+        write_scoped_skills(&wt);
+        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
     }
     if name.ends_with("recipes") {
         let wt = c.worktrees.join("api/issue-12");
@@ -344,6 +363,63 @@ fn a_reviewer_gets_the_integration_heads_repo_instructions_never_the_prs_own() {
     assert!(
         b.contains("## Repo instructions (.agents/instructions.md)\n\nINTEGRATION-TEXT\n\n")
             && !b.contains("PR-REWRITTEN-TEXT"),
+        "{b}"
+    );
+}
+
+#[test]
+fn a_first_impl_round_lists_every_skill_of_its_role_with_its_paths_hint() {
+    let b = brief_with("impl-scoped", "12", "impl", false, false, "", Some(""));
+    assert!(
+        b.contains(
+            "- `core-docs`: The core-docs steps. (paths: crates/core/**)\n\
+             - `everyone`: The everyone steps.\n\
+             - `impl-only`: The impl-only steps.\n\
+             - `web-ui`: The web-ui steps. (paths: web/**)\n\
+             - skipped `.agents/skills/bad-scope/SKILL.md`: `roles:` is a list of strings"
+        ) && !b.contains("rev-only")
+            && !b.contains("read before proceeding"),
+        "{b}"
+    );
+}
+
+#[test]
+fn a_reviewer_gets_the_skills_its_diff_touches_first_and_never_another_roles_or_paths() {
+    let b = brief_with(
+        "rev-scoped",
+        "12",
+        "rev",
+        false,
+        false,
+        "",
+        Some("crates/core/src/x.rs\nREADME.md\n"),
+    );
+    assert!(
+        b.contains(
+            "- **read before proceeding**: `core-docs`: The core-docs steps. (paths: crates/core/**)\n\
+             - `everyone`: The everyone steps.\n\
+             - `rev-only`: The rev-only steps.\n"
+        ) && !b.contains("impl-only")
+            && !b.contains("web-ui"),
+        "{b}"
+    );
+}
+
+#[test]
+fn a_fix_round_scopes_its_skills_by_the_prs_diff() {
+    let b = brief_with(
+        "impl-fix-scoped",
+        "12",
+        "impl",
+        true,
+        false,
+        "",
+        Some("web/src/board.ts\n"),
+    );
+    assert!(
+        b.contains("- **read before proceeding**: `web-ui`: The web-ui steps. (paths: web/**)\n- `everyone`:")
+            && !b.contains("core-docs")
+            && !b.contains("rev-only"),
         "{b}"
     );
 }

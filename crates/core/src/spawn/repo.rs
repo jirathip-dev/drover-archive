@@ -52,13 +52,16 @@ pub(crate) fn clear_locks(
 
 pub(crate) const INSTRUCTIONS: &str = ".agents/instructions.md";
 
-pub(super) fn agents(wt: &Path, instructions: Option<String>) -> String {
-    let folder = shed_skills::Folder::at(wt.join(shed_skills::REPO), shed_skills::Limit::CrossAgent);
+pub(super) fn agents(
+    wt: &Path,
+    instructions: Option<String>,
+    lane: (&str, &str),
+    changed: &dyn Fn() -> Vec<String>,
+) -> String {
+    let dir = wt.join(shed_skills::REPO);
+    let folder = shed_skills::Folder::at(&dir, shed_skills::Limit::CrossAgent);
     let lines: Vec<String> = match folder.list() {
-        Ok(l) => (l.skills.iter())
-            .map(|s| format!("- `{}`: {}", s.name, s.description))
-            .chain((l.refused.iter()).map(|r| format!("- skipped `{}`: {}", strip(&r.path, wt), r.why)))
-            .collect(),
+        Ok(l) => skills(&dir, wt, &l, lane, changed),
         Err(e) => vec![format!("- skipped: {e}")],
     };
     let list = (!lines.is_empty()).then(|| {
@@ -71,6 +74,40 @@ pub(super) fn agents(wt: &Path, instructions: Option<String>) -> String {
     let own = (instructions.filter(|a| !a.trim().is_empty()))
         .map(|a| format!("## Repo instructions ({INSTRUCTIONS})\n\n{}\n\n", a.trim_end()));
     own.unwrap_or_default() + &list.unwrap_or_default()
+}
+
+fn skills(
+    dir: &Path,
+    wt: &Path,
+    l: &shed_skills::Listing,
+    (role, family): (&str, &str),
+    changed: &dyn Fn() -> Vec<String>,
+) -> Vec<String> {
+    let mut skipped: Vec<String> = (l.refused.iter())
+        .map(|r| format!("- skipped `{}`: {}", strip(&r.path, wt), r.why))
+        .collect();
+    let mut fit = Vec::new();
+    for s in &l.skills {
+        let file = dir.join(s.name.as_ref()).join("SKILL.md");
+        match crate::skills::scope(&std::fs::read_to_string(&file).unwrap_or_default()) {
+            Ok(sc) if sc.fits(role, family) => fit.push((s, sc)),
+            Ok(_) => {}
+            Err(e) => skipped.push(format!("- skipped `{}`: {e}", strip(&file, wt))),
+        }
+    }
+    let files = if fit.iter().any(|(_, sc)| !sc.paths.is_empty()) {
+        changed()
+    } else {
+        Vec::new()
+    };
+    let line = |s: &shed_skills::Entry, sc: &crate::skills::Scope, mark: &str| {
+        let hint = (!sc.paths.is_empty()).then(|| format!(" (paths: {})", sc.paths.join(", ")));
+        format!("- {mark}`{}`: {}{}", s.name, s.description, hint.unwrap_or_default())
+    };
+    let hot = |sc: &crate::skills::Scope| !files.is_empty() && !sc.paths.is_empty() && sc.touches(&files);
+    let first = (fit.iter().filter(|(_, sc)| hot(sc))).map(|(s, sc)| line(s, sc, "**read before proceeding**: "));
+    let rest = (fit.iter().filter(|(_, sc)| sc.paths.is_empty() || files.is_empty())).map(|(s, sc)| line(s, sc, ""));
+    first.chain(rest).chain(skipped).collect()
 }
 
 fn strip(path: &Path, wt: &Path) -> String {

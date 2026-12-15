@@ -493,6 +493,8 @@ mod shed_script;
 mod shed_version;
 #[path = "signal.rs"]
 mod signal;
+#[path = "skill_check.rs"]
+mod skill_check;
 #[path = "slo.rs"]
 mod slo;
 #[path = "spawn.rs"]

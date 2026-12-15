@@ -108,6 +108,7 @@ pub mod setup;
 pub mod shed;
 pub mod signal;
 pub mod sim;
+pub mod skills;
 pub mod slo;
 pub mod snapshot;
 pub mod spawn;
