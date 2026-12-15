@@ -1,4 +1,6 @@
 use super::*;
+#[path = "desk_retry.rs"]
+mod desk_retry;
 
 const STALL: u64 = 30 * 60;
 

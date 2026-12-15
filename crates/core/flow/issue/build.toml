@@ -33,6 +33,30 @@ escalate = "orchestrator"
 say = "an ask is open: the orchestrator thread first, then the owner"
 
 [[row]]
+id = "decided-update"
+when = { lane = ["none", "gone", "exited"], host = ["up", "loaded"], pr = ["conflicting"], verdict = "*", ask = ["answered"], turn = "*", fast = "*" }
+do = "update"
+owner = "drive"
+timeout = "act_minutes"
+say = "an answer with no lane to take it on a conflicting PR: an update round carries it"
+
+[[row]]
+id = "decided-start"
+when = { lane = ["none"], host = ["up", "loaded"], pr = "*", verdict = "*", ask = ["answered"], turn = "*", fast = "*" }
+do = "spawn-build"
+owner = "drive"
+timeout = "act_minutes"
+say = "an answer with no lane to take it: start the lane, its brief carries the answer"
+
+[[row]]
+id = "decided-respawn"
+when = { lane = ["gone", "exited"], host = ["up", "loaded"], pr = "*", verdict = "*", ask = ["answered"], turn = "*", fast = "*" }
+do = "respawn"
+owner = "drive"
+timeout = "act_minutes"
+say = "an answer whose lane is gone: respawn it, its brief carries the answer"
+
+[[row]]
 id = "decided"
 when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = ["answered"], turn = "*", fast = "*" }
 do = "deliver"
@@ -163,7 +187,7 @@ when = { lane = ["running"], host = ["up"], pr = "*", verdict = ["none", "FAIL"]
 do = "wait"
 then = ["nudge", "respawn"]
 owner = "lane"
-timeout = "silent_minutes"
+timeout = "stall_minutes"
 since = "heard"
 say = "the lane is working"
 

@@ -1,4 +1,4 @@
-use super::episode::{Episode, Level};
+use super::episode::{retry, Episode, Level};
 use super::Step;
 use crate::config::Config;
 use crate::drive::Pass;
@@ -60,13 +60,13 @@ fn cause_of(events: &[Event], s: &IssueState, ep: &Episode, row: &str) -> String
 
 fn retried(events: &[Event], s: &IssueState, row: &str, cause: &str) -> bool {
     let asked = |e: &&Event| e.kind == "needs-decision" && e.str("row") == Some(row) && e.str("cause") == Some(cause);
-    let retry = |a: &Event| {
+    let answered = |a: &Event| {
         let d = crate::events::ask_event(events, "decision", &s.fleet, a.str("id")?);
-        Some(d?.str("choice")? == "retry")
+        Some(retry(d?.str("choice")?))
     };
     (of_issue(events, &s.fleet, s.issue).into_iter())
         .filter(asked)
-        .any(|a| retry(a) == Some(true))
+        .any(|a| answered(a) == Some(true))
 }
 
 /// Raises issue `s`'s row to the level `decide` put `step` at, `code` its last try's refusal: one ask with [retry] and [park] in the issue's orchestrator thread, an owner card only with no desk to reach; a host's refusal raises nothing. The level the issue is at after.
@@ -276,7 +276,7 @@ pub fn settle(
     let orchestrator = by.starts_with("orchestrator-");
     let ctx = pass.ctx();
     match choice {
-        "retry" => {
+        c if retry(c) => {
             log(pass, s, "row-retry", json!({"row": row, "by": by}))?;
             if s.state == "needs-human" {
                 crate::gate::extend_ask(ctx, cfg, r, out, (&s.fleet, s.issue), (true, by))?;

@@ -322,16 +322,17 @@ impl<'a> Seen<'a> {
             .or(from_account)
             .or_else(from_note)
             .or_else(|| agent.and_then(picked).and_then(|e| e.val("at").as_u64()));
+        let pulse = agent
+            .and_then(|a| crate::session::pulse::of(self.ctx, a))
+            .map(|p| p.heard);
+        let busy = session.filter(|x| x.cpu_pct >= Some(crate::stall::BUSY_CPU_PCT));
         super::Clock {
             now: self.ctx.now,
             heard: agent
                 .and_then(|a| crate::session::stamp::since(ev, a))
                 .or(sp.map(|e| e.ts))
-                .max(frame.filter(|_| {
-                    agent
-                        .and_then(|a| crate::session::stamp::status(ev, a))
-                        .is_some_and(Status::busy)
-                }))
+                .max(pulse)
+                .max(busy.map(|_| self.ctx.now))
                 .max(sp.and_then(|sp| reported(ev, sp))),
             frame,
             reset,
@@ -344,10 +345,9 @@ fn reported(ev: &[Event], sp: &Event) -> Option<u64> {
         Some(n) => crate::events::of_issue(ev, &sp.fleet, n),
         None => crate::events::of_kind(ev, &["turn-end"]),
     };
-    let mine = |e: &&Event| e.kind == "turn-end" && e.fleet == sp.fleet && e.issue == sp.issue && e.ts >= sp.ts;
-    (list.into_iter().rev())
-        .find(|e| mine(e) && e.str("role") == sp.str("role"))
-        .map(|e| e.ts)
+    let mine = |e: &&Event| e.fleet == sp.fleet && e.issue == sp.issue && e.ts >= sp.ts;
+    let said = |e: &&Event| e.kind == "pushed" || e.kind == "turn-end" && e.str("role") == sp.str("role");
+    (list.into_iter().rev()).find(|e| mine(e) && said(e)).map(|e| e.ts)
 }
 
 /// This round's lane at `now`, as its host's last frame listed the session of `sp`.

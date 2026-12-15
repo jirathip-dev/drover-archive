@@ -121,3 +121,47 @@ fn spawn_supersede_is_not_refused_lane_progressing_for_a_hung_lane() {
     assert_eq!(sup.len(), 1, "{out}");
     assert!(sup[0].str("reason").unwrap().contains("hung 16m"), "{sup:?}");
 }
+
+fn quiet_nudges(b: &FakeShed) -> usize {
+    b.sent(LANE)
+        .iter()
+        .filter(|t| t.starts_with("drover: you are quiet"))
+        .count()
+}
+
+#[test]
+fn a_working_lane_with_fresh_frames_and_no_progress_is_nudged_at_stall_minutes_then_respawned() {
+    let (c, b, f, wt) = hung_lane("lane-stall-frames");
+    let conf = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, conf.replace("[limits]\n", "[limits]\nhang_minutes = 600\n")).unwrap();
+    let cli = Push(b.cli(&f), wt.clone());
+    drive_at(&c, &cli, 60);
+    drive_at(&c, &cli, 29 * 60);
+    assert_eq!(quiet_nudges(&b), 0, "inside stall_minutes");
+    let out = drive_at(&c, &cli, 31 * 60);
+    let (_, w) = run(&later(&c, 31 * 60), &cli, &["waiting", "sendmeter", "--flow"]);
+    assert!(w.contains("Running(Working); last frame 0s ago"), "{w}");
+    assert_eq!(quiet_nudges(&b), 1, "{out}\n{w}");
+    assert!(logged(&c, "supersede").is_empty(), "{out}");
+    drive_at(&c, &cli, 45 * 60);
+    assert_eq!(quiet_nudges(&b), 1, "one nudge");
+    assert!(logged(&c, "supersede").is_empty());
+    drive_at(&c, &cli, 62 * 60);
+    let out = drive_at(&c, &cli, 63 * 60);
+    assert_eq!(logged(&c, "supersede").len(), 1, "{out}");
+    assert_eq!(logged(&c, "spawn").len(), 2, "{out}");
+    assert!(logged(&c, "lane-hung").is_empty(), "the stall ladder, not the hang one");
+    assert!(logged(&c, "needs-human").is_empty());
+}
+
+#[test]
+fn a_working_lane_whose_cpu_is_busy_is_never_nudged_by_the_stall_ladder() {
+    let (c, b, f, wt) = hung_lane("lane-stall-busy");
+    b.set(LANE, |t| t["resources"] = json!({"rss_mb": 900, "cpu_pct": 60}));
+    let cli = Push(b.cli(&f), wt.clone());
+    for m in [1, 31, 62, 93] {
+        drive_at(&c, &cli, m * 60);
+    }
+    assert_eq!(quiet_nudges(&b), 0);
+    assert!(logged(&c, "supersede").is_empty());
+}

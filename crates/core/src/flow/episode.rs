@@ -106,8 +106,19 @@ impl Episode {
                 self.level = Level::Auto;
                 self.escalated = None;
             }
+            "decision" if self.retried(e) => {
+                if let Some((row, _)) = self.escalated.take() {
+                    self.tries.remove(&row);
+                }
+                self.level = Level::Auto;
+            }
             _ => {}
         }
+    }
+
+    fn retried(&self, e: &Event) -> bool {
+        let answers = matches!(&self.level, Level::Orchestrator { ask } if e.str("id") == Some(ask.as_str()));
+        answers && retry(e.str("choice").unwrap_or_default())
     }
 
     fn tried(&mut self, e: &Event) {
@@ -134,6 +145,10 @@ impl Episode {
         };
         self.escalated = Some((row, e.ts));
     }
+}
+
+pub(crate) fn retry(choice: &str) -> bool {
+    choice.split(':').next().is_some_and(|c| c.trim() == "retry")
 }
 
 fn by_orchestrator(e: &Event) -> bool {

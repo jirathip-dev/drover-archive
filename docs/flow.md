@@ -86,6 +86,9 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `merged-outside` | | | merged | | | | | record-merge | drive | `act_minutes` |  |  | merged | merged outside drover: record it |
 | `pr-closed` | | | closed | | | | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
 | `ask-open` | | | | | open | | | raise-card | drive | `act_minutes` |  | orch |  | an ask is open: the orchestrator thread first, then the owner |
+| `decided-update` | none, gone, exited | up, loaded | conflicting | | answered | | | update | drive | `act_minutes` |  |  |  | an answer with no lane to take it on a conflicting PR: an update round carries it |
+| `decided-start` | none | up, loaded | | | answered | | | spawn-build | drive | `act_minutes` |  |  |  | an answer with no lane to take it: start the lane, its brief carries the answer |
+| `decided-respawn` | gone, exited | up, loaded | | | answered | | | respawn | drive | `act_minutes` |  |  |  | an answer whose lane is gone: respawn it, its brief carries the answer |
 | `decided` | | | | | answered | | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `reviewed-here` | | | | written, PASS, refused, verify | none | | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at a build state: reconcile |
 | `waiting-on` | | | | | | waiting | | await-target | lane | `wait_max_hours` |  | owner |  | the lane waits on a target that clears by itself: released when it clears |
@@ -100,7 +103,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `need-input` | | up, loaded | | none, FAIL | none | need-input | | nudge | lane | `stall_minutes` |  |  |  | the lane needs input with no ask: file one |
 | `round-start` | none | up, loaded | | none, FAIL | none | none, working | | spawn-build | drive | `act_minutes` |  |  |  | start this round's lane |
 | `working-reported` | running | up | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge |  |  | the lane reported working: a continue prompt once it is quiet for stall_minutes, never a respawn |
-| `working` | running | up | | none, FAIL | none | none, working | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
+| `working` | running | up | | none, FAIL | none | none, working | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | | none, FAIL | none | none, working | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
 | `limited` | limited | up, loaded | | none, FAIL | none | none, working | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
 | `lane-ended-working` | done, asleep | up, loaded | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge |  |  | the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes |
