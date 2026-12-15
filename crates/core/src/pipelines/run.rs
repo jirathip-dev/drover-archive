@@ -20,7 +20,7 @@ pub(crate) const NO_SLOT: i32 = 75;
 pub(crate) const EVENT_LINES: usize = 20;
 pub(crate) const DISK_WAIT: &str = "waits for disk";
 
-enum End {
+pub(super) enum End {
     Done,
     Stopped(u32, &'static str, String),
     Again(String),
@@ -53,6 +53,10 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         return Ok(1);
     }
     let steps = runs::steps(ctx, id)?;
+    if let crate::config::RunsOn::Mirror(m) = f.runs_on(&run.pipeline) {
+        let end = super::mirror::run(ctx, (cfg, r), out, f, (&run, &steps), (&m, &host, me))?;
+        return report(ctx, cfg, (r, out), &run, (&host, me), end);
+    }
     super::cache::trim_due(ctx, cfg, r, out).ok();
     let max = f.check_slots.unwrap_or(cfg.limits.check_slots);
     let made = match low_disk(cfg, r) {
@@ -284,7 +288,7 @@ fn write_log(s: &StepRun, text: &str) -> Result<()> {
     Ok(std::fs::write(log, text)?)
 }
 
-fn append(log: &Path, line: &str) -> Result<()> {
+pub(super) fn append(log: &Path, line: &str) -> Result<()> {
     if let Some(d) = log.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -845,7 +849,7 @@ fn untrusted(r: &dyn Runner, f: &Fleet, home: &Path, run: &Run) -> Option<String
     ))
 }
 
-fn ask(
+pub(super) fn ask(
     ctx: &Ctx,
     (cfg, r): (&Config, &dyn Runner),
     out: &mut dyn Write,

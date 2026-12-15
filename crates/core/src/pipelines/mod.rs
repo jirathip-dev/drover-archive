@@ -5,6 +5,7 @@ pub mod checkout;
 pub mod cmd;
 pub mod filter;
 pub mod kept;
+mod mirror;
 pub mod place;
 pub mod plan;
 pub mod release;

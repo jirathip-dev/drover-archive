@@ -111,15 +111,7 @@ impl Adapter for Github {
 
     fn undispatchable(&self, c: &Call, workflow: Option<&str>, release: bool) -> Option<String> {
         let wf = workflow.unwrap_or(if release { RELEASE_YML } else { NIGHTLY_YML });
-        let path = format!(
-            "repos/{}/contents/.github/workflows/{wf}?ref={}",
-            c.project.path,
-            super::DEFAULT_BRANCH
-        );
-        match c.get(&path) {
-            Err(e) if super::not_found(&e) => Some(wf.to_string()),
-            _ => None,
-        }
+        missing(c, wf, super::DEFAULT_BRANCH).then(|| wf.to_string())
     }
 
     fn dispatch_release(&self, c: &Call, tag: &str, workflow: Option<&str>, runner: Option<&str>) -> Result<()> {
@@ -132,4 +124,33 @@ impl Adapter for Github {
         let body = serde_json::json!({"ref": tag, "inputs": inputs});
         c.send("POST", &path, Some(&body))
     }
+}
+
+pub(crate) fn missing(c: &Call, workflow: &str, branch: &str) -> bool {
+    let path = format!(
+        "repos/{}/contents/.github/workflows/{workflow}?ref={branch}",
+        c.project.path
+    );
+    matches!(c.get(&path), Err(e) if super::not_found(&e))
+}
+
+pub(crate) fn dispatch_workflow(c: &Call, workflow: &str, git_ref: &str, inputs: &Value) -> Result<()> {
+    let path = format!("repos/{}/actions/workflows/{workflow}/dispatches", c.project.path);
+    let body = serde_json::json!({"ref": git_ref, "inputs": inputs});
+    c.send("POST", &path, Some(&body))
+}
+
+pub(crate) fn dispatched_runs(c: &Call, workflow: &str, limit: u32) -> Result<Vec<(u64, RunEnd, String)>> {
+    let path = format!(
+        "repos/{}/actions/workflows/{workflow}/runs?event=workflow_dispatch&per_page={limit}",
+        c.project.path
+    );
+    let all = c.get(&path)?;
+    Ok(list(&all, "/workflow_runs")
+        .iter()
+        .map(|r| {
+            let end = run_end(&str_at(r, "/status"), &str_at(r, "/conclusion"));
+            (u64_at(r, "/id"), end, str_at(r, "/html_url"))
+        })
+        .collect())
 }

@@ -450,7 +450,8 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet
             continue;
         }
         let steps = runs::steps(ctx, run.id)?;
-        if let Some(s) = steps.iter().find(|s| s.state == "queued" && !s.spec.optional) {
+        let here = !matches!(f.runs_on(&run.pipeline), crate::config::RunsOn::Mirror(_));
+        if let Some(s) = steps.iter().find(|s| here && s.state == "queued" && !s.spec.optional) {
             if super::host_for(ctx, cfg, &s.spec.needs).is_none() {
                 let why = format!("step {} waits for a host with {}", s.name, s.spec.needs.join(", "));
                 if runs::note(ctx, run.id, &why)? {

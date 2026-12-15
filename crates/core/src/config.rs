@@ -391,8 +391,8 @@ pub struct Fleet {
     pub local_nightly: bool,
     /// Where nightly runs: `"local"`, `"runners:<tag>"`, `"mirror:<name>"`, or `"off"`; takes precedence over `local_nightly`.
     pub nightly: Option<String>,
-    /// Runner label passed as dispatch input/variable when dispatching nightly to a cloud mirror.
-    pub nightly_runner: Option<String>,
+    /// Runner label(s) passed as dispatch input/variable when dispatching nightly to a cloud mirror; a list is a matrix.
+    pub nightly_runner: Option<Runners>,
     /// The runners tags its check and pipeline steps run on, first free first (`"linux"`, `["macos", "linux"]`); empty: the main host.
     #[serde(default, deserialize_with = "platform::list")]
     pub check_on: Vec<Platform>,
@@ -1142,11 +1142,13 @@ impl Default for Limits {
 mod forge;
 mod limit_docs;
 mod nightly;
+mod pipelines;
 mod platform;
 mod release;
 pub use forge::Mirror;
 pub use limit_docs::{show, LIMIT_DOCS};
-pub use nightly::NightlyTarget;
+pub use nightly::{NightlyTarget, Runners};
+pub use pipelines::{PipelineAt, RunsOn};
 pub use platform::Platform;
 pub use release::ReleaseKind;
 
@@ -1426,10 +1428,12 @@ impl Config {
         accounts_ok(&c)?;
         let mut c = c;
         for (name, f) in &mut c.fleet {
-            let mut p = f
-                .pipeline
-                .take()
-                .unwrap_or_else(|| crate::pipeline::Pipeline::builtin(f.role.contains_key("verify")));
+            let mut p = f.pipeline.take().unwrap_or_default();
+            if p.stage.is_empty() {
+                let runs = std::mem::take(&mut p.runs);
+                p = crate::pipeline::Pipeline::builtin(f.role.contains_key("verify"));
+                p.runs = runs;
+            }
             let head = format!("[[fleet.{name}.pipeline.stage]]");
             let lines = text
                 .lines()
@@ -1646,6 +1650,7 @@ impl Fleet {
     pub fn flow(&self) -> &crate::pipeline::Pipeline {
         static NONE: crate::pipeline::Pipeline = crate::pipeline::Pipeline {
             stage: Vec::new(),
+            runs: BTreeMap::new(),
             builtin: false,
         };
         self.pipeline.as_ref().unwrap_or(&NONE)

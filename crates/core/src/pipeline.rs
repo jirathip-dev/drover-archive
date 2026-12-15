@@ -24,10 +24,12 @@ pub struct Stage {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Pipeline {
     #[serde(default)]
     pub stage: Vec<Stage>,
+    /// `[fleet.<n>.pipeline.<name>]`: where each repo pipeline runs (#3056).
+    #[serde(flatten)]
+    pub runs: BTreeMap<String, crate::config::PipelineAt>,
     #[serde(skip)]
     pub builtin: bool,
 }
@@ -96,7 +98,11 @@ impl Pipeline {
         if verify {
             stage.insert(2, v);
         }
-        Pipeline { stage, builtin: true }
+        Pipeline {
+            stage,
+            runs: BTreeMap::new(),
+            builtin: true,
+        }
     }
 
     /// The check whose rounds a FAIL of check `stage` counts toward: its `share`, else itself.

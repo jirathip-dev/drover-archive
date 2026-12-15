@@ -465,6 +465,11 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
         let step = step(s, &steps, text, f, &bad)?;
         steps.push(step);
     }
+    if let crate::config::RunsOn::Runners(tag) = f.runs_on(name) {
+        for s in steps.iter_mut().filter(|s| s.secrets.is_empty() && !s.approve) {
+            (s.on, s.then_on) = (Some(tag), vec![]);
+        }
+    }
     if file.on.contains(&On::Head) {
         if let Some(s) = steps.iter().find(|s| !s.secrets.is_empty()) {
             return Err(bad(

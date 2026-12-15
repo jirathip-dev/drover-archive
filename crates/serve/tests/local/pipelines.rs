@@ -14,6 +14,8 @@ use std::time::Duration;
 
 #[path = "paths.rs"]
 mod paths;
+#[path = "pipeline_on.rs"]
+mod pipeline_on;
 #[path = "slots.rs"]
 mod slots;
 #[path = "sweep.rs"]

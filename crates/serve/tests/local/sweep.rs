@@ -943,6 +943,26 @@ fn mirror_github_sweep_with_no_workflow_or_runner_dispatches_nightly_yml_without
 }
 
 #[test]
+fn a_nightly_runner_list_dispatches_every_runner_as_one_matrix_input() {
+    let w = world_nightly(
+        "sweep-mirror-gh-matrix",
+        "\nnightly = \"mirror:github\"\nnightly_runner = [\"ubuntu-latest\", \"macos-latest\"]",
+        GH_MIRROR,
+    );
+    let fake = Fake::default().reply("gh api --method POST", "");
+    let (code, out) = sweep(&w.c, &Host::new(&fake));
+    assert_eq!(code, 0, "{out}");
+    let (_, stdin) = &gh_post(&fake);
+    let payload: serde_json::Value = serde_json::from_str(stdin).unwrap();
+    let runner = payload["inputs"]["runner"].as_str().unwrap();
+    let matrix: Vec<String> = serde_json::from_str(runner).unwrap();
+    assert_eq!(matrix, ["ubuntu-latest", "macos-latest"]);
+    assert_eq!(fake.count("gh api --method POST"), 1, "one dispatch, both runners");
+    let sent = &kinds(&w, "nightly-dispatched")[0];
+    assert_eq!(sent.val("runner"), &json!(["ubuntu-latest", "macos-latest"]));
+}
+
+#[test]
 fn mirror_gitlab_sweep_dispatches_pipeline_with_nightly_and_runner_variables() {
     let w = world_nightly(
         "sweep-mirror-gl",

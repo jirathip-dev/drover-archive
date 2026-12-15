@@ -28,6 +28,12 @@ paths = ["supabase/migrations/**"]
 # release_workflow = "release.yml"
 # publish_releases = false
 
+# #3056: where a repo pipeline (.drover/pipelines/<name>.toml) runs (docs/config/pipelines.md); no entry: as its file says.
+# [fleet.web.pipeline.testflight]
+# on = "mirror:github"   # "local", "runners:<tag>" (macos/linux) or "mirror:<name>" (a GitHub mirror: dispatches its workflow at the run's sha)
+# workflow = "testflight.yml"   # the mirror's workflow file (default "<name>.yml")
+# runner = "macos-latest"   # passed as the `runner` input with `sha`
+
 # #1756: scheduled jobs (docs/config/jobs.md): built in lesson 7d, triage 1d, deps 30d, advisory 1d; "off" opts out.
 # [fleet.web.job.triage]
 # every = "off"

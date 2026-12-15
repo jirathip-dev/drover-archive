@@ -1,5 +1,30 @@
 use super::{Fleet, Mirror, Platform};
 use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+
+/// `nightly_runner`: one runner label, or a list the nightly workflow runs as a matrix.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Runners {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Runners {
+    /// Its dispatch input: one label as is, a list as a JSON array for the workflow's `fromJSON` matrix.
+    pub fn input(&self) -> String {
+        match self {
+            Runners::One(r) => r.clone(),
+            Runners::Many(l) => serde_json::to_string(l).unwrap_or_default(),
+        }
+    }
+    fn empty(&self) -> bool {
+        match self {
+            Runners::One(r) => r.trim().is_empty(),
+            Runners::Many(l) => l.is_empty() || l.iter().any(|r| r.trim().is_empty()),
+        }
+    }
+}
 
 /// Where a fleet's nightly runs: locally, on a runners tag, on a named CI mirror, on legacy off-host mirrors, or off.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +122,7 @@ pub(super) fn check(name: &str, f: &Fleet) -> Result<()> {
             bail!("{at}: nightly_workflow is empty");
         }
     }
-    if f.nightly_runner.as_deref().is_some_and(|r| r.trim().is_empty()) {
+    if f.nightly_runner.as_ref().is_some_and(Runners::empty) {
         bail!("fleet.{name}: nightly_runner is empty");
     }
     let Some(raw) = f.nightly.as_deref() else {
@@ -188,7 +213,7 @@ mod tests {
         .unwrap();
         let f = cfg.fleet("app").unwrap();
         assert_eq!(f.nightly_target(), NightlyTarget::Mirror("github".into()));
-        assert_eq!(f.nightly_runner.as_deref(), Some("ubuntu-latest"));
+        assert_eq!(f.nightly_runner, Some(Runners::One("ubuntu-latest".into())));
         assert_eq!(f.mirror[0].nightly_workflow.as_deref(), Some("n.yml"));
     }
 
@@ -233,6 +258,7 @@ mod tests {
                 "nightly_workflow is empty",
             ),
             ("nightly_runner = \"  \"\n", "nightly_runner is empty"),
+            ("nightly_runner = []\n", "nightly_runner is empty"),
             ("nightly = \"runners:\"\n", "needs a runners tag"),
             ("nightly = \"runners:windows\"\n", "unknown runners tag"),
             ("nightly = \"mirror:\"\n", "needs a mirror name"),

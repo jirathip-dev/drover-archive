@@ -1,4 +1,4 @@
 # nightly = "mirror:github"   # #2968: where nightly runs: "local" (default), "runners:<tag>" (macos/linux), "mirror:<name>", or "off"; takes precedence over `local_nightly`
-# nightly_runner = "ubuntu-latest"   # #2968: runner label passed as `runner` input (GitHub) or `NIGHTLY_RUNNER` variable (GitLab) when dispatching cloud nightly
+# nightly_runner = "ubuntu-latest"   # #2968: runner label passed as `runner` input (GitHub) or `NIGHTLY_RUNNER` variable (GitLab) when dispatching cloud nightly; #3056: a list (["ubuntu-latest", "macos-latest"]) goes as one JSON array input for the workflow's matrix
 # release = "mirror:github"   # #2969: who builds releases: "github", "local", "mirror", or "mirror:<name>" (dispatches only `<name>`)
 # release_runner = "macos-14"   # #2969: runner label passed as `runner` input (GitHub) or `RELEASE_RUNNER` variable (GitLab) when dispatching releases

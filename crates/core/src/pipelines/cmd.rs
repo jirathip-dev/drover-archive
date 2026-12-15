@@ -176,8 +176,12 @@ fn ls_line(p: &Value) -> String {
             last.at("sha").as_str().unwrap_or_default()
         )
     };
+    let at = p
+        .at("runs_on")
+        .as_str()
+        .map_or_else(String::new, |w| format!(" · runs on {w}"));
     format!(
-        "{} on {} · {} · {last}",
+        "{} on {} · {} · {last}{at}",
         p.at("pipeline").as_str().unwrap_or_default(),
         on.join(","),
         p.at("file").as_str().unwrap_or_default()
@@ -200,7 +204,7 @@ pub fn listed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Op
             [b] => json!(b),
             bs => json!(bs),
         };
-        rows.push(json!({"pipeline": s.name, "on": on, "every": s.every, "branch": branch,
+        rows.push(json!({"pipeline": s.name, "on": on, "runs_on": (s.name != spec::CHECK).then(|| f.runs_on(&s.name).word()), "every": s.every, "branch": branch,
             "steps": s.steps.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
             "file": s.file.clone().unwrap_or_else(|| "built-in".into()),
             "last": last.as_ref().map(|l| json!({"run": l.id, "state": l.state, "sha": l.sha, "why": l.why}))}));

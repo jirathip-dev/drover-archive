@@ -113,14 +113,15 @@ pub(crate) fn undispatched(f: &Fleet, mirror_name: &str, e: &anyhow::Error) -> S
     )
 }
 
-/// `drover doctor`'s warnings: a `mirror:` nightly or release whose workflow file the mirror can't dispatch, missing from its default branch.
+/// `drover doctor`'s warnings: a `mirror:` nightly, release or pipeline whose workflow file the mirror can't dispatch.
 pub fn doctor(ctx: &Ctx, r: &dyn Runner, f: &Fleet) -> Vec<String> {
     let nightly = match f.nightly_target() {
         crate::config::NightlyTarget::Mirror(n) => Some(("nightly", n, false)),
         _ => None,
     };
     let release = (f.release_mode().mirror_name()).map(|n| ("release", n.to_string(), true));
-    (nightly.into_iter().chain(release))
+    let mut lines = pipelines_missing(ctx, r, f);
+    lines.extend((nightly.into_iter().chain(release))
         .filter_map(|(key, name, is_release)| {
             let m = f.mirror.iter().find(|m| m.name == name)?;
             let ci = of(ctx, r, m)?;
@@ -134,6 +135,25 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, f: &Fleet) -> Vec<String> {
                 "! mirror {} — {key} = \"mirror:{name}\": {missing} is not on {name}'s default branch ({DEFAULT_BRANCH}) → promote once so it carries the file; GitHub can't dispatch it until then",
                 f.name
             ))
+        }));
+    lines
+}
+
+fn pipelines_missing(ctx: &Ctx, r: &dyn Runner, f: &Fleet) -> Vec<String> {
+    let names = f.pipeline.iter().flat_map(|p| p.runs.keys());
+    names
+        .filter_map(|p| {
+            let crate::config::RunsOn::Mirror(name) = f.runs_on(p) else {
+                return None;
+            };
+            let ci = of(ctx, r, f.mirror.iter().find(|m| m.name == name)?)?;
+            let wf = f.pipeline_workflow(p);
+            github::missing(&ci.call, &wf, &f.integration).then(|| {
+                format!(
+                    "! mirror {} — pipeline.{p}.on = \"mirror:{name}\": {wf} is not on {name}'s {} branch → land its dispatch-only workflow there; drover can't dispatch it until then",
+                    f.name, f.integration
+                )
+            })
         })
         .collect()
 }
@@ -183,7 +203,7 @@ pub(crate) fn dispatch_nightly(ctx: &Ctx, r: &dyn Runner, f: &Fleet, mirror_name
         &ci.call,
         &f.integration,
         m.nightly_workflow.as_deref(),
-        f.nightly_runner.as_deref(),
+        f.nightly_runner.as_ref().map(crate::config::Runners::input).as_deref(),
     )
 }
 
