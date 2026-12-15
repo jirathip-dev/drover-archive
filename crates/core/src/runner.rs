@@ -482,6 +482,35 @@ pub fn kill_running() {
     }
 }
 
+/// A long-running child alone in its own process group; dropping it, a panic's unwind included, kills the whole group.
+#[derive(Debug)]
+pub struct Group(Option<std::process::Child>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            Proc::kill(&mut c).ok();
+            gone().push((Box::new(c), None));
+        }
+    }
+}
+
+/// Start `prog` in its own process group, stdin closed and its output appended to `log`, and leave it running until the `Group` drops.
+pub fn group(prog: &str, args: &[String], log: &std::path::Path) -> Result<Group> {
+    use std::os::unix::process::CommandExt;
+    debug_assert!(!in_request(), "#859: `{prog}` started on a board request");
+    let out = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let c = here(prog)
+        .args(args)
+        .process_group(0)
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .spawn()
+        .with_context(|| format!("cannot run {prog}"))?;
+    Ok(Group(Some(c)))
+}
+
 /// The argv a `git` really gets (graft-blind: drover never sees a lane's baseline view); every other program's is unchanged.
 pub fn plain(prog: &str, args: &[String]) -> Vec<String> {
     let git = std::path::Path::new(prog).file_name().is_some_and(|n| n == "git");

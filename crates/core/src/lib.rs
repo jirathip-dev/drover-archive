@@ -42,6 +42,7 @@ pub mod done;
 pub mod drive;
 pub mod epic;
 pub mod events;
+pub mod explore;
 pub mod fast;
 pub mod flaky;
 pub mod flow;

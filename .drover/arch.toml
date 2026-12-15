@@ -834,3 +834,15 @@ reason = "#2572, #2897: release permissions come from fleet.toml release_by, nev
 pattern = "update-ref"
 paths = ["crates/core/src/cut.rs", "crates/core/src/cut/**", "crates/core/src/promote.rs"]
 reason = "#2787, #2897: main promotion and version tags always go through git push so pre-receive guards run"
+
+[[ban]]
+pattern = "bombadil"
+paths = ["crates/**/*.rs"]
+except = ["crates/core/src/explore/**"]
+reason = "#3015: only the explore adapters name the exploration tools"
+
+[[ban]]
+pattern = "simctl"
+paths = ["crates/**/*.rs"]
+except = ["crates/core/src/explore/**"]
+reason = "#3015: only the explore adapters name the exploration tools"

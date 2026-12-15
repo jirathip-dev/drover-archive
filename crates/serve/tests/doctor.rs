@@ -903,3 +903,47 @@ fn an_agent_only_role_adds_no_harness_row_and_a_missing_harness_stays_red() {
     let rows: Vec<_> = out.lines().filter(|l| l.contains(" harness — ")).collect();
     assert_eq!(rows.len(), 1, "{out}");
 }
+
+#[test]
+fn an_explore_fleet_shows_its_recipe_row() {
+    let (c, d) = setup("doc-explore", "claude");
+    assert!(!run(&c, &good(), &["doctor"]).1.contains(" explore demo — "));
+    let own = std::fs::read_to_string(&c.config).unwrap()
+        + "\n[fleet.demo.job.explore]\nevery = \"1h\"\ntitle = \"explore\"\nbody = \"b\"\nrole = \"impl\"\n";
+    std::fs::write(&c.config, own).unwrap();
+    let (code, out) = run(&c, &good(), &["doctor"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        line(&out, "explore demo"),
+        "! explore demo — no explore recipe at origin/staging → add a ## Explore block to .drover/verify.md (docs/architecture/explore/shapes.md)"
+    );
+    let show = format!(
+        "git -C {} show origin/staging:.drover/verify.md",
+        d.join("local").display()
+    );
+    let block = |start: &str| {
+        format!("## Explore\n\n```toml\nkind = \"web\"\nseed = \"true\"\nstart = \"{start}\"\nurl = \"/\"\n```\n")
+    };
+    let (_, out) = run(
+        &c,
+        &good().once(&show, 0, &block("app --port $EXPLORE_PORT")),
+        &["doctor"],
+    );
+    assert_eq!(
+        line(&out, "explore demo"),
+        "✓ explore demo — web recipe at origin/staging"
+    );
+    let live = c.state.parent().unwrap().display().to_string();
+    let (_, out) = run(
+        &c,
+        &good().once(&show, 0, &block(&format!("app --state {live}"))),
+        &["doctor"],
+    );
+    let l = line(&out, "explore demo");
+    assert!(
+        l.starts_with(&format!(
+            "! explore demo — REFUSED EXPLORE_UNSAFE: the ## Explore recipe names the live folder {live}"
+        )),
+        "{l}"
+    );
+}

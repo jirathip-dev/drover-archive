@@ -1,0 +1,1 @@
+- EXPLORE_UNSAFE: an explore run (#3015), and `drover doctor`'s explore row: the repo's `## Explore` recipe in `.drover/verify.md` names the live state or config folder, a live serve's port or a non-loopback host, or its `url` is not a path; nothing starts; point it at `$EXPLORE_STATE` and `$EXPLORE_PORT` on 127.0.0.1

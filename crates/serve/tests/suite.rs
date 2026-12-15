@@ -165,6 +165,8 @@ mod epics;
 mod events_log;
 #[path = "events_tab.rs"]
 mod events_tab;
+#[path = "explore.rs"]
+mod explore;
 #[path = "extend_ask.rs"]
 mod extend_ask;
 #[path = "faults.rs"]
