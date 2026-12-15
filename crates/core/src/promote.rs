@@ -33,7 +33,7 @@ fn in_lane() -> bool {
         || crate::config::env("FLEET_LANE").is_some_and(|v| !v.is_empty())
 }
 
-fn guard(ctx: &Ctx, r: &dyn Runner, fleet: &str, f: &Fleet, dir: &Path, sha: &str) -> Result<()> {
+fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), dir: &Path, sha: &str) -> Result<()> {
     let promo = format!("{}/promotion.toml", crate::pipelines::spec::DIR);
     if git::has_path(r, dir, sha, &promo) {
         return match crate::pipelines::runs::at(ctx, fleet, "promotion", sha)? {
@@ -58,8 +58,13 @@ fn guard(ctx: &Ctx, r: &dyn Runner, fleet: &str, f: &Fleet, dir: &Path, sha: &st
         crate::config::NightlyTarget::Off => return Ok(()),
         crate::config::NightlyTarget::Mirror(_) | crate::config::NightlyTarget::OffHost => {
             let log = working(&ctx.state)?;
-            let standing = crate::sweep::fallback_standing(&log, fleet, sha);
-            return match standing.unwrap_or_else(|| crate::ci::nightly_standing(&log, fleet, f)) {
+            let standing = if crate::sweep::fallback_standing(&log, fleet, sha).is_some() {
+                let at = |l: &[Event]| crate::sweep::fallback_standing(l, fleet, sha).unwrap_or(Ok(()));
+                crate::sweep::guard(ctx, cfg, r, (fleet, sha), &at)?
+            } else {
+                crate::ci::nightly_standing(&log, fleet, f)
+            };
+            return match standing {
                 Ok(()) => Ok(()),
                 Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
             };
@@ -67,8 +72,8 @@ fn guard(ctx: &Ctx, r: &dyn Runner, fleet: &str, f: &Fleet, dir: &Path, sha: &st
         crate::config::NightlyTarget::Local | crate::config::NightlyTarget::Runners(_) => {}
     }
     if crate::gatekeeper::has_nightly_at(r, dir, sha) {
-        let log = working(&ctx.state)?;
-        return match crate::sweep::standing(&log, fleet) {
+        let at = |l: &[Event]| crate::sweep::standing(l, fleet);
+        return match crate::sweep::guard(ctx, cfg, r, (fleet, sha), &at)? {
             Ok(()) => Ok(()),
             Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
         };
@@ -128,7 +133,7 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
         );
     }
     if reason.is_none() {
-        guard(ctx, r, fleet, f, &dir, target_sha.as_str())?;
+        guard(ctx, cfg, r, (fleet, f), &dir, target_sha.as_str())?;
     }
     push(r, (&dir, is_local), target_sha.as_str(), reason.as_deref())?;
     let forced = reason.is_some();

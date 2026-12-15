@@ -1170,3 +1170,70 @@ fn doctor_warns_on_a_mirror_nightly_whose_workflow_is_missing_on_the_default_bra
     assert!(fake.called(probe), "{:?}", fake.calls.borrow());
     assert!(!out.contains("! mirror sendmeter"), "{out}");
 }
+
+#[test]
+fn a_red_sweep_at_an_older_head_inside_sweep_hours_is_asked_again_by_a_blocked_promote() {
+    let _g = crate::promote::env_lock();
+    crate::promote::clear_lane();
+    let w = world("sweep-blocked-promote");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let a = red_first(&w, &r);
+    let soak = "when = \"nightly\"\nrun = \"true\"\n";
+    let b = land(
+        &w,
+        &[
+            ("red-rust-dead-code", None),
+            (".gatekeeper/gates/soak.toml", Some(soak)),
+        ],
+        "fix (#11)",
+    );
+    let c = at(&w, 1);
+    assert_eq!(
+        sweep(&c, &r),
+        (0, "the next sweep is due in 23h (sweep_hours)\n".to_string())
+    );
+
+    let (code, out) = run(&c, &r, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "{out}");
+    let daily = runs::list(&c, "sendmeter", Some("daily")).unwrap();
+    assert_eq!(daily.len(), 2, "the blocked promote asks a sweep of the head");
+    let id = daily[0].id;
+    assert_eq!(daily[0].sha, b);
+    assert!(
+        out.contains(&format!(
+            "REFUSED PROMOTE_BLOCKED: sendmeter: latest sweep at {a:.7} is red (rust/dead-code); sweep run {id} at {b:.7} is queued"
+        )),
+        "{out}"
+    );
+    assert_eq!(sweep(&c, &r), (0, format!("sweep run {id} at {b:.7} is queued\n")));
+
+    swept(&w, &r, id, 0);
+    let (code, out) = run(&at(&w, 2), &r, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let cfg = drover::config::Config::load(&w.c.config).unwrap();
+    let forge = cfg.fleet("sendmeter").unwrap().forge_dir().unwrap();
+    assert_eq!(g(&forge, &["rev-parse", "refs/heads/main"]), b);
+}
+
+#[test]
+fn a_nightly_fallback_at_a_new_head_inside_sweep_hours_asks_its_sweep_at_once() {
+    let w = world_nightly("sweep-fallback-again", "\nnightly = \"mirror:github\"", GH_MIRROR);
+    let a = green_tiers(&w, "tiers (#64)");
+    let fake = Fake::default()
+        .once_err("gh api --method POST", 1, "gh: Not Found (HTTP 404)")
+        .once_err("gh api --method POST", 1, "gh: Not Found (HTTP 404)");
+    let r = Host::new(&fake);
+    let cause = "ran the nightly locally instead";
+    falls_back_and_sweeps_green(&w, &r, &a, cause);
+
+    let b = land(&w, &[("meter.txt", Some("two\n"))], "fix (#65)");
+    let (code, out) = sweep(&at(&w, 3), &r);
+    assert_eq!(code, 0, "{out}");
+    let id = runs::list(&w.c, "sendmeter", Some("daily")).unwrap()[0].id;
+    assert!(
+        out.contains(&format!("sweep run {id} asked at {b:.7}: 3 daily parts")),
+        "{out}"
+    );
+    assert_eq!(kinds(&w, "nightly-fallback").len(), 2);
+}

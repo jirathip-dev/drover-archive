@@ -37,13 +37,25 @@ fn fell_back_at(events: &[Event], fleet: &str, sha: &str) -> bool {
         .any(|e| e.kind == FALLBACK && e.fleet == fleet && e.str("sha") == Some(sha))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Due {
+    Hours,
+    Landed,
+    Blocked,
+}
+
+fn promotion_waits(events: &[Event], fleet: &str, head: &str) -> bool {
+    let halted = |r: crate::cut::state::Release| matches!(r.phase, crate::cut::state::Phase::Failed { ref code, .. } if code == "PROMOTE_BLOCKED");
+    fell_back_at(events, fleet, head) || crate::cut::state::active(events, fleet).is_some_and(halted)
+}
+
 fn green(e: &Event) -> bool {
     e.val("green").as_bool() == Some(true)
 }
 
 /// `drover integration <fleet> sweep`, the `cleanup` job's check: reads an ended sweep run once (clean closes the open cleanup issue; red prints each finding and the PRs merged since the last clean sweep and exits 1), else asks for one at a moved integration head once `sweep_hours` passed.
 pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    look(ctx, cfg, (r, out), fleet, false)
+    look(ctx, cfg, (r, out), fleet, Due::Hours)
 }
 
 pub(crate) fn is_cleanup(events: &[Event], fleet: &str, n: u64) -> bool {
@@ -59,7 +71,7 @@ pub(crate) fn is_cleanup_issue(ctx: &Ctx, fleet: &str, n: u64) -> bool {
 /// After `fleet` #`n` merged: a cleanup issue's merge asks for a sweep of the new head at once, not after `sweep_hours`.
 pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, n): (&str, u64)) -> Result<()> {
     if is_cleanup(&crate::events::issue(&ctx.state, (fleet, n), &["job-filed"])?, fleet, n) {
-        look(ctx, cfg, (r, out), fleet, true)?;
+        look(ctx, cfg, (r, out), fleet, Due::Landed)?;
     }
     Ok(())
 }
@@ -131,7 +143,7 @@ fn dispatch_mirror(
     Ok(Some(0))
 }
 
-fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet: &str, now: bool) -> Result<i32> {
+fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet: &str, due: Due) -> Result<i32> {
     let mut local = cfg.fleet(fleet)?.clone();
     let f = &local;
     match f.nightly_target() {
@@ -147,7 +159,7 @@ fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet:
             return Ok(0);
         }
         crate::config::NightlyTarget::Mirror(ref mirror_name) => {
-            if let Some(code) = dispatch_mirror(ctx, cfg, (r, out), f, mirror_name, now)? {
+            if let Some(code) = dispatch_mirror(ctx, cfg, (r, out), f, mirror_name, due != Due::Hours)? {
                 return Ok(code);
             }
             local.nightly = Some("local".into());
@@ -171,8 +183,12 @@ fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet:
             return Ok(0);
         }
         let read = checks(&events, fleet).any(|e| e.val("run").as_u64() == Some(run.id));
-        if !now && !read && ["success", "failure"].contains(&run.state.as_str()) {
-            return ended(ctx, cfg, (r, out), (fleet, &home), (&events, run));
+        if due != Due::Landed && !read && ["success", "failure"].contains(&run.state.as_str()) {
+            let code = ended(ctx, cfg, (r, out), (fleet, &home), (&events, run))?;
+            if due == Due::Hours {
+                return Ok(code);
+            }
+            return look(ctx, cfg, (r, out), fleet, due);
         }
     }
     let head = git::commit_at(r, &home, &format!("refs/heads/{}", f.integration))?.into_string();
@@ -184,7 +200,7 @@ fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet:
         run.queued_at
             .saturating_add(cfg.limits.sweep_hours.saturating_mul(3600))
     });
-    if !now && ctx.now < next {
+    if due == Due::Hours && !promotion_waits(&events, fleet, &head) && ctx.now < next {
         let wait = crate::events::age(next.saturating_sub(ctx.now));
         writeln!(out, "the next sweep is due in {wait} (sweep_hours)")?;
         return Ok(0);
@@ -406,6 +422,33 @@ pub fn fallback_standing(events: &[Event], fleet: &str, sha: &str) -> Option<std
             "the nightly fell back to the local sweep at {sha:.7}, which has not ended yet; run `drover integration {fleet} sweep`"
         )),
     })
+}
+
+/// #3086: the promotion guard's sweep `verdict` at `sha`; none read there asks for that sweep at once, and the refusal names its run.
+pub fn guard(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, sha): (&str, &str),
+    verdict: &dyn Fn(&[Event]) -> std::result::Result<(), String>,
+) -> Result<std::result::Result<(), String>> {
+    let log = working(&ctx.state)?;
+    let Err(why) = verdict(&log) else {
+        return Ok(Ok(()));
+    };
+    if checks(&log, fleet).next_back().and_then(|e| e.str("sha")) == Some(sha) {
+        return Ok(Err(why));
+    }
+    if let Err(e) = look(ctx, cfg, (r, &mut std::io::sink()), fleet, Due::Blocked) {
+        return Ok(Err(format!("{why}; asking a sweep of {sha:.7} failed: {e:#}")));
+    }
+    let Err(why) = verdict(&working(&ctx.state)?) else {
+        return Ok(Ok(()));
+    };
+    Ok(Err(match runs::list(ctx, fleet, Some(plan::DAILY))?.first() {
+        Some(run) => format!("{why}; sweep run {} at {:.7} is {}", run.id, run.sha, run.state),
+        None => why,
+    }))
 }
 
 /// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.

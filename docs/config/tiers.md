@@ -23,6 +23,10 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
 - When the head moved since the last sweep and `[limits] sweep_hours` (24) passed since the last one was asked, it
   asks for one run of the pipeline `daily` at the head: each daily gate on the whole tree (in a repo with
   `.gatekeeper/run`), then each `[run]` command. Every part runs: a red one does not stop the others.
+- The promotion guard never waits on `sweep_hours` (#3086): a `drover promote` or release cut refused
+  `PROMOTE_BLOCKED` with no sweep read at the head asks for that sweep itself and names its run, and
+  `drover integration <fleet> sweep` asks it at once while a nightly fell back at the head or a release is halted
+  `PROMOTE_BLOCKED`. `drover release <fleet> resume` continues once it is green.
 - In a repo with `.gatekeeper/run` the sweep also runs gatekeeper's nightly gates in CI mode (one part, `nightly`:
   `--nightly --ci`) and, when the tree has `.gatekeeper/gates/coverage.toml`, `local/coverage` in CI mode (#2650).
   A coverage drop is a cleanup finding like any daily gate's. The nightly part never is: on a local fleet the
