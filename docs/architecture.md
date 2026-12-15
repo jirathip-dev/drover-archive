@@ -115,7 +115,7 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
 
 | Part | What | Modules today |
 |---|---|---|
-| Tracker | queue, states, blockers, epics, board; the spec is the GitHub issue text | `queue`, `epic`, `events`, `db`, `pipeline`, `waiting`, `gh` |
+| Tracker | queue, states, blockers, epics, board; the spec is the issue text, on GitHub or in state.db | `queue`, `epic`, `events`, `db`, `pipeline`, `waiting`, `gh` |
 | Threads | threads, asks, cards, handoffs, secret requests | `lib` (asks), `orchestrator`, `card`, `propose`, `secret` |
 | Runner | drive, lanes, review, gates, merge | `drive`, `timer`, `spawn`, `providers/*`, `hook`, `gate`, `check`, `host`, `hosts`, `overlap`, `status`, `runner`, `term` |
 | MCP door | a thin server over `/api/v1` for local and tailnet callers, never on the public internet | none yet: `serve` is the `/api/v1` it wraps |
@@ -126,8 +126,13 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
   is logged by name. The door is never reachable from the public internet (no Funnel). No third-party agents (the
   owner's own are not third-party), no public API, no OIDC.
 - **Owner-only acts never go through the MCP door:** secrets, config apply, run-card approve, park, merge overrides.
-- **GitHub** holds code, PRs, CI and the public issue text; `gh` is the only Tracker and Forge adapter. A later
-  adapter plugs in behind the Tracker or Forge interface without a rework.
+- **Tracker and Forge adapters:** each fleet picks its own (`crates/core/src/tracker/`, `crates/core/src/forge/`).
+  `tracker = "gh"` (the default) keeps the issue text on GitHub; `tracker = "local"` keeps issues in state.db
+  (`drover issue new|show|edit|close|ls|import`), numbered from `issue_start` so `#N` never collides with a GitHub
+  number. `forge = "github"` (the default) keeps code, PRs and CI on GitHub; `forge = "local"` keeps code in a bare
+  repo on the main host (`forge_path`, made by `drover forge init`), each PR and drover's statuses as rows in
+  state.db (`drover pr open|edit`), and the check as the `check` pipeline's run once per head. Remotes elsewhere
+  are mirrors only (`drover mirror`). A later adapter plugs in behind the same interface.
 - **Adapters never read a raw token:** they get credentials through a broker, locally the host keychain and the
   `gh` login.
 - **cooee** is a separate app, an MCP client of drover, never a drover plugin.

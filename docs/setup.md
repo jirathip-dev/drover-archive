@@ -310,8 +310,8 @@ the code or the token. `drover serve pair` now only prints these steps.
 
 ## 7. Web push
 
-Not merged yet; see [#18](https://github.com/jirathip-dev/drover/issues/18). Once it
-lands, you turn it on from the installed app.
+Shipped: add a `type = "webpush"` notifier to fleet.toml, turn alerts on from the installed app, and check it
+with `drover push test` ([serve alerts](serve/alerts.md)).
 
 ## 8. Troubleshooting
 

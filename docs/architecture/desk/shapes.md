@@ -11,7 +11,7 @@
 | `GET /a/<ver>/device.js` | | web/dist/device.js (slice 6) |
 | `GET /stream`, `POST /stream/<sid>` | | the device stream, exactly as `screen-hub/shapes.md` has it (slice 2) |
 | `GET /screens/<x>`, `GET /screens/<x>/stream`, `POST /action` | as now | as now; /play keeps its per-screen streams |
-| `GET /api/v1/…`, `/api/v1/lifeboat`, `/pair/…`, `/push/…`, `/live`, `/thread/…`, `/shot/…`, `/design/…`, `/themes/…`, `POST /` | as now | as now |
+| `GET /api/v1/…`, `/api/v1/lifeboat`, `/pair/…`, `/push/…`, `/thread/…`, `/shot/…`, `/design/…`, `/themes/…` | as now | as now (#1658 deleted `/live` and the form `POST /`) |
 | `/sw.js` | keeps one page, at the scope root | keeps `/play` and `/desk` each under its own path, never `/`; precaches both bundles; a restored fetch URL gets `/desk` after slice 13 |
 | `manifest.webmanifest` | Scene shortcut `./?scene=1` | `./play?scene=1` |
 

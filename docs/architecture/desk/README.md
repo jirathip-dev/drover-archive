@@ -91,7 +91,7 @@ Each keeps its number and its AC; its spec gains a link to this folder. #2224 (P
 | a push tap (`/?issue=N#queue`, `/#threads/<id>`) | lands on that view; from slice 13 a push names the issue's detail on /desk |
 | the Home Screen app | opens /desk (its start is `/`); the service worker keeps both shells for offline |
 | `/api/v1/lifeboat` | unchanged, linked from both UIs |
-| `/screens/…`, `/action`, `/api/v1/…`, `/pair/…`, `/push/…`, `/live`, `/thread/…`, `/shot/…`, `/design/…` | unchanged |
+| `/screens/…`, `/action`, `/api/v1/…`, `/pair/…`, `/push/…`, `/thread/…`, `/shot/…`, `/design/…` | unchanged (#1658 deleted `/live`) |
 | a static export (`serve --export`, the demo) | today's page at its root as now; the new shell at `desk/`, on the exported files |
 
 ## Open questions

@@ -1,6 +1,6 @@
 # drover
 
-A Rust CLI that runs a fleet of coding-agent lanes (impl, rev, verify, design, architect) over a GitHub issue queue.
+A Rust CLI that runs a fleet of coding-agent lanes (impl, rev, verify, design, architect) over an issue queue (GitHub or local).
 Each issue goes build → review → merge through hard gates. drover keeps the state in an append-only event log and
 owns spawn, verdict and merge; agents act only through it, and it refuses anything that breaks a rule. Owners talk to
 it through orchestrator threads on the phone page, the board or the TUI. Setup and detail: [setup](docs/setup.md),
@@ -10,15 +10,15 @@ it through orchestrator threads on the phone page, the board or the TUI. Setup a
 ## Scope
 
 drover is one personal-only app of 4 parts: the **Tracker** (queue, states, blockers, epics, board; the issue text,
-the spec, lives on GitHub), **Threads** (threads, asks, cards, handoffs, secret requests), the **Runner** (drive,
+the spec, lives on GitHub or in drover's own local tracker), **Threads** (threads, asks, cards, handoffs, secret requests), the **Runner** (drive,
 lanes, review, gates, merge) and the **MCP door** (a thin server over `/api/v1`, never reachable from the public
 internet: no Funnel). Its callers are the owner, the orchestrators, the lanes, cooee (only through the CLI or the MCP
 door) and the owner's own agents: local ones (stdio or localhost) and cloud ones on a host that joins the owner's
 tailnet (a cloud VM or container running Tailscale), through serve's existing HTTPS. Each agent has its own revocable
 key and is logged by name. Owner-only acts (secrets, config apply, run-card approve, park, merge overrides) never go
-through the MCP door. `gh` is the only
-Tracker and Forge adapter, and adapters never read a raw token: they get credentials from the host keychain and the
-`gh` login. The [target shape](docs/architecture.md#target-shape) maps today's modules to the parts.
+through the MCP door. The Tracker and Forge each have two adapters, `gh` (GitHub) and `local` (state.db and a
+bare repo on the main host, picked per fleet), and adapters never read a raw token: they get credentials from the
+host keychain and the `gh` login. The [target shape](docs/architecture.md#target-shape) maps today's modules to the parts.
 
 drover is the autonomous agent workflow plus its `/api/v1`: queue, spawn, hook, drive, check, flow, gate, land,
 events, asks, cards, config propose, the design, architect and judge lanes, host-load admission, the generic
@@ -117,24 +117,5 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 
 ## Next
 
-The open queue, by area.
-
-**The page and its screens**
-- A Hosts screen on the page ([#1091](https://github.com/jirathip-dev/drover/issues/1091)); the remote-host token's state on it ([#1131](https://github.com/jirathip-dev/drover/issues/1131)).
-- [later] on owner cards ([#1248](https://github.com/jirathip-dev/drover/issues/1248)); model and effort picks as dropdowns ([#1182](https://github.com/jirathip-dev/drover/issues/1182)).
-- An answered ask card leaves at once ([#1185](https://github.com/jirathip-dev/drover/issues/1185)); a sent message shows once ([#1217](https://github.com/jirathip-dev/drover/issues/1217)); a new message keeps the
-  composer's focus ([#1219](https://github.com/jirathip-dev/drover/issues/1219)).
-
-**Drive, merge and gates**
-- Closed issues and dropped holds leave the Queue at once ([#1025](https://github.com/jirathip-dev/drover/issues/1025)); a per-fleet cap on PRs in flight ([#1129](https://github.com/jirathip-dev/drover/issues/1129)).
-- A faster pass: no worktree walk each minute ([#949](https://github.com/jirathip-dev/drover/issues/949)), no per-issue log scan ([#954](https://github.com/jirathip-dev/drover/issues/954)), a host sample with no
-  sleep ([#951](https://github.com/jirathip-dev/drover/issues/951)).
-- A stalled lane restarts, a long load wait moves host ([#1216](https://github.com/jirathip-dev/drover/issues/1216)); remote scratch is swept ([#1215](https://github.com/jirathip-dev/drover/issues/1215)).
-- Proxy lanes' sign-out advice ([#1212](https://github.com/jirathip-dev/drover/issues/1212)); a `Repro: verify` PASS on a fleet with no verify role ([#1224](https://github.com/jirathip-dev/drover/issues/1224)).
-
-**Hosts**
-- Remote drover from a prebuilt Linux binary ([#1165](https://github.com/jirathip-dev/drover/issues/1165)).
-
-**Rules, history and roles**
-- Legacy history comments stripped ([#1098](https://github.com/jirathip-dev/drover/issues/1098)); a per-fleet git baseline ([#1099](https://github.com/jirathip-dev/drover/issues/1099)); a triage lane ([#1100](https://github.com/jirathip-dev/drover/issues/1100)).
-- Simulation: gate-death scenarios ([#959](https://github.com/jirathip-dev/drover/issues/959)) and a timing-robust hunt test ([#1259](https://github.com/jirathip-dev/drover/issues/1259)).
+The open queue lives in drover's local tracker, not in this file: `drover queue drover ls` lists it in order and
+`drover issue ls drover` lists the open issues.

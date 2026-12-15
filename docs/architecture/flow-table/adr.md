@@ -205,7 +205,8 @@ Each is one PR, green alone. A shadow week sits between 3 and 5.
    `facts::host` tests pin the owner's rules: a loaded main host leaves another host `up`; a late frame from a
    loaded host is `loaded`; no frame for `host_offline_minutes` is `offline` at any load.
 3. **Shadow.** `flow::decide`, `drive::Pass`, `flow::shadow` with its episode (tries, deadlines, level),
-   `outcomes.toml`, `flow-disagree` of both kinds, `flow report`, `[fleet.<n>] flow` defaulting to `shadow`,
+   `outcomes.toml`, `flow-disagree` of both kinds, `flow report`, `[fleet.<n>] flow` defaulting to `shadow` (#2874 since made the flow table the only drive and
+   deleted legacy, shadow and the `flow` key),
    the six `[limits]` keys. The acceptance walk of `usage.md` runs against `decide`. The shadow week starts
    when this merges.
 4. **Escalation.** `flow::escalate`: the ladder, the thread routing, the once-per-row cap, the owner card with

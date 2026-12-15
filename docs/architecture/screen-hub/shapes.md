@@ -81,7 +81,7 @@ GET /stream                      Cookie `hd=…` or the plugin's bearer token; H
 
   event: bye
   data: {"why":"evicted"}                                         evicted | unpaired | handover
-  : ping                                                          every [limits] serve_heartbeat_secs
+  : ping                                                          every 5 s (serve's fixed heartbeat)
 
 POST /stream/<sid>   {"open":[{"k":"/screens/queue","rev":7}],"close":["/screens/issue?issue=12&repo=berth"]}
   200 {"keys":[{"k":"/screens/queue","rev":8,"ops":[…]},          7 to 8, from the ring

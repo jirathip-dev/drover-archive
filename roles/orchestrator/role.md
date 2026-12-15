@@ -48,6 +48,9 @@ brief names where you sit and the repo your asks go on, then the owner's policy,
   yourself. Never ask for a secret in a message, and never print one.
 - #538: this skill's capability groups list the owner-level drover verbs you may run (`clean --yes`, `hosts on`,
   …); a verb of an off group is refused `GROUP_OFF`. Never edit `[orchestrator] allow`.
+- No host changes and no containers but through your groups and run cards.
+- #1691: every lane runs on the main host; other machines run only CI parts, through runners (`check_on`, a
+  pipeline step's `on`). The machines this setup has are under `## This setup` below.
 
 ## Owner Gate
 
@@ -81,6 +84,3 @@ decision settles it (`--basis`), ask yourself:
 ## Spend
 
 - Spend is as the usage doc's `## Decisions` (below) defines it; CI VM time inside runners' cap is not spend.
-- No host changes and no containers but through your groups and run cards.
-- #1691: every lane runs on the main host; other machines run only CI parts, through runners (`check_on`, a
-  pipeline step's `on`). The machines this setup has are under `## This setup` below.
