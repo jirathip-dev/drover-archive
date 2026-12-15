@@ -15,6 +15,7 @@ fn fake_spec(issue: &str) -> Fake {
         .reply("gh issue view 12", issue)
         .once_err("git -C /tmp/does-not-matter/api show origin/staging:", 128, "no rules")
         .once_err("git -C /tmp/does-not-matter/api show origin/staging:", 128, "no rules")
+        .once_err("git -C /tmp/does-not-matter/api show origin/staging:", 128, "no rules")
         .reply("git -C /tmp/does-not-matter/api show origin/staging:.blocks", "")
         .reply("git -C", "0\n")
         .reply("which shed", "/opt/shed/bin/shed\n")
@@ -68,10 +69,24 @@ fn brief_runner(c: &drover::Ctx, name: &str, role: &str, diff_files: Option<&str
         std::fs::write(wt.join(".drover/recipes.md"), "### A new verb\n\n- Edit: cli.rs\n").unwrap();
         r = r.once(&format!("git -C {} status", wt.display()), 0, "");
     }
+    if name.ends_with("rev-instructions") {
+        let wt = c.worktrees.join("api/rev-12-r1/.agents");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join("instructions.md"), "PR-REWRITTEN-TEXT\n").unwrap();
+        let show = "git -C /tmp/does-not-matter/api show origin/staging:.agents/instructions.md";
+        let out = drover::runner::Out {
+            code: 0,
+            stdout: "INTEGRATION-TEXT\n".into(),
+            stderr: String::new(),
+        };
+        r.onces.borrow_mut().insert(0, (show.into(), out));
+        r = r.once(&format!("git -C {} status", wt.parent().unwrap().display()), 0, "");
+    }
     if name.ends_with("skills") {
         let wt = c.worktrees.join("api/issue-12");
         write_skills(&wt);
         std::fs::write(wt.join("AGENTS.md"), "Run just check.\n").unwrap();
+        std::fs::write(wt.join(".agents/instructions.md"), "Run just gen.\n").unwrap();
         r = r.once(&format!("git -C {} status", wt.display()), 0, "");
     }
     r
@@ -311,13 +326,25 @@ fn a_repo_with_skills_lists_each_by_name_and_names_the_bad_ones_skipped() {
         "{b}"
     );
     assert!(
-        !b.contains("Secret body steps") && !b.contains("## Repo instructions"),
+        b.contains("## Repo instructions (.agents/instructions.md)\n\nRun just gen.\n\n")
+            && !b.contains("Run just check.")
+            && !b.contains("Secret body steps"),
         "{b}"
     );
     let none = brief("bare", "12", "impl", false, false);
     assert!(
         !none.contains("## Your skills") && !none.contains("## Repo instructions"),
         "{none}"
+    );
+}
+
+#[test]
+fn a_reviewer_gets_the_integration_heads_repo_instructions_never_the_prs_own() {
+    let b = brief("rev-instructions", "12", "rev", false, false);
+    assert!(
+        b.contains("## Repo instructions (.agents/instructions.md)\n\nINTEGRATION-TEXT\n\n")
+            && !b.contains("PR-REWRITTEN-TEXT"),
+        "{b}"
     );
 }
 

@@ -1238,7 +1238,7 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         return Err(rf.into());
     }
     let mut riders = crate::batch::plan(ctx, cfg, r, out, &events, fleet, &lead)?;
-    riders.retain(|m| lane_hit(ctx, r, f, &m.head).is_ok_and(|h| h == (None, false)));
+    riders.retain(|m| lane_hit(ctx, r, f, &m.head).is_ok_and(|(lane, own)| lane.is_none() && own.is_empty()));
     let res = crate::batch::run(ctx, cfg, r, out, (fleet, &lock), lead, riders)?;
     drop(lock);
     if res.is_ok() {
@@ -1285,28 +1285,31 @@ fn recover(
     Ok(false)
 }
 
-fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<(Option<String>, bool)> {
+const OWNER_FILES: [&str; 2] = [crate::hard_no::REPO_FILE, ".agents/instructions.md"];
+
+fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<(Option<String>, Vec<String>)> {
     let (dir, base) = if let Some(d) = f.forge_dir() {
         (d, f.integration.clone())
     } else {
         let d = f.local_path();
         if !d.join(".git").exists() {
-            return Ok((None, false));
+            return Ok((None, Vec::new()));
         }
         crate::clone::fetch_branches(ctx, r, &d)?;
         (d, format!("origin/{}", f.integration))
     };
-    Ok(crate::done::lane_files_and(
-        r,
-        &dir,
-        (&base, head),
-        crate::hard_no::REPO_FILE,
-    )?)
+    Ok(crate::done::lane_files_and(r, &dir, (&base, head), &OWNER_FILES)?)
 }
 
-fn owner_file(ctx: &Ctx, cfg: &Config, fleet: &str, m: &crate::batch::Ready) -> Result<Option<Refusal>> {
+fn owner_file(
+    ctx: &Ctx,
+    cfg: &Config,
+    fleet: &str,
+    m: &crate::batch::Ready,
+    files: &[String],
+) -> Result<Option<Refusal>> {
     let events = working(&ctx.state)?;
-    let file = crate::hard_no::REPO_FILE;
+    let file = files.join(", ");
     let mine = |e: &&Event| e.kind == "needs-decision" && e.issue == Some(m.issue) && e.fleet == fleet;
     let ask = events
         .iter()
@@ -1316,7 +1319,7 @@ fn owner_file(ctx: &Ctx, cfg: &Config, fleet: &str, m: &crate::batch::Ready) -> 
         a.clone()
     } else {
         let q = format!(
-            "PR #{} changes {file}, the orchestrator's instructions for {fleet}, at {:.7}: approve it to merge?",
+            "PR #{} changes {file}, the instructions drover's agents follow on {fleet}, at {:.7}: approve it to merge?",
             m.num, m.head
         );
         let d = json!({"question": q, "options": ["approve", "reject"], "recommend": null, "kind": "owner",
@@ -1355,7 +1358,7 @@ fn owner_file(ctx: &Ctx, cfg: &Config, fleet: &str, m: &crate::batch::Ready) -> 
     })
 }
 
-/// The merge refusal of a PR that changes a repo's orchestrator file before the owner approves it.
+/// The merge refusal of a PR that changes an `OWNER_FILES` path before the owner approves it.
 pub const OWNER_APPROVE: &str = "OWNER_APPROVE";
 
 fn lane_files(
@@ -1368,7 +1371,11 @@ fn lane_files(
 ) -> Result<Option<Refusal>> {
     let (lane, own) = lane_hit(ctx, r, cfg.fleet(fleet)?, &m.head)?;
     let Some(why) = lane else {
-        return if own { owner_file(ctx, cfg, fleet, m) } else { Ok(None) };
+        return if own.is_empty() {
+            Ok(None)
+        } else {
+            owner_file(ctx, cfg, fleet, m, &own)
+        };
     };
     let c = Check {
         name: "lane files".into(),

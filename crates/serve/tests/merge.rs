@@ -1036,7 +1036,16 @@ fn a_release_watch_issue_stays_open_after_its_merge_until_its_job_is_green() {
 
 #[test]
 fn a_pr_that_changes_the_repo_orchestrator_file_merges_only_on_the_owners_approve() {
-    let d = tmpdir("merge-owner-file");
+    owner_file_merges_only_on_the_owners_approve("merge-owner-file", ".drover/orchestrator.md");
+}
+
+#[test]
+fn a_pr_that_changes_the_repo_agent_instructions_merges_only_on_the_owners_approve() {
+    owner_file_merges_only_on_the_owners_approve("merge-owner-instructions", ".agents/instructions.md");
+}
+
+fn owner_file_merges_only_on_the_owners_approve(name: &str, file: &str) {
+    let d = tmpdir(name);
     let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));
     git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
     git(&d, &["init", "-q", seed.to_str().unwrap()]);
@@ -1046,15 +1055,15 @@ fn a_pr_that_changes_the_repo_orchestrator_file_merges_only_on_the_owners_approv
     git(&seed, &["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&seed, &["push", "-q", "origin", "staging"]);
     git(&seed, &["checkout", "-qb", "issue-12"]);
-    std::fs::create_dir_all(seed.join(".drover")).unwrap();
-    std::fs::write(seed.join(".drover/orchestrator.md"), "You may gate spend asks here.\n").unwrap();
+    std::fs::create_dir_all(seed.join(file).parent().unwrap()).unwrap();
+    std::fs::write(seed.join(file), "You may gate spend asks here.\n").unwrap();
     git(&seed, &["add", "-A"]);
     git(&seed, &["commit", "-qm", "loosen"]);
     git(&seed, &["push", "-q", "origin", "issue-12"]);
     let head = git(&seed, &["rev-parse", "HEAD"]);
     git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
     let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
-    let (_d, c) = setup("merge-owner-file-state", &cfg, &[("PASS", &head)]);
+    let (_d, c) = setup(&format!("{name}-state"), &cfg, &[("PASS", &head)]);
     let view = json!({"number": 34, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
         "statusCheckRollup": green()});
     let fake = Fake::default()
@@ -1073,6 +1082,7 @@ fn a_pr_that_changes_the_repo_orchestrator_file_merges_only_on_the_owners_approv
     let asks: Vec<&Event> = ev.iter().filter(|e| e.kind == "needs-decision").collect();
     assert_eq!(asks.len(), 1, "one ask per head: {asks:?}");
     assert_eq!(asks[0].str("owner_file"), Some(head.as_str()));
+    assert!(asks[0].str("question").unwrap().contains(file), "{asks:?}");
     let id = asks[0].str("id").unwrap().to_string();
 
     let (exit, out) = run(&c, &Git(&fake), &["answer", "sendmeter", &id, "approve"]);

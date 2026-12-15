@@ -50,7 +50,9 @@ pub(crate) fn clear_locks(
     Ok(())
 }
 
-pub(super) fn skills(wt: &Path, acp: &str) -> String {
+pub(crate) const INSTRUCTIONS: &str = ".agents/instructions.md";
+
+pub(super) fn agents(wt: &Path, instructions: Option<String>) -> String {
     let folder = shed_skills::Folder::at(wt.join(shed_skills::REPO), shed_skills::Limit::CrossAgent);
     let lines: Vec<String> = match folder.list() {
         Ok(l) => (l.skills.iter())
@@ -66,11 +68,8 @@ pub(super) fn skills(wt: &Path, acp: &str) -> String {
             lines.join("\n")
         )
     });
-    let own = (!crate::providers::of(acp).reads_agents_md())
-        .then(|| std::fs::read_to_string(wt.join("AGENTS.md")).ok())
-        .flatten()
-        .filter(|a| !a.trim().is_empty())
-        .map(|a| format!("## Repo instructions (AGENTS.md)\n\n{}\n\n", a.trim_end()));
+    let own = (instructions.filter(|a| !a.trim().is_empty()))
+        .map(|a| format!("## Repo instructions ({INSTRUCTIONS})\n\n{}\n\n", a.trim_end()));
     own.unwrap_or_default() + &list.unwrap_or_default()
 }
 

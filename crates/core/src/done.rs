@@ -278,20 +278,23 @@ fn format_gate_failure(gate_id: &str, out: &Out) -> String {
 }
 
 pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, range: (&str, &str)) -> Result<Option<String>, GitError> {
-    Ok(lane_files_and(r, dir, range, "")?.0)
+    Ok(lane_files_and(r, dir, range, &[])?.0)
 }
 
 pub(crate) fn lane_files_and(
     r: &dyn Runner,
     dir: &Path,
     range: (&str, &str),
-    also: &str,
-) -> Result<(Option<String>, bool), GitError> {
-    let keep = |p: &str| crate::spawn::own_file(p).is_some() || p == also;
-    let mut hits = crate::forge::git::added_since(r, dir, range, &keep)?;
-    let all = hits.len();
-    hits.retain(|t| t.path != also);
-    Ok((named(&hits), hits.len() != all))
+    also: &[&str],
+) -> Result<(Option<String>, Vec<String>), GitError> {
+    let keep = |p: &str| crate::spawn::own_file(p).is_some() || also.contains(&p);
+    let (owner, lane): (Vec<_>, Vec<_>) = crate::forge::git::added_since(r, dir, range, &keep)?
+        .into_iter()
+        .partition(|t| also.contains(&t.path.as_str()));
+    let mut owner: Vec<String> = owner.into_iter().map(|t| t.path).collect();
+    owner.sort();
+    owner.dedup();
+    Ok((named(&lane), owner))
 }
 
 fn named(hits: &[crate::forge::git::Touched]) -> Option<String> {

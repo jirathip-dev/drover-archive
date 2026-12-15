@@ -188,9 +188,6 @@ pub trait Provider: Sync {
     fn process_names(&self) -> &'static [&'static str] {
         &[]
     }
-    fn reads_agents_md(&self) -> bool {
-        false
-    }
 }
 
 struct Generic;

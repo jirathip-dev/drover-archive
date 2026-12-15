@@ -131,9 +131,6 @@ impl Provider for Claude {
     fn process_names(&self) -> &'static [&'static str] {
         &["claude"]
     }
-    fn reads_agents_md(&self) -> bool {
-        true
-    }
 }
 
 /// Removes Claude Code's temp dir for worktree `wt`, `<root>/claude-<uid>/<wt, each non-alphanumeric as ->`.

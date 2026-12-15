@@ -73,8 +73,8 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   then, on a repo thread, that repo's `.drover/orchestrator.md` at its integration head (it wins over the owner
   policy for that repo only), then the hard nos from drover's one table, which no file lifts. Each file is carried up
   to 16 KB. A global thread's brief carries the owner policy only; `drover policy show [fleet]` prints any repo's
-  layers. Lane briefs carry neither file. A PR that changes `.drover/orchestrator.md` merges only on the owner's
-  approve (`OWNER_APPROVE`). The orchestrator proposes a policy edit with
+  layers. Lane briefs carry neither file. A PR that changes `.drover/orchestrator.md` or `.agents/instructions.md` (#3020) merges
+  only on the owner's approve (`OWNER_APPROVE`). The orchestrator proposes a policy edit with
   `drover config propose <thread> <copy> --base <sha> --policy` (the same card as a fleet.toml change;
   a policy proposal takes no `--rollout`). The skill is
   `roles/orchestrator/role.md`, `thread.md`, the hard nos and the usage doc of the installed binary, then

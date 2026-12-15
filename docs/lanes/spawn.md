@@ -130,8 +130,9 @@ Harness: `claude` runs Claude Code as an ACP session with the synced profile fol
 
 #2571: every lane brief lists the repo's `.agents/skills/<name>/SKILL.md` skills under "Your skills", one line each
 (name and description, never a body), read with `shed skill read <name>`; a `SKILL.md` without front matter or over
-shed's limits is named there as skipped and never fails the spawn. No folder, or an empty one, adds nothing. A lane whose
-agent does not read the repo's `AGENTS.md` itself gets it in the brief under "Repo instructions".
+shed's limits is named there as skipped and never fails the spawn. No folder, or an empty one, adds nothing. #3020: every lane brief carries the repo's
+`.agents/instructions.md` whole under "Repo instructions" (impl, update and design read it in the worktree; rev and
+verify at the integration head, so a PR cannot rewrite its reviewer's instructions); drover never pastes `AGENTS.md`.
 
 ## An existing PR (#2220)
 

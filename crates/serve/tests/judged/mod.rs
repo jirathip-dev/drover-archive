@@ -532,14 +532,15 @@ fn the_test_run_reads_the_execute_keys_shed_lists_for_the_agent() {
 }
 
 #[test]
-fn a_lane_whose_agent_reads_no_agents_md_gets_it_in_its_brief_with_the_repo_skills() {
+fn a_lane_gets_the_repo_instructions_md_in_its_brief_with_the_repo_skills_and_never_its_agents_md() {
     let b = FakeShed::new();
     ready(&b);
     let c = acp_ctx("acp-judged-agents-md", &judged_config(&b.sock));
     stamp(&c, "guarded");
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(wt.join(".agents/skills/ship-it")).unwrap();
-    std::fs::write(wt.join("AGENTS.md"), "Run just check before you push.\n").unwrap();
+    std::fs::write(wt.join("AGENTS.md"), "Harness-only notes.\n").unwrap();
+    std::fs::write(wt.join(".agents/instructions.md"), "Run just check before you push.\n").unwrap();
     let skill = "---\nname: ship-it\ndescription: Cut a release.\n---\nThe steps.\n";
     std::fs::write(wt.join(".agents/skills/ship-it/SKILL.md"), skill).unwrap();
     let f = judged_fake(&["env"]).once(&format!("git -C {} rev-list --count", wt.display()), 0, "0\n");
@@ -547,7 +548,8 @@ fn a_lane_whose_agent_reads_no_agents_md_gets_it_in_its_brief_with_the_repo_skil
     assert_eq!(code, 0, "{out}");
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
     assert!(
-        brief.contains("## Repo instructions (AGENTS.md)\n\nRun just check before you push.\n\n")
+        brief.contains("## Repo instructions (.agents/instructions.md)\n\nRun just check before you push.\n\n")
+            && !brief.contains("Harness-only notes.")
             && brief.contains("- `ship-it`: Cut a release.")
             && !brief.contains("The steps."),
         "{brief}"

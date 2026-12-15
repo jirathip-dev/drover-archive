@@ -760,8 +760,9 @@ pub const OWN_FILES: &[&str] = &[
     ".verify.md",
 ];
 
-const OWN_REPO: [&str; 4] = [
+const OWN_REPO: [&str; 5] = [
     ".drover/rules.md",
+    repo::INSTRUCTIONS,
     ".drover/verify.md",
     ".drover/design.md",
     ".drover/arch.toml",
@@ -1013,33 +1014,28 @@ fn integration_view(
     r: &dyn Runner,
     f: &crate::config::Fleet,
     p: &Plan,
-    (fleet, issue, update, acp): (&str, u64, bool, &str),
+    (fleet, issue, update): (&str, u64, bool),
     local: &str,
 ) -> Result<(RepoDocs, Option<String>)> {
-    let skills = repo::skills(&p.worktree, acp) + &crate::host_tools::section(&p.host_tools);
-    let own = || std::fs::read_to_string(p.worktree.join(".drover/rules.md")).ok();
+    let own = |path: &str| std::fs::read_to_string(p.worktree.join(path)).ok();
+    let tools = crate::host_tools::section(&p.host_tools);
     let int = &f.integration;
     if p.family != "rev" {
-        let recipes = (p.family == "impl").then(|| std::fs::read_to_string(p.worktree.join(".drover/recipes.md")).ok());
+        let recipes = (p.family == "impl").then(|| own(".drover/recipes.md"));
+        let agents = repo::agents(&p.worktree, own(repo::INSTRUCTIONS)) + &tools;
         return Ok((
-            RepoDocs(own(), recipes.flatten(), skills),
+            RepoDocs(own(".drover/rules.md"), recipes.flatten(), agents),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
         ));
     }
     crate::clone::fetch(ctx, r, Path::new(local), &["origin", &refspec(int)])?;
-    let at_int = |name: &str| {
-        ok(
-            r,
-            "git",
-            &["-C", local, "show", &format!("origin/{int}:.drover/{name}")],
-        )
-        .ok()
-    };
-    if let Some(v) = (p.role == "verify").then(|| at_int("verify.md")).flatten() {
+    let at_int = |path: &str| ok(r, "git", &["-C", local, "show", &format!("origin/{int}:{path}")]).ok();
+    if let Some(v) = (p.role == "verify").then(|| at_int(".drover/verify.md")).flatten() {
         crate::hosts::write(&p.worktree.join(".verify.md"), &v)?;
     }
+    let agents = repo::agents(&p.worktree, at_int(repo::INSTRUCTIONS)) + &tools;
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
-        return Ok((RepoDocs(own(), None, skills), None));
+        return Ok((RepoDocs(own(".drover/rules.md"), None, agents), None));
     }
     let wt = p.worktree.to_string_lossy();
     let changed = changed_note(r, &wt, int);
@@ -1048,7 +1044,8 @@ fn integration_view(
         (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
         (a, b) => a.or(b),
     };
-    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), note))
+    let rules = at_int(".drover/rules.md").or_else(|| own(".drover/rules.md"));
+    Ok((RepoDocs(rules, None, agents), note))
 }
 
 fn changed_note(r: &dyn Runner, wt: &str, int: &str) -> Option<String> {
@@ -1432,7 +1429,7 @@ fn start(
         let fix = last
             .filter(|e| p.family == "impl" && e.str("verdict") == Some("FAIL"))
             .and_then(|e| e.str("body"));
-        let (rules, int_note) = integration_view(ctx, r, f, &p, (fleet, issue, o.update, &agent.id), &local)?;
+        let (rules, int_note) = integration_view(ctx, r, f, &p, (fleet, issue, o.update), &local)?;
         let decided = events
             .iter()
             .filter(|e| e.is("decision", fleet, issue))
