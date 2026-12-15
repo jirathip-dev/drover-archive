@@ -489,6 +489,8 @@ mod shed_others;
 mod shed_script;
 #[path = "shed_version.rs"]
 mod shed_version;
+#[path = "signal.rs"]
+mod signal;
 #[path = "slo.rs"]
 mod slo;
 #[path = "spawn.rs"]

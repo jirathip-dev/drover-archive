@@ -805,6 +805,8 @@ fn one(
         let (ran, idle) = run.map_or((None, None), |x| (Some(x.why.word()), x.idle));
         let d = json!({"by": by, "started": ctx.now, "ended": end, "at": at, "actions": acts, "kick": KICK.get(), "ran": ran, "idle": idle});
         append(&ctx.state, &Event::new(ctx.now, name, None, "drive-pass", laps.with(d))).ok();
+        let (ms, steps) = laps.ms();
+        crate::records::timing(&ctx.state, &format!("drive-pass {name}"), ms, &steps);
     }
     due::finish(ctx, cfg, r, (name, run), (&acts, missed))?;
     res.map_or(Ok(()), Err)

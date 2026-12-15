@@ -153,6 +153,14 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   thread asks (`answered <id>: <question> → <answer>`) each post one line back into the source. Any orchestrator may
   hand off to any repo; an orchestrator's plain `thread new` refuses `USE_HANDOFF`, so every thread an orchestrator starts is
   logged with its source. The owner's `thread new` (CLI or board) is unchanged.
+- **Signals (#3016):** `drover signal <fleet> --source <s> --key <k> --text <t>` (beacon's `drover` route, a cooee
+  agent) posts one system row into the repo's desk thread (else `all`'s), started if needed, for its orchestrator to
+  triage through the Owner Gate; `--issue` files the issue instead. A repeat of the key posts nothing: it logs
+  `signal` with its `count`, `first_seen` and `last_seen`. The first output line names where it went (`desk t5`,
+  `<fleet>#12`). An unknown fleet exits 1 and logs nothing.
+- **Records (#3016):** every drover binary's panic hook appends one `{"beacon":1,"kind":"panic",…}` line (message,
+  `file:line` as the fingerprint, the backtrace's first 4000 bytes) to `drover.log` beside the event log, and each
+  drive pass appends a `timing` line (`name` `drive-pass <fleet>`, `ms`, `steps`): beacon's local-service contract v1.
 - **Commands:** the lane hook logs each `drover` or `gh` command the orchestrator runs (`thread-cmd`, not `thread
   reply`); the board shows them as closed tool rows.
 

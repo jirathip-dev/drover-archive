@@ -8,6 +8,7 @@ fn main() {
         })
         .ok();
     let ctx = drover::Ctx::from_env();
+    drover::records::install(&ctx.state);
     let code = drover::main_with(
         std::env::args().collect(),
         &ctx,

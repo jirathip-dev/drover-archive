@@ -19,6 +19,7 @@ fn main() {
         .chain(rest)
         .collect();
     let ctx = drover_core::Ctx::from_env();
+    drover_core::records::install(&ctx.state);
     let code = drover_core::main_with(
         args,
         &ctx,

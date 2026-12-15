@@ -37,6 +37,15 @@ impl Laps {
         self.2.push((step, self.1.elapsed()));
         self.1 = crate::clock::instant();
     }
+    pub(super) fn ms(&self) -> (u64, Value) {
+        let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let mut each = BTreeMap::<&str, u64>::new();
+        for (k, t) in &self.2 {
+            let e = each.entry(k).or_default();
+            *e = e.saturating_add(ms(*t));
+        }
+        (ms(self.0.elapsed()), json!(each))
+    }
     pub(super) fn with(&self, mut d: Value) -> Value {
         let r1 = |d: std::time::Duration| (d.as_secs_f64() * 10.0).round() / 10.0;
         let mut each = BTreeMap::<&str, std::time::Duration>::new();

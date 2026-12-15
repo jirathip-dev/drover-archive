@@ -423,6 +423,10 @@ enum Cmd {
     )]
     Job(crate::jobs::Args),
     #[command(
+        about = "#3016: a signal (beacon, a cooee agent) into the repo's desk thread once per --key (a repeat only counts); --issue files it"
+    )]
+    Signal(crate::signal::Args),
+    #[command(
         about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1; #1762: `flaky`/`nightly`, gatekeeper's flaky list and red nightly gates as JSON lines"
     )]
     Integration(crate::integration::Args),
@@ -1844,6 +1848,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Issue(a) => return crate::issue::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
+                Cmd::Signal(a) => return crate::signal::cli(ctx, &cfg, r, out, &a),
                 Cmd::Integration(a) => return crate::integration::cli(ctx, &cfg, r, out, &a),
                 Cmd::Park { fleet, issue, why, by } => {
                     gate::needs_human(ctx, &cfg, r, out, (&fleet, issue), "park", (false, &by, why.as_deref()))?;
