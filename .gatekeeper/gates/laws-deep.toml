@@ -1,0 +1,7 @@
+about = "laws-deep (#2357): every Kani harness in crates/laws at the nightly bounds (16-byte branch names, 8 verdicts, 4 updates, any 160-bit commit id, 3 check stages); nightly"
+fix = "the log's counterexample breaks a law only at the larger bounds: fix laws::merge::grant or laws::issue::admits for it"
+budget_secs = 900
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/laws/**"]
+run = "{tool:kani} kani -p drover-laws --features deep -Z unstable-options --no-memory-safety-checks --no-overflow-checks -Z concrete-playback --concrete-playback=print --cbmc-args --unwindset memcmp.0:17"

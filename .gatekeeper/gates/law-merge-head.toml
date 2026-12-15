@@ -1,0 +1,9 @@
+about = "L2: drover merges a PR only at a head where each check stage's latest verdict is PASS; a head that only merges the integration branch into an earlier head counts that head's verdicts; the one other merge is drover's own revert of a landing, its fast checks green"
+fix = "the log's counterexample is a set of facts that merges without a PASS for each check stage: make laws::merge::grant refuse it"
+budget_secs = 90
+setup = ["rust"]
+paths = ["crates/laws/**"]
+run = "{tool:kani} kani -p drover-laws --exact --harness proofs::merge_head::only_at_a_passed_head -Z unstable-options --no-memory-safety-checks --no-overflow-checks -Z concrete-playback --concrete-playback=print --cbmc-args --unwindset memcmp.0:9"
+
+[law]
+holds = ["crates/laws/src/proofs/merge_head.rs", "crates/laws/src/proofs/mod.rs"]

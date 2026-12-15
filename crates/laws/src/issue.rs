@@ -8,6 +8,7 @@ pub enum Phase {
 
 /// What an event may do to an ended issue: nothing (`Passive`), start it again (`Spawn`), undo its landing (`Unland`), or anything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Class {
     Passive,
     Spawn,

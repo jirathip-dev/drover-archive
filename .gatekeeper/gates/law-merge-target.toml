@@ -1,0 +1,9 @@
+about = "L1: drover never merges a PR into main or master"
+fix = "the log's counterexample is a set of facts that merges into main: make laws::merge::grant refuse it"
+budget_secs = 60
+setup = ["rust"]
+paths = ["crates/laws/**"]
+run = "{tool:kani} kani -p drover-laws --exact --harness proofs::merge_target::never_into_main -Z unstable-options --no-memory-safety-checks --no-overflow-checks -Z concrete-playback --concrete-playback=print --cbmc-args --unwindset memcmp.0:9"
+
+[law]
+holds = ["crates/laws/src/proofs/merge_target.rs", "crates/laws/src/proofs/mod.rs"]

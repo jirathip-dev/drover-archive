@@ -12,3 +12,6 @@ workspace = true
 
 [lib]
 name = "drover_laws"
+
+[features]
+deep = []

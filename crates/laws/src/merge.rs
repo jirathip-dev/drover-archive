@@ -3,14 +3,19 @@ use core::str::FromStr;
 
 /// A commit id, parsed once from 40 hex digits in either case.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sha([u8; 20]);
+#[cfg_attr(all(kani, feature = "deep"), derive(kani::Arbitrary))]
+pub struct Sha {
+    hi: u128,
+    lo: u32,
+}
 
-fn nibble(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
-        _ => None,
+#[cfg(all(kani, not(feature = "deep")))]
+impl kani::Arbitrary for Sha {
+    fn any() -> Self {
+        Sha {
+            hi: 0,
+            lo: kani::any_where(|lo: &u32| *lo < 8),
+        }
     }
 }
 
@@ -18,28 +23,26 @@ impl FromStr for Sha {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, ()> {
-        let (pairs, []) = s.as_bytes().as_chunks::<2>() else {
-            return Err(());
-        };
-        if pairs.len() != 20 {
+        if s.len() != 40 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(());
         }
-        let mut out = [0; 20];
-        for (o, [hi, lo]) in out.iter_mut().zip(pairs) {
-            *o = (nibble(*hi).ok_or(())? << 4) | nibble(*lo).ok_or(())?;
-        }
-        Ok(Sha(out))
+        let (hi, lo) = s.split_at_checked(32).ok_or(())?;
+        Ok(Sha {
+            hi: u128::from_str_radix(hi, 16).map_err(|_| ())?,
+            lo: u32::from_str_radix(lo, 16).map_err(|_| ())?,
+        })
     }
 }
 
 impl fmt::Display for Sha {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+        write!(f, "{:032x}{:08x}", self.hi, self.lo)
     }
 }
 
 /// One verdict: the head it was given at, its check stage's index, and whether it is a PASS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Verdict {
     pub at: Sha,
     pub stage: u8,
@@ -132,34 +135,63 @@ fn reviewed(head: Sha, updates: &[Sha], verdicts: &[Verdict], stages: u8) -> Res
     if verdicts.is_empty() {
         return Err(Refused::NoVerdict);
     }
-    let at_head = verdicts.iter().rev().find(|v| v.at == head);
-    let updates = if at_head.is_some() { &[][..] } else { updates };
-    let latest = at_head.map(|v| v.pass).or_else(|| {
-        (0..stages)
-            .filter_map(|s| nearest(head, updates, verdicts, s).map(|(i, pass)| ((i, s), pass)))
-            .max_by_key(|x| x.0)
-            .map(|x| x.1)
-    });
-    match latest {
-        None => return Err(Refused::StaleVerdict { stage: None }),
-        Some(false) => return Err(Refused::VerdictFail { stage: None }),
-        Some(true) => {}
-    }
-    for stage in 0..stages {
-        match nearest(head, updates, verdicts, stage) {
-            None => return Err(Refused::StaleVerdict { stage: Some(stage) }),
-            Some((_, false)) => return Err(Refused::VerdictFail { stage: Some(stage) }),
-            Some((_, true)) => {}
+    let mut at_head = None;
+    for v in verdicts {
+        if v.at == head {
+            at_head = Some(v.pass);
         }
     }
-    Ok(())
+    let updates = if at_head.is_some() {
+        updates.get(..0).unwrap_or(updates)
+    } else {
+        updates
+    };
+    let mut latest = at_head.map(|pass| (0, pass));
+    let mut first_bad = None;
+    for stage in 0..stages {
+        let near = nearest(head, updates, verdicts, stage);
+        if let (None, Some((i, pass))) = (at_head, near) {
+            if latest.is_none_or(|(best, _)| i >= best) {
+                latest = Some((i, pass));
+            }
+        }
+        if first_bad.is_none() {
+            first_bad = match near {
+                None => Some(Refused::StaleVerdict { stage: Some(stage) }),
+                Some((_, false)) => Some(Refused::VerdictFail { stage: Some(stage) }),
+                Some((_, true)) => None,
+            };
+        }
+    }
+    match latest {
+        None => Err(Refused::StaleVerdict { stage: None }),
+        Some((_, false)) => Err(Refused::VerdictFail { stage: None }),
+        Some((_, true)) => first_bad.map_or(Ok(()), Err),
+    }
+}
+
+fn latest_at(verdicts: &[Verdict], at: Sha, stage: u8) -> Option<bool> {
+    let mut pass = None;
+    for v in verdicts {
+        if v.at == at && v.stage == stage {
+            pass = Some(v.pass);
+        }
+    }
+    pass
 }
 
 fn nearest(head: Sha, updates: &[Sha], verdicts: &[Verdict], stage: u8) -> Option<(usize, bool)> {
-    core::iter::once(&head).chain(updates).enumerate().find_map(|(i, at)| {
-        let v = verdicts.iter().rev().find(|v| v.at == *at && v.stage == stage)?;
-        Some((i, v.pass))
-    })
+    if let Some(pass) = latest_at(verdicts, head, stage) {
+        return Some((0, pass));
+    }
+    let mut i = 0;
+    for at in updates {
+        i += 1;
+        if let Some(pass) = latest_at(verdicts, *at, stage) {
+            return Some((i, pass));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
