@@ -20,6 +20,8 @@ refuses a PR head whose `.drover/tiers.toml` does not load (`DONE_CHECK`).
 The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet> sweep` hourly on a local fleet:
 
 - With no file at the integration head, it does nothing.
+- The promotion guard asks a sweep only when the head has a daily part (#3037): a fleet with `when = "nightly"`
+  gates but no daily part (no file) is guarded by the integration head's check instead, and a refusal names it.
 - When the head moved since the last sweep and `[limits] sweep_hours` (24) passed since the last one was asked, it
   asks for one run of the pipeline `daily` at the head: each daily gate on the whole tree (in a repo with
   `.gatekeeper/run`), then each `[run]` command. Every part runs: a red one does not stop the others.

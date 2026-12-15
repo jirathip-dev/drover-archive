@@ -78,14 +78,38 @@ fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), di
         }
         crate::config::NightlyTarget::Local | crate::config::NightlyTarget::Runners(_) => {}
     }
-    if crate::gatekeeper::has_nightly_at(r, dir, sha) {
-        let at = |l: &[Event]| crate::sweep::standing(l, fleet);
-        return match crate::sweep::guard(ctx, cfg, r, (fleet, sha), &at)? {
-            Ok(()) => Ok(()),
-            Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
-        };
+    if !crate::gatekeeper::has_nightly_at(r, dir, sha) {
+        return Ok(());
     }
-    Ok(())
+    if !crate::sweep::has_daily(r, f, dir, sha) {
+        return head_check(ctx, r, (fleet, f), sha);
+    }
+    let at = |l: &[Event]| crate::sweep::standing(l, fleet);
+    match crate::sweep::guard(ctx, cfg, r, (fleet, sha), &at)? {
+        Ok(()) => Ok(()),
+        Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
+    }
+}
+
+fn head_check(ctx: &Ctx, r: &dyn Runner, (fleet, f): (&str, &Fleet), sha: &str) -> Result<()> {
+    let (state, checks) = crate::land::suite(ctx, r, f, sha);
+    if state == "green" {
+        return Ok(());
+    }
+    let reds: Vec<String> = crate::gh::reds(&checks).into_iter().map(|c| c.name).collect();
+    let what = if reds.is_empty() {
+        format!("is {state}")
+    } else {
+        format!("is red ({})", reds.join(", "))
+    };
+    gate::refused(
+        "PROMOTE_BLOCKED",
+        format!(
+            "{fleet}: {sha:.7} has no daily part in {} to sweep, so the guard reads the check at {} head {sha:.7}, which {what}; promote once it is green",
+            crate::pipelines::tier::FILE,
+            f.integration
+        ),
+    )
 }
 
 /// What `fleet`'s promotion guard refuses now at its integration head, if it does: the text a forced promote bypasses.

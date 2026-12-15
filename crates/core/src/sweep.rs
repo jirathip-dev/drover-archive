@@ -403,6 +403,17 @@ pub fn line(now: u64, events: &[Event], st: &States, fleet: &str) -> Option<Stri
     Some(format!("sweep {:.7} {result} {age} ago{issue}", e.str("sha")?))
 }
 
+pub(crate) fn has_daily(r: &dyn Runner, f: &crate::config::Fleet, home: &Path, head: &str) -> bool {
+    let Ok(Some(tiers)) = tier::load(r, home, head) else {
+        return false;
+    };
+    let cov = (
+        gatekeeper::wrapped_at(r, home, head),
+        gatekeeper::covered_at(r, home, head),
+    );
+    !plan::daily(f, &tiers, cov).parts.is_empty()
+}
+
 /// Fleet `fleet`'s latest sweep verdict: `Ok(())` when green, `Err(why)` when none was read or it was red.
 pub fn standing(events: &[Event], fleet: &str) -> std::result::Result<(), String> {
     let Some(e) = checks(events, fleet).next_back() else {

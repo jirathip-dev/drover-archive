@@ -264,7 +264,10 @@ fn local_nightly_gates_enforce_latest_sweep_checked_green() {
     clear_lane();
     let repo = setup_local_repo(
         "promote-sweep",
-        &[(".gatekeeper/gates/soak.toml", "when = \"nightly\"\nrun = \"true\"\n")],
+        &[
+            (".gatekeeper/gates/soak.toml", "when = \"nightly\"\nrun = \"true\"\n"),
+            (".drover/tiers.toml", "[run]\nsoak = \"true\"\n"),
+        ],
     );
     let conf = local_config(&repo.forge, &repo.work, "", "");
     let c = ctx(&repo.dir, &conf);
@@ -311,6 +314,52 @@ fn local_nightly_gates_enforce_latest_sweep_checked_green() {
     let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
     assert_eq!(code, 0, "green sweep must pass: out={out}");
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+}
+
+fn mark_check(c: &Ctx, sha: &str, state: &str) {
+    assert!(drover::forge::checks::queue(c, "sendmeter", sha).unwrap());
+    let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
+    let q = "UPDATE pipeline_runs SET state = ?1, started_at = 1, finished_at = 2 WHERE sha = ?2";
+    assert!(db.execute(q, rusqlite::params![state, sha]).unwrap() >= 1);
+}
+
+fn no_tiers_repo(name: &str) -> (Repo, Ctx) {
+    let repo = setup_local_repo(
+        name,
+        &[(".gatekeeper/gates/soak.toml", "when = \"nightly\"\nrun = \"true\"\n")],
+    );
+    let conf = local_config(&repo.forge, &repo.work, "", "");
+    let c = ctx(&repo.dir, &conf);
+    (repo, c)
+}
+
+#[test]
+fn nightly_gates_without_tiers_promote_on_a_green_head_check() {
+    let _g = env_lock();
+    clear_lane();
+    let (repo, c) = no_tiers_repo("promote-no-tiers-green");
+    mark_check(&c, &repo.staging_sha, "success");
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "green head check must pass without --force: out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    assert_eq!(events_of(&c, "promoted")[0].val("forced"), false);
+}
+
+#[test]
+fn nightly_gates_without_tiers_refuse_a_red_head_check_naming_it_not_a_sweep() {
+    let _g = env_lock();
+    clear_lane();
+    let (repo, c) = no_tiers_repo("promote-no-tiers-red");
+    mark_check(&c, &repo.staging_sha, "failure");
+
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "red head check must block: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+    assert!(out.contains("is red (gates)"), "out={out}");
+    assert!(!out.contains("sweep`"), "must not point at a sweep: {out}");
+    assert!(!out.contains("no sweep recorded"), "out={out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.main_sha);
 }
 
 #[test]
