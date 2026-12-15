@@ -165,7 +165,7 @@ impl Pipeline {
 
     /// The stage a role's spawn enters: `role` names a stage or a role.
     pub fn stage_of<'a>(&'a self, role: &'a str) -> &'a str {
-        let lesson = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security")
+        let lesson = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security" | "skills")
             .then(|| self.stage.first())
             .flatten();
         self.get(role)

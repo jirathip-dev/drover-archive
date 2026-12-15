@@ -40,6 +40,11 @@ pub fn role_prompt(role: &str) -> &'static str {
             "\n",
             include_str!("../roles/prune.md")
         ),
+        "skills" => concat!(
+            include_str!("../roles/impl.md"),
+            "\n",
+            include_str!("../roles/skills.md")
+        ),
         "security" => include_str!("../roles/security.md"),
         "verify" => include_str!("../roles/verify.md"),
         _ => include_str!("../roles/rev.md"),
@@ -56,7 +61,7 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
 }
 
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
-    let own = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security")
+    let own = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security" | "skills")
         || role == "verify" && f.family(role) == "rev";
     if own {
         role

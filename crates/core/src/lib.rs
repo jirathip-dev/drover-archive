@@ -30,6 +30,7 @@ mod cli;
 pub mod clock;
 pub mod clone;
 pub mod config;
+pub mod curator;
 pub mod cut;
 pub mod db;
 pub mod design;

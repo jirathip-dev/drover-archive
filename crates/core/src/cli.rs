@@ -160,11 +160,11 @@ enum Cmd {
         cmd: crate::policy::Cmd,
     },
     #[command(
-        about = "#2914: the orchestrator's skills, built in and from its skills folder (`skill ls`, `skill read <name>`)"
+        about = "#2914: the orchestrator's skills (`skill ls`, `skill read <name>`); #2915: the skills curator's (`skill due`, `skill propose`)"
     )]
     Skill {
         #[command(subcommand)]
-        cmd: crate::orchestrator::SkillCmd,
+        cmd: crate::curator::Cmd,
     },
     #[command(about = "#1479: a merged issue's open rollout (`rollout dismiss`, owner only)")]
     Rollout {
@@ -1214,7 +1214,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
         Cmd::Help { skill: true, .. } => write!(out, "{}", crate::orchestrator::skill(ctx, cfg().as_ref()))?,
-        Cmd::Skill { cmd } => write!(out, "{}", cmd.run(ctx, cfg().as_ref())?)?,
+        Cmd::Skill { cmd } => return crate::curator::cli(ctx, r, out, cmd),
         Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {

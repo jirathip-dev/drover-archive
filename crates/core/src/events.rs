@@ -427,7 +427,7 @@ pub fn plain(ev: &Event) -> String {
                 .collect();
             format!("{who} queue {} {}", s("op"), n.join(" "))
         }
-        "security-filed" => format!("filed #{} {}", ev.val("target"), s("title")),
+        "security-filed" | "skill-proposed" => format!("filed #{} {}", ev.val("target"), s("title")),
         "needs-human-owner" => format!("{who} needs-human: {} ({})", s("reason"), s("why")),
         "card-sent-to-desk" => format!("{who} card {} sent to desk {}", s("card"), s("thread")),
         "promoted" => {

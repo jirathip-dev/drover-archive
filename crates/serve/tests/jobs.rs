@@ -32,6 +32,8 @@ every = "off"
 every = "off"
 [job.cleanup]
 every = "off"
+[job.skills]
+every = "off"
 "#;
 const CHECK: &str = "sh -c cd \"$0\" && audit-check sendmeter";
 const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/";

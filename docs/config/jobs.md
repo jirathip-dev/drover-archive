@@ -33,6 +33,12 @@ issue removed, retired keys' branches and items with no caller (`roles/prune.md`
 every = "30d"
 ```
 
+`skills` (#2915), every 7d: files `skills: <fleet> week of <date>` when `drover skill due <fleet>` finds work (existing
+agent skills failing `drover skill-check` or the integration branch moved in the week, `AGENTS.md` missing with no
+open proposal, or 2+ review FAILs in the week) and starts a `skills` lane (`roles/skills.md`, on impl's harness unless
+`[fleet.<n>.role.skills]` sets one). Its PR only touches existing skills and `.drover/skill-baseline.toml`; new skills
+and `AGENTS.md` are proposals (`drover skill propose`), filed unqueued for the owner.
+
 `security` (#2164), off by default: files `security scan: <fleet> <date>` and starts a read-only `security` lane
 (`roles/security.md`, on impl's harness unless `[fleet.<n>.role.security]` sets one) to deep-scan the integration head
 starting from `sensitive_paths` ([sensitive-paths.md](sensitive-paths.md)). The lane files each proven finding with

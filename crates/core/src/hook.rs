@@ -101,7 +101,7 @@ impl Rules {
             deny,
             groups: cfg.orchestrator.groups().into_iter().map(String::from).collect(),
             reviewer: family == Some("rev") || matches!(role, "triage" | "security"),
-            builds: !matches!(role, "lesson" | "triage" | "security") && family == Some("impl"),
+            builds: !matches!(role, "lesson" | "triage" | "security" | "skills") && family == Some("impl"),
             hygiene: None,
             local_forge: local.forge,
             local_tracker: local.tracker,
@@ -1236,6 +1236,13 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if !orchestrator && r.first() == Some(&"security") && !security {
         return Some(
             "REFUSED ORCHESTRATOR_ONLY: only a security lane, an orchestrator or the owner runs `drover security` (#2164)"
+                .into(),
+        );
+    }
+    let skills = lane.split(':').nth(2) == Some("skills");
+    if !orchestrator && r.first() == Some(&"skill") && r.get(1) == Some(&"propose") && !skills {
+        return Some(
+            "REFUSED ORCHESTRATOR_ONLY: only a skills lane, an orchestrator or the owner runs `drover skill propose` (#2915)"
                 .into(),
         );
     }

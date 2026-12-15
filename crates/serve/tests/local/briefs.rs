@@ -2,7 +2,7 @@ use crate::common::*;
 use drover::forge::words::Local;
 use std::path::{Path, PathBuf};
 
-const ROLES: [&str; 9] = [
+const ROLES: [&str; 10] = [
     "impl",
     "rev",
     "verify",
@@ -12,6 +12,7 @@ const ROLES: [&str; 9] = [
     "lesson",
     "deps",
     "prune",
+    "skills",
 ];
 
 fn config(d: &Path) -> String {
@@ -80,7 +81,7 @@ fn gh_call(l: &str) -> bool {
 
 #[test]
 fn every_roles_brief_on_a_local_fleet_runs_no_gh() {
-    for kind in ["impl", "rev", "triage", "prune"] {
+    for kind in ["impl", "rev", "triage", "prune", "skills"] {
         let gh = Local::default().words(drover::spawn::role_prompt(kind));
         assert!(gh.lines().any(gh_call), "{kind}: GitHub's wording names no gh call");
     }

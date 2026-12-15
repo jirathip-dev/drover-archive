@@ -333,12 +333,21 @@ fn fit<'a>(
                 .map(|s| s.stage.as_str())
         })
         .unwrap_or_else(|| f.flow().gate());
-    let prose = pass && stage != "verify" && crate::lesson::is_lesson(ctx, st, (fleet, issue)) && {
-        crate::lesson::prose_only(&pr_diff(ctx, r, f, branch, head)?)
+    let reviewed = pass && stage != "verify";
+    let lesson = reviewed && crate::lesson::is_lesson(ctx, st, (fleet, issue));
+    let prose = lesson && crate::lesson::prose_only(&pr_diff(ctx, r, f, branch, head)?);
+    let skills = reviewed && !lesson && crate::curator::is_skills(ctx, st, (fleet, issue));
+    let scope = if skills {
+        crate::curator::scope_finding(&pr_diff(ctx, r, f, branch, head)?)
+    } else {
+        None
     };
     let (pass, body) = if prose {
         writeln!(out, "prose-only lesson PR: recorded as a FAIL")?;
         (false, format!("FAIL\n\n{}\n\n{body}", crate::lesson::PROSE_ONLY))
+    } else if let Some(finding) = scope {
+        writeln!(out, "skills PR outside its scope: recorded as a FAIL")?;
+        (false, format!("FAIL\n\n{finding}\n\n{body}"))
     } else {
         (pass, body)
     };

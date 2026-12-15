@@ -305,6 +305,25 @@
               "button": {
                 "action": "job-run",
                 "confirm": {
+                  "message": "As drover job acme-api skills: its check's verdict is ignored, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run skills now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "skills"
+                }
+              },
+              "id": "job-skills",
+              "subtitle": "every 7d · last never · next 2026-10-31",
+              "title": "skills",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
                   "message": "As drover job acme-api triage: its check's verdict is ignored, at most one open issue still holds.",
                   "ok": "Run now",
                   "title": "Run triage now?"

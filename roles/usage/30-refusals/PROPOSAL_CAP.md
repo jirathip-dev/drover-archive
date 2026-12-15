@@ -1,0 +1,1 @@
+- PROPOSAL_CAP: skill propose (#2915): a `skills` run's second `--kind skill` proposal; each weekly run files at most one new-skill proposal, so fold the gap into it or leave it for next week's run

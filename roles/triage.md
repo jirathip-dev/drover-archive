@@ -46,6 +46,8 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    `drover triage docs <fleet> --findings <file>`: it files the run's **one** `docs:` issue (no finding, no issue).
    The README's top section (what it is, principles, non-goals) is the owner's intent: flag any doc that contradicts
    it, never propose a change to it; drover puts a missing intent section first. Never edit docs yourself.
+   `.agents/skills/` curation and a missing `AGENTS.md` are the weekly `skills` job's (#2915): file no line for them;
+   an oversized or drifted `AGENTS.md` or other doc is still yours to flag.
    Check the code against the README's `## Scope` and `## Non-goals` too: code doing another repo's job (shed's,
    cooee's, …) is one line, `file:line: move to <repo>: the Non-goals line it breaks`.
 9. **Bundle**, only when the fleet sets `auto_bundle = true` (drover refuses it otherwise): 2 to 5 unstarted,

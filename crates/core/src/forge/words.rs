@@ -110,6 +110,7 @@ mod tests {
             include_str!("../../roles/triage.md"),
             include_str!("../../roles/deps.md"),
             include_str!("../../roles/prune.md"),
+            include_str!("../../roles/skills.md"),
             include_str!("../../roles/lesson.md"),
             include_str!("../../roles/usage-head.md"),
             include_str!(concat!(env!("OUT_DIR"), "/usage-tail.md")),

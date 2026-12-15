@@ -1,0 +1,19 @@
+every = "7d"
+check = "{drover} skill due {fleet}"
+title = "skills: {fleet} week of {date}"
+body = """
+This week's skills curation for `{fleet}`, worked by a `skills` lane (#2915; `roles/skills.md`).
+
+Why it is due:
+
+{report}
+
+1. Audit the existing `.agents/skills/` against the code, `drover skill-check` and `drover lesson digest {fleet} --days 7`.
+2. One PR that only fixes proven drift, prunes stale skills and shrinks oversized ones: files under
+   `.agents/skills/<existing skill>/` and `.drover/skill-baseline.toml`, nothing else.
+3. A new skill or a missing `AGENTS.md` is propose-only: `drover skill propose {fleet} --kind skill|agents-md ...`.
+
+No existing-skill edit to make: `drover done --no-change "<summary>" {fleet} <this issue>`; drover closes this issue
+with it and each filed proposal."""
+role = "skills"
+empty = "no skill drift or proposals"

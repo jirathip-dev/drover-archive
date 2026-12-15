@@ -495,6 +495,8 @@ mod shed_version;
 mod signal;
 #[path = "skill_check.rs"]
 mod skill_check;
+#[path = "skills_job.rs"]
+mod skills_job;
 #[path = "slo.rs"]
 mod slo;
 #[path = "spawn.rs"]
