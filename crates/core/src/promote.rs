@@ -81,6 +81,16 @@ fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), di
     Ok(())
 }
 
+/// What `fleet`'s promotion guard refuses now at its integration head, if it does: the text a forced promote bypasses.
+pub fn blocked(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Option<String> {
+    let f = cfg.fleet(fleet).ok()?;
+    let (dir, prefix, _) = promote_dir(ctx, r, fleet, f).ok()?;
+    let (sha, _) = resolve(r, (fleet, f), &dir, prefix, None).ok()?;
+    let e = guard(ctx, cfg, r, (fleet, f), &dir, sha.as_str()).err()?;
+    let no = e.downcast_ref::<gate::Refusal>()?;
+    Some(format!("{}: {}", no.code, no.msg))
+}
+
 /// Options for advancing `main` to a target integration commit through promotion guards.
 #[derive(Clone, Copy)]
 pub struct PromoteOpts<'a> {
@@ -268,7 +278,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Arg
         PromoteOpts {
             sha: None,
             force_reason,
-            by: "owner",
+            by: &crate::card::by(),
         },
     )?;
     if res.already_at_sha {

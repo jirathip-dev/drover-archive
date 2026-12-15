@@ -139,9 +139,18 @@ pub fn page(ctx: &Ctx, lanes: &[Lane], msg: &str) -> String {
         let s = |k: &str| c.str(k).unwrap_or_default();
         let (id, sha) = (s("id"), &s("sha")[..12.min(s("sha").len())]);
         let (why, blast) = (esc(s("why")), esc(s("blast")));
+        let o = |k: &str| c.val("override").get(k).and_then(serde_json::Value::as_str);
+        let over = o("reason").map_or(String::new(), |r| {
+            let g = o("guard").unwrap_or("none recorded");
+            format!(
+                "<b style=color:#c00>OVERRIDE</b> reason: {}<br>guard bypassed: {}<br>",
+                esc(r),
+                esc(g)
+            )
+        });
         write!(
             b,
-            "<p>{} {}<pre>{}</pre>why: {why}<br>touches: {blast}<br><small>sha {sha} · in {}</small><br>{}{}</p>",
+            "<p>{} {}<pre>{}</pre>{over}why: {why}<br>touches: {blast}<br><small>sha {sha} · in {}</small><br>{}{}</p>",
             esc(&c.fleet),
             esc(id),
             esc(s("cmd")),

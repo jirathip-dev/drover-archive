@@ -145,6 +145,13 @@ pub(super) fn text(id: impl Into<String>, markdown: impl Into<String>) -> k::Blo
     k::Text::new().id(id).markdown(markdown).block()
 }
 
+pub(super) fn overridden(id: &str, reason: Option<&str>, guard: Option<&str>) -> Option<(Label, k::Block)> {
+    let why = reason?;
+    let guard = guard.unwrap_or("none recorded");
+    let note = format!("**OVERRIDE** reason: {why}  \nguard bypassed: {guard}");
+    Some((label("OVERRIDE", Tone::Bad), text(format!("{id}-override"), note)))
+}
+
 fn kids(v: &Value) -> &[Value] {
     v.as_array()
         .or_else(|| v.get("blocks").or_else(|| v.get("rows")).and_then(Value::as_array))

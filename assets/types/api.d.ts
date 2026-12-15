@@ -302,9 +302,9 @@ export type RepoThread = { id: string, title: string, last: LastLine, unread: bo
 export type LastLine = { line: string, ts: number, };
 
 /**
- * A run card as its thread shows it: what it runs, why, what it touches, where, its sha; open until `exp`, then `state` (`open`, `running`, `approved`, `denied`, `expired`) with `by`, the exit `code` and the output `tail`.
+ * A run card as its thread shows it: what it runs, why, what it touches, where, its sha; open until `exp`, then `state` (`open`, `running`, `approved`, `denied`, `expired`) with `by`, the exit `code` and the output `tail`; an owner override's `reason` and the `guard` text it bypasses.
  */
-export type RunCard = { id: string, cmd: string, why: string, blast: string, host: string, dir: string, sha: string, exp: number, state: string, by?: string | null, code?: number | null, tail: string, };
+export type RunCard = { id: string, cmd: string, why: string, blast: string, host: string, dir: string, sha: string, exp: number, state: string, by?: string | null, code?: number | null, tail: string, reason?: string | null, guard?: string | null, };
 
 /**
  * One open issue of the Queue tab's backlog (`data-bl`, by number), as `gh::backlog` reads it.

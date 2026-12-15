@@ -124,11 +124,11 @@ fn caller_lane() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn actor_name() -> &'static str {
+fn actor_name() -> String {
     match caller_lane() {
-        None => "owner",
-        Some(lane) if lane.split(':').nth(2).is_some_and(crate::orchestrator::is_role) => "orchestrator",
-        Some(_) => "lane",
+        None => crate::card::by(),
+        Some(lane) if lane.split(':').nth(2).is_some_and(crate::orchestrator::is_role) => "orchestrator".into(),
+        Some(_) => "lane".into(),
     }
 }
 
@@ -641,7 +641,7 @@ fn skip_bump(
     let mut at = rel.clone();
     at.merge_sha = Some(staging_sha.to_string());
     at.phase = Phase::Promote;
-    promote::advance_from(ctx, cfg, r, out, fleet, &at, None, actor_name(), true)?;
+    promote::advance_from(ctx, cfg, r, out, fleet, &at, None, &actor_name(), true)?;
     close_released(ctx, cfg, r, (fleet, f, rel))
 }
 
@@ -948,7 +948,7 @@ fn resume(
     let Some(rel) = state::active(&events, fleet) else {
         return gate::refused("BAD_VALUE", format!("{fleet} has no active release to resume"));
     };
-    let by = actor_name();
+    let by = &actor_name();
     match &rel.phase {
         Phase::Failed {
             step: FailStep::BumpPr, ..
@@ -1389,7 +1389,7 @@ fn abort(
     f.tracker(ctx, r)
         .close(rel.issue, Some("not planned"), Some(&format!("Release aborted: {why}")))
         .ok();
-    record_abort(ctx, cfg, fleet, &rel, (&why, by))?;
+    record_abort(ctx, cfg, fleet, &rel, (&why, &by))?;
     crate::gh::forget_pr(ctx, fleet, rel.issue);
     writeln!(
         out,

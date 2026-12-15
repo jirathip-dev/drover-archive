@@ -220,8 +220,8 @@ Two chores drover raises itself, as an owner card (an alert on the repo's cards,
 - **Lessons:** the fleet's second review FAIL since its last lessons nudge or lesson issue: `drover job <fleet> lesson`.
 - **Promotion:** every `[limits] promote_after_merges` (default 10, `0` off) merges into the integration branch since
   the last promotion nudge or `promoted` event: `drover promote <fleet>` on `forge = "local"` fleets (guarded by green
-  promotion pipeline, cloud nightly or local nightly sweep; `--force --reason <text>` is owner-only and forbidden on run
-  cards), or the `gh pr create` that opens the integration→main PR on GitHub fleets.
+  promotion pipeline, cloud nightly or local nightly sweep; `--force --reason <text>` is owner-only: an owner override card,
+  below), or the `gh pr create` that opens the integration→main PR on GitHub fleets.
 
 ## Capability groups and run cards (#538)
 
@@ -239,6 +239,13 @@ Two chores drover raises itself, as an owner card (an alert on the repo's cards,
   min of the post (`EXPIRED`). drover runs it with `sh` in the folder under the timeout, then posts `run r1
   approved by owner, ran in <dir>: exit <code>` and the output's last 20 lines (secrets masked) to the thread.
   Events: `run-card`, `run-settled` (`by: owner`, id, sha, approved), `run-done` (code, tail).
+- **Owner override cards (#3093):** the one `--force` a card may carry is `drover promote <fleet> --force --reason <why>`
+  or `drover release <fleet> resume --force --reason <why>`, in plain words (no `$`, backquote, redirect or second
+  command); a missing or blank `--reason` is `BAD_VALUE`. The card carries `override` (the reason and the guard text it
+  bypasses: the promote guard's `PROMOTE_BLOCKED` now, or the halted release's `PROMOTE_BLOCKED` / `PROMOTE_GUARD`),
+  and the board, the thread and the lifeboat show it under a red OVERRIDE label. The run logs `override` with
+  `by: owner (card <id>)`. Any other drover `--force` on a card is `CARD_FORBIDDEN`, and an orchestrator running
+  either command itself is still refused.
 - **Send to desk:** `drover card send <id> [--note <text>]` (or the **[send to desk]** button on any owner card)
   posts the card's full text and images — including a run card's `cmd`, `blast` and `dir` — to its repo's desk thread
   (starting one on first use) as an owner message and wakes the desk orchestrator; logs `card-sent-to-desk` and

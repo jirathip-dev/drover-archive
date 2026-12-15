@@ -470,7 +470,7 @@ pub struct Msg {
     pub run: Option<RunCard>,
 }
 
-/// A run card as its thread shows it: what it runs, why, what it touches, where, its sha; open until `exp`, then `state` (`open`, `running`, `approved`, `denied`, `expired`) with `by`, the exit `code` and the output `tail`.
+/// A run card as its thread shows it: what it runs, why, what it touches, where, its sha; open until `exp`, then `state` (`open`, `running`, `approved`, `denied`, `expired`) with `by`, the exit `code` and the output `tail`; an owner override's `reason` and the `guard` text it bypasses.
 pub struct RunCard {
     pub id: String,
     pub cmd: String,
@@ -484,6 +484,8 @@ pub struct RunCard {
     pub by: Option<String>,
     pub code: Option<i64>,
     pub tail: String,
+    pub reason: Option<String>,
+    pub guard: Option<String>,
 }
 
 

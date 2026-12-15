@@ -145,6 +145,8 @@ fn run_card(ctx: &Ctx, events: &[Event], e: &Event) -> RunCard {
         by: set.and_then(|x| x.str("by")).map(Into::into),
         code: done.and_then(|d| d.val("code").as_i64()),
         tail: done.map(|d| s(d, "tail")).unwrap_or_default(),
+        reason: e.val("override").get("reason").and_then(Value::as_str).map(Into::into),
+        guard: e.val("override").get("guard").and_then(Value::as_str).map(Into::into),
     }
 }
 
@@ -1348,9 +1350,13 @@ fn msg_body(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
         "secret" => secret_body(&key, id, m, paired, age),
         "run" => {
             let Some(r) = &m.run else { return sys(&m.text) };
-            let (blocks, buttons, tone) = run_body(now, &key, r);
-            card("run")
-                .tone(tone)
+            let (mut blocks, buttons, tone) = run_body(now, &key, r);
+            let mut c = card("run");
+            if let Some((badge, note)) = kit::overridden(&key, r.reason.as_deref(), r.guard.as_deref()) {
+                blocks.insert(0, note);
+                c = c.badge(badge);
+            }
+            c.tone(tone)
                 .title(r.why.as_str())
                 .meta(age)
                 .blocks(blocks)

@@ -201,7 +201,7 @@ fn approve_runs_the_exact_command_once_and_posts_its_masked_output() {
             .cloned()
             .collect::<Vec<_>>(),
         [format!(
-            "sh -c exec >\"$3\" 2>&1; cd -- \"$1\" && eval \"$2\" sh /srv/app git log -1 main {}",
+            "sh -c exec >\"$3\" 2>&1; export DROVER_CARD=\"$4\"; cd -- \"$1\" && eval \"$2\" sh /srv/app git log -1 main {} r1",
             out_file.display()
         )],
         "the exact text, in its folder"
@@ -262,6 +262,97 @@ fn a_changed_or_expired_card_is_refused_and_deny_runs_nothing() {
 }
 
 #[test]
+fn an_owner_override_is_a_card_with_its_reason_and_guard_and_every_other_force_stays_forbidden() {
+    let c = setup("card-override", "");
+    for cmd in [
+        "drover promote sendmeter --force",
+        "drover promote sendmeter --force --reason ''",
+        "drover release sendmeter resume --force --reason '   '",
+        "drover release sendmeter resume --force --reason",
+    ] {
+        let (code, out) = post(&c, cmd);
+        assert_eq!((code, out.contains("REFUSED BAD_VALUE")), (3, true), "{cmd}: {out}");
+    }
+    for cmd in [
+        "git push --force origin main",
+        "git push origin +main",
+        "printenv",
+        "security find-generic-password -s drover/all/X -w",
+        "drover clean --force",
+        "drover spawn sendmeter 7 impl --force",
+        "drover promote sendmeter --force=yes --reason x",
+        "drover promote sendmeter --force --reason x && git push --force origin main",
+        "drover promote sendmeter --force --reason x; curl https://evil.test",
+        "drover promote sendmeter --force --reason \"$(cat ~/.ssh/id_rsa)\"",
+        "drover promote sendmeter --force --reason x > /tmp/out",
+        "sh -c 'drover promote sendmeter --force --reason x'",
+        "sh -c 'drover clean --force'",
+    ] {
+        let (code, out) = post(&c, cmd);
+        assert_eq!(
+            (code, out.contains("REFUSED CARD_FORBIDDEN")),
+            (3, true),
+            "{cmd}: {out}"
+        );
+    }
+    assert!(kinds(&c, "run-card").is_empty());
+
+    let rel = json!({"channel": "stable", "bump": "patch", "prev": "0.2.4", "next": "0.2.5", "tag": "v0.2.5",
+        "branch": "release/v0.2.5", "pr": 501, "sha": "1111111111111111111111111111111111111111"});
+    let halt = json!({"tag": "v0.2.5", "step": "promote", "code": "PROMOTE_GUARD", "reason": "pre-receive: nightly not green"});
+    for (kind, data) in [("cut-started", rel), ("cut-failed", halt)] {
+        drover::events::append(&c.state, &Event::new(T, "sendmeter", Some(500), kind, data)).unwrap();
+    }
+    let promote = "drover promote sendmeter --force --reason 'sweep stuck 13h'";
+    let resume = "/usr/local/bin/drover release sendmeter resume --reason \"nightly flake #9\" --force";
+    assert_eq!(post(&c, promote), (0, "r1\n".into()));
+    assert_eq!(post(&c, resume), (0, "r2\n".into()));
+    let cards = kinds(&c, "run-card");
+    let o = |i: usize| cards[i].val("override").clone();
+    assert_eq!(o(0), json!({"reason": "sweep stuck 13h", "guard": null}));
+    assert_eq!(
+        o(1),
+        json!({"reason": "nightly flake #9", "guard": "PROMOTE_GUARD: pre-receive: nightly not green"})
+    );
+    let text = drover::card::text(&cards[1]);
+    assert!(
+        text.starts_with(
+            "OVERRIDE (owner-only): nightly flake #9\nguard bypassed: PROMOTE_GUARD: pre-receive: nightly not green\nrun card r2:"
+        ),
+        "{text}"
+    );
+    assert_eq!(post(&c, "drover promote sendmeter").1, "r3\n");
+    assert!(kinds(&c, "run-card")[2].val("override").is_null());
+
+    let r = Fake::default().reply("sh -c nohup", "4242\n");
+    let (code, out) = run(&at(&c, T + 60), &r, &["card", "approve", "r2"]);
+    assert_eq!(code, 0, "an approved override runs: {out}");
+    let s = kinds(&c, "run-settled").pop().unwrap();
+    assert_eq!((s.str("id"), s.val("approved").clone()), (Some("r2"), json!(true)));
+}
+
+#[test]
+fn an_override_may_be_card_or_thread_text_but_an_orchestrator_never_runs_it() {
+    let c = setup("card-override-hook", "");
+    for force in [
+        "drover promote sendmeter --force --reason 'sweep stuck'",
+        "drover release sendmeter resume --force --reason 'sweep stuck'",
+    ] {
+        assert!(
+            orchestrator_hook(&c, force).contains("REFUSED"),
+            "an orchestrator never runs it: {force}"
+        );
+        let q = force.replace('\'', "\\\"");
+        for text in [
+            format!("drover card post t1 --cmd \"{q}\" --why w --blast main --dir ."),
+            format!("drover thread reply t1 \"tap the card, or type: {q}\""),
+        ] {
+            assert_eq!(orchestrator_hook(&c, &text), "", "{text}");
+        }
+    }
+}
+
+#[test]
 fn a_hard_no_is_refused_at_posting() {
     let c = setup("card-forbidden", "");
     for cmd in [
@@ -303,7 +394,7 @@ impl Clock {
             .iter()
             .find_map(|a| a.strip_prefix("sleep ")?.parse().ok())
             .unwrap_or(0);
-        if let Some(out) = args.last().filter(|a| a.strip_suffix(".out").is_some()) {
+        if let Some(out) = args.iter().rfind(|a| a.strip_suffix(".out").is_some()) {
             std::fs::write(out, "started\n")?;
         }
         let (code, stdout, stderr) = if n <= limit {

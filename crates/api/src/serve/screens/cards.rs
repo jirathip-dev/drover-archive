@@ -1,6 +1,6 @@
 use super::area::{Answer, Area, Built, Call, Req};
 use super::parts::{ask_choice, ask_outcome, card_of, cut, iso, link, option, recommended, rows_list, state, LINE, Q};
-use crate::serve::kit::{confirm, fields, plain, sheet, text, titled, typed, Kind};
+use crate::serve::kit::{confirm, fields, overridden, plain, sheet, text, titled, typed, Kind};
 use crate::serve::{working, Config, Ctx, Event, NeedAsk, NeedIssue, Result, Server};
 use anyhow::Context;
 use blocks as k;
@@ -395,12 +395,15 @@ fn run_cards(now: u64, ev: &[Event]) -> Vec<k::Block> {
             .dir(s("dir"))
             .touches(s("blast"))
             .until(iso(e.ts + crate::card::TTL));
-        k::Card::new()
-            .id(format!("run-{}", s("id")))
-            .kind(k::CardKind::Run)
-            .title(s("why"))
-            .blocks(vec![run.block()])
-            .block()
+        let o = |k: &str| e.val("override").get(k).and_then(Value::as_str);
+        let id = format!("run-{}", s("id"));
+        let mut c = k::Card::new().id(id.as_str()).kind(k::CardKind::Run).title(s("why"));
+        let mut blocks = vec![run.block()];
+        if let Some((badge, note)) = overridden(&id, o("reason"), o("guard")) {
+            blocks.insert(0, note);
+            c = c.badge(badge);
+        }
+        c.blocks(blocks).block()
     })
     .collect()
 }

@@ -344,6 +344,79 @@ fn non_fast_forward_main_is_refused_even_with_force() {
     assert!(events_of(&c, "override").is_empty());
 }
 
+struct CardShell<'a>(Fake, &'a Ctx);
+
+impl drover::runner::Runner for CardShell<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.0.run(prog, args)
+    }
+    fn run_for(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: std::time::Duration,
+    ) -> anyhow::Result<drover::runner::Out> {
+        if prog != "sh" {
+            return self.0.run(prog, args);
+        }
+        let mut a = vec![
+            format!("FLEET_CONFIG={}", self.1.config.display()),
+            format!("FLEET_STATE={}", self.1.state.display()),
+            "sh".into(),
+        ];
+        a.extend(args.iter().cloned());
+        drover::runner::Runner::run_for(&Real, "env", &a, input, limit)
+    }
+}
+
+#[test]
+fn an_approved_override_card_force_promotes_and_logs_the_override_as_the_owner_by_card() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo(
+        "promote-card",
+        &[(".drover/pipelines/promotion.toml", "on = \"manual\"\n")],
+    );
+    let orch = "[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n";
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", orch));
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Ops"]).1,
+        "t1\n"
+    );
+
+    let cmd = format!("{} promote sendmeter --force --reason 'sweep stuck 13h'", drover_bin());
+    let dir = repo.dir.to_string_lossy().into_owned();
+    let post = [
+        "card", "post", "t1", "--cmd", &cmd, "--why", "w", "--blast", "main", "--dir", &dir,
+    ];
+    assert_eq!(run(&c, &Real, &post), (0, "r1\n".into()));
+    let card = events_of(&c, "run-card").pop().unwrap();
+    let guard = format!(
+        "PROMOTE_BLOCKED: sendmeter: no green `promotion` pipeline run at staging head {:.7}",
+        repo.staging_sha
+    );
+    assert_eq!(card.val("override")["guard"], json!(guard));
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.main_sha);
+
+    let detach = Fake::default().reply("sh -c nohup", "4242\n");
+    assert_eq!(run(&c, &detach, &["card", "approve", "r1"]).0, 0);
+    let (code, out) = run(&c, &CardShell(Fake::default(), &c), &["card", "run", "r1"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(events_of(&c, "run-done").pop().unwrap().val("code"), 0, "{out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+    let o = events_of(&c, "override");
+    assert_eq!(o.len(), 1);
+    assert_eq!(
+        (o[0].str("by"), o[0].str("reason"), o[0].str("code")),
+        (
+            Some("owner (card r1)"),
+            Some("sweep stuck 13h"),
+            Some("PROMOTE_BLOCKED")
+        )
+    );
+}
+
 #[test]
 fn force_override_passes_push_option_to_pre_receive_hook_and_logs_override_and_promoted() {
     let _g = env_lock();

@@ -1438,3 +1438,53 @@ fn the_queue_with_an_epic_draws_with_the_fixtures_block_keys_only() {
     like(&opened, "queue", false);
     assert_eq!(find(&opened, "ep-sendmeter-17")["indent"], 1);
 }
+
+#[test]
+fn an_owner_override_card_shows_a_red_override_label_and_its_reason_on_the_board_and_the_thread() {
+    let c = ctx(
+        &tmpdir("screens-override"),
+        &format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n"),
+    );
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Ops"]).1,
+        "t1\n"
+    );
+    let force = [
+        "drover",
+        "release sendmeter resume",
+        "--force",
+        "--reason 'sweep stuck 13h'",
+    ]
+    .join(" ");
+    let post = [
+        "card", "post", "t1", "--cmd", &force, "--why", "w", "--blast", "main", "--dir", "/srv",
+    ];
+    assert_eq!(run(&c, &Fake::default(), &post), (0, "r1\n".into()));
+    let r = OnShed::new(Fake::default());
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    for path in ["/screens/cards", "/screens/threads/t1"] {
+        let (status, v) = req(&s, T + 60, "GET", path, "", &ck);
+        assert_eq!(status, 200, "{path}: {v}");
+        let mut cards = vec![];
+        overridden(&v, &mut cards);
+        assert_eq!(cards.len(), 1, "{path}: {v}");
+        assert_eq!(cards[0]["badge"]["tone"], "bad", "{path}");
+        let note = cards[0].to_string();
+        assert!(
+            note.contains("**OVERRIDE** reason: sweep stuck 13h  \\nguard bypassed: none recorded"),
+            "{path}: {note}"
+        );
+    }
+}
+
+fn overridden<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+    if v.get("type") == Some(&json!("card")) && v["badge"]["text"] == "OVERRIDE" {
+        out.push(v);
+    }
+    match v {
+        Value::Object(m) => m.values().for_each(|x| overridden(x, out)),
+        Value::Array(a) => a.iter().for_each(|x| overridden(x, out)),
+        _ => {}
+    }
+}

@@ -341,7 +341,7 @@ fn parts(
             return Ok(end);
         }
         if s.spec.approve && !s.approved {
-            return ask(ctx, cfg, out, run, s, (host, me));
+            return ask(ctx, (cfg, r), out, run, s, (host, me));
         }
         let Some(name) = super::host_for(ctx, cfg, &s.spec.needs) else {
             match no_host(ctx, out, run, s)? {
@@ -837,7 +837,14 @@ fn untrusted(r: &dyn Runner, f: &Fleet, home: &Path, run: &Run) -> Option<String
     ))
 }
 
-fn ask(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, s: &StepRun, (host, me): (&str, u32)) -> Result<End> {
+fn ask(
+    ctx: &Ctx,
+    (cfg, r): (&Config, &dyn Runner),
+    out: &mut dyn Write,
+    run: &Run,
+    s: &StepRun,
+    (host, me): (&str, u32),
+) -> Result<End> {
     if let Some(w) = crate::card::forbidden(&s.spec.run) {
         let why = format!("CARD_FORBIDDEN: step {}'s command {w}; no run card may", s.name);
         write_log(s, &format!("# drover {}: error ({why})\n", what(run, &s.name)))?;
@@ -867,7 +874,7 @@ fn ask(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, s: &StepRun, (ho
         dir: &dir,
         timeout: 300,
     };
-    let card = crate::card::post(ctx, cfg, &thread, &c)?;
+    let card = crate::card::post(ctx, cfg, r, &thread, &c)?;
     if !runs::wait(ctx, run, (host, me), s.idx, &card)? {
         return Ok(End::Stopped(s.idx, "error", "its run was replaced".into()));
     }
