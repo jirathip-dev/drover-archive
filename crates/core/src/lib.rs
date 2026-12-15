@@ -994,7 +994,9 @@ pub(crate) fn answer_with(
     }
     let Some(agent) = deliver(ctx, cfg, r, ask, &msg, true)? else {
         let merged = events::closed(&events, ask) == Some("closed: merged");
-        let open = ask.issue.filter(|_| !merged);
+        let open = ask
+            .issue
+            .filter(|n| !merged && !crate::cut::state::is_bump_issue(&events, fleet, *n));
         if let Some(n) = open {
             let st = events::fold(&events).remove(&(fleet.to_string(), n));
             let role = st

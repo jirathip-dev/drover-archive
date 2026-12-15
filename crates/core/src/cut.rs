@@ -1409,11 +1409,19 @@ fn wait_loop(
 ) -> Result<i32> {
     let limit = timeout.unwrap_or(cfg.limits.release_wait_secs);
     let started = crate::clock::now();
+    let mut said = None;
     loop {
         let events = working(&ctx.state)?;
         let Some(rel) = state::fold(&events, fleet) else {
             return Ok(1);
         };
+        let on = (rel.phase == Phase::BumpPr)
+            .then(|| review_wait(ctx, (cfg, r), &events, (fleet, &rel)))
+            .flatten();
+        if on.is_some() && on != said {
+            writeln!(out, "{}", on.as_deref().unwrap_or_default())?;
+            said = on;
+        }
         match rel.phase {
             Phase::Done { sha } => {
                 writeln!(out, "released {fleet} {} @ {:.7}", rel.tag, sha)?;
@@ -1445,6 +1453,26 @@ fn wait_loop(
         }
         r.sleep(cfg.limits.poll_millis.max(1000) / 1000);
     }
+}
+
+fn review_wait(
+    ctx: &Ctx,
+    (cfg, r): (&Config, &dyn Runner),
+    events: &[Event],
+    (fleet, rel): (&str, &Release),
+) -> Option<String> {
+    let f = cfg.fleet.get(fleet)?;
+    let pr = crate::gh::pr(ctx, r, f, (fleet, rel.issue), &rel.branch, crate::clock::now()).ok()?;
+    let head = pr.at("headRefOid").as_str().filter(|h| !h.is_empty())?;
+    let checks = crate::gh::required(pr.at("statusCheckRollup"), f.checks(&pr));
+    let reviewed = (events.iter()).any(|e| e.is("verdict", fleet, rel.issue) && e.str("sha") == Some(head));
+    let on = crate::promise::On::Review.line("rev", false);
+    (crate::gh::ci(&checks) == "green" && !reviewed).then(|| {
+        format!(
+            "release {fleet} {} {on} at {head:.7}: CI green, no verdict at the head yet",
+            rel.tag
+        )
+    })
 }
 
 fn parse_pr_num(url: &str) -> Result<u64> {

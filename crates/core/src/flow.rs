@@ -89,21 +89,27 @@ pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::wa
         let Some(step) = seen.board().step(&w.fleet, w.issue) else {
             continue;
         };
-        let today = said_head(&seen, step, w);
-        let due = step.now.due().filter(|_| step.now.hold().is_none());
         let s = st.get(&(w.fleet.clone(), w.issue));
+        let today = said_head(&seen, s, step, w);
+        let due = step.now.due().filter(|_| step.now.hold().is_none());
         said_refusals(&seen, s, step, w, due);
         said_tail(seen.events(), s, step, w, (due, &today));
     }
     Ok(())
 }
 
-fn said_head(seen: &facts::Seen<'_>, step: &Step, w: &mut crate::waiting::Waiting) -> String {
+fn said_head(
+    seen: &facts::Seen<'_>,
+    s: Option<&crate::events::IssueState>,
+    step: &Step,
+    w: &mut crate::waiting::Waiting,
+) -> String {
     if step.who() != w.who || step.now.due().is_none() && w.who != "owner" && !step.backoff() {
         w.next_cmd = None;
     }
     if w.next_cmd.is_none() && step.who() == "drive" {
-        w.next_cmd = Some(crate::promise::Say::Pass(String::new()).line());
+        let pass = || crate::promise::Say::Pass(String::new()).line();
+        w.next_cmd = Some(check_spawn(seen, s, step).unwrap_or_else(pass));
     }
     let today = std::mem::take(&mut w.what);
     (w.who, w.what) = (step.who(), step.said());
@@ -114,6 +120,17 @@ fn said_head(seen: &facts::Seen<'_>, step: &Step, w: &mut crate::waiting::Waitin
         }
     }
     today
+}
+
+fn check_spawn(seen: &facts::Seen<'_>, s: Option<&crate::events::IssueState>, step: &Step) -> Option<String> {
+    let tail = match step.now.due()? {
+        table::Action::SpawnCheck => "",
+        table::Action::RespawnCheck => " --supersede",
+        _ => return None,
+    };
+    let s = s?;
+    let role = seen.episode(s).roles.1;
+    Some(format!("drover spawn {} {} {role}{tail}", s.fleet, s.issue))
 }
 
 fn said_refusals(

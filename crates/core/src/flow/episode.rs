@@ -142,7 +142,7 @@ fn by_orchestrator(e: &Event) -> bool {
 
 fn begins_at(mine: &[&Event], head: Option<&str>) -> usize {
     let begins = |(i, e): (usize, &&Event)| match e.kind.as_str() {
-        "spawn" | "round-extended" | "unparked" => Some(i),
+        "spawn" | "round-extended" | "unparked" | "cut-resumed" => Some(i),
         "decision" | "row-retry" => (!by_orchestrator(e)).then_some(i),
         _ => head_of(e).filter(|h| Some(*h) != head).map(|_| i + 1),
     };

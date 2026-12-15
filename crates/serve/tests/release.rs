@@ -1224,6 +1224,107 @@ fn a_failed_git_step_names_gits_stdout() {
     assert!(err.contains("nothing to commit"), "{err}");
 }
 
+fn desk(c: &Ctx) -> FakeShed {
+    let sh = FakeShed::attached(c);
+    let (code, out) = run(c, &Real, &["thread", "new", "sendmeter", "desk"]);
+    assert_eq!(code, 0, "thread out={out}");
+    let orch = json!({"fleet": "sendmeter", "role": "orchestrator", "thread": "t1"});
+    sh.add("orchestrator-t1", orch);
+    let st = json!({"thread": "t1", "agent": "orchestrator-t1", "pane": "orchestrator-t1", "runtime": "shed-acp"});
+    let e = Event::new(c.now, "sendmeter", None, "orchestrator-start", st);
+    drover::events::append(&c.state, &e).unwrap();
+    sh
+}
+
+fn drive_at(c: &mut Ctx, secs: u64) -> String {
+    c.now += secs;
+    let (code, out) = run(c, &Real, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "drive out={out}");
+    out
+}
+
+fn halted_answered_fixed_resumed(name: &str) -> (Repo, Ctx, FakeShed, u64, String) {
+    let repo = solo_repo(name);
+    let conf = local_config(&repo.forge, &repo.work, "ci_flaky_retries = 0\n", "");
+    let mut c = ctx(&repo.dir, &conf);
+    let sh = desk(&c);
+    let (issue, head) = start_patch(&c, &repo.forge);
+    mark_ci(&c, &head, "failure");
+    drive_at(&mut c, 0);
+    assert_eq!(state_of(&c, issue), "needs-human");
+    drive_at(&mut c, 0);
+    drive_at(&mut c, 11 * 60);
+    let asks = events_of(&c, "needs-decision");
+    let id = asks
+        .last()
+        .and_then(|e| e.str("id"))
+        .expect("the halt's ask")
+        .to_string();
+    set_env("DROVER_LANE", "sendmeter:-:orchestrator");
+    set_env("DROVER_THREAD", "t1");
+    let (code, out) = run(
+        &c,
+        &Real,
+        &["answer", "sendmeter", &id, "retry", "--gate", "routine retry"],
+    );
+    clear_lane();
+    std::env::remove_var("DROVER_THREAD");
+    assert_eq!(code, 0, "answer out={out}");
+    drive_at(&mut c, 60);
+
+    g(&repo.work, &["fetch", "-q", "origin", "release/v0.2.5"]);
+    g(&repo.work, &["checkout", "-q", "-B", "release/v0.2.5", "FETCH_HEAD"]);
+    commit_push(
+        &repo.work,
+        "release/v0.2.5",
+        ("fix.txt", "fix\n"),
+        "fix the red bump CI",
+    );
+    let fixed = g(&repo.forge, &["rev-parse", "refs/heads/release/v0.2.5"]);
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "resume"]);
+    assert_eq!(code, 0, "resume out={out}");
+    drive_at(&mut c, 60);
+    mark_ci(&c, &fixed, "success");
+    c.now += 300;
+    (repo, c, sh, issue, fixed)
+}
+
+#[test]
+fn a_bump_resumed_after_red_ci_and_an_answered_halt_gets_its_rev_lane_once_green() {
+    let _g = env_lock();
+    clear_lane();
+    let (_repo, mut c, _sh, issue, _) = halted_answered_fixed_resumed("rel-red-fix-resume");
+
+    let (code, out) = run(&c, &Real, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "waiting out={out}");
+    let row = out
+        .lines()
+        .find(|l| l.contains(&format!("#{issue}")))
+        .unwrap_or_default();
+    assert!(row.contains("waits on: review"), "out={out}");
+    assert!(!row.contains("host"), "out={out}");
+
+    let out = drive_at(&mut c, 0);
+    let spawns = events_of(&c, "spawn");
+    assert_eq!(spawns.len(), 1, "expected the bump's rev spawn: out={out}");
+    assert_eq!(spawns[0].str("role"), Some("rev"));
+}
+
+#[test]
+fn release_resume_wait_on_a_green_unreviewed_bump_says_it_waits_on_review_at_the_head() {
+    let _g = env_lock();
+    clear_lane();
+    let (_repo, c, _sh, _, fixed) = halted_answered_fixed_resumed("rel-resume-wait-review");
+    let (code, out) = run(
+        &c,
+        &Real,
+        &["release", "sendmeter", "resume", "--wait", "--timeout", "0"],
+    );
+    assert_eq!(code, 124, "out={out}");
+    let want = format!("waits on: review at {fixed:.7}");
+    assert!(out.contains(&want), "want `{want}`: out={out}");
+}
+
 const GEN_SH: &str = "v=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' Cargo.toml)\n\
 if [ \"${1:-}\" = --release ]; then\n\
   { printf '# Changelog\\n\\n## [%s]\\n\\n' \"$2\"; cat changelog.d/*.md; tail -n +2 CHANGELOG.md; } > CHANGELOG.new\n\
