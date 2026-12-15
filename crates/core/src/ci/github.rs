@@ -5,7 +5,7 @@ use serde_json::Value;
 
 pub(crate) const NIGHTLY_YML: &str = "nightly.yml";
 
-const RELEASE_YML: &str = "release.yml";
+pub(crate) const RELEASE_YML: &str = "release.yml";
 
 /// GitHub Actions: a branch's workflow runs, a run's jobs and steps, a job's log, and a re-run of a run's failed jobs.
 pub struct Github;

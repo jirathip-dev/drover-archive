@@ -456,7 +456,7 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &s
     )?;
     let plan = plan_cut(ctx, r, (&dir, scratch.path()), staging_sha.as_str(), opts.bump)?;
     if opts.dry_run {
-        print_dry_run(out, fleet, &plan)?;
+        print_dry_run(out, (fleet, f), &plan)?;
         return Ok(0);
     }
     let rel = record_start(ctx, cfg, r, (fleet, opts.bump), &plan, staging_sha.as_str())?;
@@ -507,7 +507,7 @@ fn plan_changelog(
     }))
 }
 
-fn print_dry_run(out: &mut dyn Write, fleet: &str, plan: &CutPlan) -> Result<()> {
+fn print_dry_run(out: &mut dyn Write, (fleet, f): (&str, &Fleet), plan: &CutPlan) -> Result<()> {
     writeln!(
         out,
         "dry-run {fleet}: {} -> {} (tag {}, branch {})",
@@ -536,6 +536,18 @@ fn print_dry_run(out: &mut dyn Write, fleet: &str, plan: &CutPlan) -> Result<()>
     }
     if let Some(cmd) = plan.spec.generate_for(plan.next) {
         writeln!(out, "  generate `{cmd}`")?;
+    }
+    if let Some(m) = (f.release_mode().mirror_name()).and_then(|n| f.mirror.iter().find(|m| m.name == n)) {
+        let wf = m.release_workflow.as_deref().unwrap_or(crate::ci::github::RELEASE_YML);
+        let runner = f
+            .release_runner
+            .as_deref()
+            .map_or(String::new(), |r| format!(" (runner {r})"));
+        writeln!(
+            out,
+            "  dispatch {wf} on mirror {} for {}{runner}",
+            m.name, plan.next_tag
+        )?;
     }
     Ok(())
 }

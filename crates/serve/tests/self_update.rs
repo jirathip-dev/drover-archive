@@ -266,6 +266,53 @@ fn a_bad_checksum_or_a_wrong_version_keeps_the_live_binary_and_alerts_once() {
     }
 }
 
+const MIRRORED: &str = "[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\
+    tracker = \"local\"\nissue_start = 2300\nforge = \"local\"\nforge_path = \"/x/forge/drover.git\"\n\
+    release = \"mirror:github\"\n\n[[fleet.drover.mirror]]\nname = \"github\"\nurl = \"https://github.com/acme/drover-gh\"\n\n\
+    [fleet.drover.role.impl]\nharness = \"claude\"\n";
+
+#[test]
+fn a_github_mirror_release_installs_main_heads_release_from_github_and_refuses_a_bad_checksum_or_version() {
+    let tag = drover::release::tag("main", MAIN);
+    let sums_call = format!("gh release download {tag} -R acme/drover-gh -p SHA256SUMS");
+    let url = format!("https://github.com/acme/drover-gh/releases/download/{tag}/drover-");
+    let other = "9999999999999999999999999999999999999999";
+    for (name, code, said, why) in [
+        (
+            "upd-gh-sum",
+            4,
+            String::new(),
+            "checksum: the download does not match SHA256SUMS",
+        ),
+        ("upd-gh-ver", 0, ver(other), "version: it says"),
+    ] {
+        let (c, live) = setup_with(name, MIRRORED);
+        let new = PathBuf::from(format!("{}.new", live.display()));
+        let r = heads(&c, &live, &[("main", MAIN)]).once(&format!("sh -c ( n='{}'", new.display()), code, &said);
+        let (exit, out) = run(&c, &Disk(&r), &["self-update"]);
+        assert_eq!(exit, 1, "{out}");
+        assert!(out.contains(&format!("not staged: {why}")), "{name}: {out}");
+        assert!(r.called(&sums_call), "{name}: {:?}", r.calls.borrow());
+        assert!(has(&live, OLD) && !new.exists(), "{name}: the live binary is untouched");
+        assert!(kinds(&c, "self-updated").is_empty());
+    }
+
+    let (c, live) = setup_with("upd-gh", MIRRORED);
+    let r = heads(&c, &live, &[("main", MAIN)]);
+    let (code, out) = run(&c, &Disk(&r), &["self-update"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("✓ installed 1111111 at "), "{out}");
+    assert!(r.called(&sums_call), "{:?}", r.calls.borrow());
+    let calls = r.calls.borrow();
+    let staged: Vec<&String> = calls.iter().filter(|l| l.starts_with("sh -c ( n=")).collect();
+    assert_eq!(staged.len(), 2, "{calls:?}");
+    assert!(
+        staged.iter().all(|l| l.contains(&url)),
+        "both binaries come from the mirror's GitHub release: {staged:?}"
+    );
+    assert!(has(&live, MAIN), "the release is live");
+}
+
 fn job_args(c: &drover::Ctx, label: &str) -> Vec<String> {
     if cfg!(target_os = "macos") {
         let p = std::fs::read_to_string(c.home.join(format!("Library/LaunchAgents/{label}.plist"))).unwrap();

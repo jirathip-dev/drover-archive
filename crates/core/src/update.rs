@@ -41,7 +41,7 @@ pub fn self_update(
         writeln!(out, "= self-update: no fleet for the drover repo")?;
         return Ok(0);
     };
-    if f.release_mode().is_mirror() {
+    let Some(forge) = f.release_forge(ctx, r) else {
         writeln!(
             out,
             "= self-update: fleet {} has release = \"{}\": its mirror's pipeline publishes; nothing is read here",
@@ -49,14 +49,15 @@ pub fn self_update(
             f.release_mode().word()
         )?;
         return Ok(0);
-    }
+    };
+    let forge = forge.as_ref();
     let live = std::fs::canonicalize(&ctx.exe).unwrap_or_else(|_| ctx.exe.clone().into());
     let t = Target {
         branch: &cfg.self_update.branch,
         kind: Kind::Live,
         live,
     };
-    let code = install(ctx, cfg, r, out, (f, &events), &t, dry)?;
+    let code = install(ctx, cfg, r, out, (f, forge, &events), &t, dry)?;
     if !cfg.self_update.staging_serve {
         return Ok(code);
     }
@@ -66,7 +67,7 @@ pub fn self_update(
         kind: Kind::StagingServe,
         live,
     };
-    Ok(code.max(install(ctx, cfg, r, out, (f, &events), &t, dry)?))
+    Ok(code.max(install(ctx, cfg, r, out, (f, forge, &events), &t, dry)?))
 }
 
 /// The control socket of the serve listening on `port` (`drover_server::handover`).
@@ -194,7 +195,7 @@ fn install(
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    (f, events): (&crate::config::Fleet, &[Event]),
+    (f, forge, events): (&crate::config::Fleet, &dyn crate::forge::Forge, &[Event]),
     t: &Target,
     dry: bool,
 ) -> Result<i32> {
@@ -204,7 +205,7 @@ fn install(
     git(&["fetch", "-q", "origin", &crate::clone::refspec(t.branch)])?;
     let head = git(&["rev-parse", &format!("origin/{}", t.branch)])?;
     let head = head.trim();
-    let found = crate::release::find(f.forge(ctx, r).as_ref(), t.branch, head);
+    let found = crate::release::find(forge, t.branch, head);
     let mut m = member(ctx, cfg, r, t);
     if !m.needs(head) {
         writeln!(out, "= {what}up to date @ {head:.7}")?;
@@ -235,13 +236,12 @@ fn install(
         }
         let limit = std::time::Duration::from_secs(cfg.limits.self_update_stage_secs);
         if !m.staged(head) {
-            let forge = f.forge(ctx, r);
             let serve = serve_beside(&m.exe);
             let gate = Path::new(&m.conf).exists();
             let staged = rel
-                .asset(forge.as_ref(), "drover", &m.tags)
+                .asset(forge, "drover", &m.tags)
                 .and_then(|a| crate::release::stage(m.on, &m.exe, rel, &a, gate, limit))
-                .and_then(|()| rel.asset(forge.as_ref(), "drover-serve", &m.tags))
+                .and_then(|()| rel.asset(forge, "drover-serve", &m.tags))
                 .and_then(|a| crate::release::stage(m.on, &serve, rel, &a, false, limit));
             match staged {
                 Ok(()) => m.builds.staged = Some(head.into()),
@@ -282,7 +282,7 @@ fn install(
             if alert {
                 let (job, error) = match f.release_mode() {
                     crate::config::ReleaseKind::Local => crate::pipelines::release::failure(events, &f.name, head),
-                    _ => crate::release::failure(f.forge(ctx, r).as_ref(), head),
+                    _ => crate::release::failure(forge, head),
                 }
                 .unzip();
                 let at =

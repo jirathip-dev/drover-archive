@@ -2,9 +2,15 @@ use serde_json::Value;
 use std::path::Path;
 
 fn workflow(name: &str) -> Value {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../templates/ci")
-        .join(name);
+    yaml(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../templates/ci")
+            .join(name),
+    )
+}
+
+fn yaml(p: &Path) -> Value {
+    let name = p.display();
     let o = std::process::Command::new("ruby")
         .args([
             "-rjson",
@@ -12,7 +18,7 @@ fn workflow(name: &str) -> Value {
             "-e",
             "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))",
         ])
-        .arg(&p)
+        .arg(p)
         .output()
         .expect("ruby on PATH");
     assert!(o.status.success(), "{name}: {}", String::from_utf8_lossy(&o.stderr));
@@ -50,4 +56,35 @@ fn nightly_red_runs_the_full_ci_and_reports_its_result() {
         run.contains("--label \"nightly red\"") && run.contains("gh issue close"),
         "{run}"
     );
+}
+
+#[test]
+fn release_is_dispatch_only_and_publishes_the_local_releases_asset_names() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let w = yaml(&root.join(".github/workflows/release.yml"));
+    let on = w["true"].as_object().unwrap();
+    assert_eq!(on.keys().collect::<Vec<_>>(), ["workflow_dispatch"], "{w}");
+    let inputs = on["workflow_dispatch"]["inputs"].as_object().unwrap();
+    assert_eq!(inputs.keys().collect::<Vec<_>>(), ["runner", "tag"]);
+    let triple = w["env"]["TRIPLE"].as_str().unwrap();
+    let steps = w["jobs"]["macos"]["steps"].as_array().unwrap();
+    let publish = steps.iter().find(|s| s["name"] == "publish").unwrap()["run"]
+        .as_str()
+        .unwrap();
+    let set = publish.lines().find_map(|l| l.trim().strip_prefix("set -- ")).unwrap();
+    let names: Vec<String> = set
+        .split_whitespace()
+        .map(|n| n.trim_matches('"').replace("$TRIPLE", triple))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "drover-aarch64-apple-darwin",
+            "drover-serve-aarch64-apple-darwin",
+            "SHA256SUMS"
+        ]
+    );
+    let local = std::fs::read_to_string(root.join(".drover/pipelines/release.toml")).unwrap();
+    let keep = format!("keep = [\"dist/{}\", \"dist/{}\"]", names[0], names[1]);
+    assert!(local.contains(&keep), "the local release keeps the same names: {keep}");
 }

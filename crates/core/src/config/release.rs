@@ -52,6 +52,23 @@ impl Fleet {
         }
     }
 
+    /// Where self-update reads release builds: the GitHub mirror `release = "mirror:<name>"` names, else the fleet's forge; None: no forge it can read.
+    pub fn release_forge<'a>(
+        &self,
+        ctx: &crate::Ctx,
+        r: &'a dyn crate::runner::Runner,
+    ) -> Option<Box<dyn crate::forge::Forge + 'a>> {
+        match self.release_mode() {
+            ReleaseKind::Github | ReleaseKind::Local => Some(self.forge(ctx, r)),
+            ReleaseKind::Mirror => None,
+            ReleaseKind::MirrorNamed(name) => {
+                let m = self.mirror.iter().find(|m| m.name == name)?;
+                let p = crate::ci::host::project(&m.url).filter(|p| p.host == Host::Github)?;
+                Some(Box::new(crate::forge::gh::GhForge::new(r, &p.path, &self.integration)))
+            }
+        }
+    }
+
     pub(crate) fn releases_dir(&self) -> Option<PathBuf> {
         let d = self.forge_dir()?;
         Some(d.parent()?.join("releases").join(&self.name))

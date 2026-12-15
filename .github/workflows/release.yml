@@ -1,0 +1,77 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to build and publish (build-<sha7> on main, or vX.Y.Z)
+        required: true
+        type: string
+      runner:
+        description: Runner label for the macOS arm64 build (default macos-latest)
+        required: false
+        default: macos-latest
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag }}
+  TRIPLE: aarch64-apple-darwin
+
+jobs:
+  macos:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: setup rust
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          rustup target add "$TRIPLE"
+          rustc --version && cargo --version
+      - name: build
+        run: |
+          cargo build --release --locked -p drover -p drover-serve --target "$TRIPLE"
+          mkdir -p dist
+          for b in drover drover-serve; do cp "target/$TRIPLE/release/$b" "dist/$b-$TRIPLE"; done
+      - name: sign and notarize
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          for b in drover drover-serve; do sh scripts/release-sign.sh "dist/$b-$TRIPLE"; done
+      - name: checksums
+        working-directory: dist
+        run: shasum -a 256 "drover-$TRIPLE" "drover-serve-$TRIPLE" > SHA256SUMS
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        working-directory: dist
+        run: |
+          set -- "drover-$TRIPLE" "drover-serve-$TRIPLE" SHA256SUMS
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$REPO" --clobber "$@"
+          else
+            gh release create "$TAG" -R "$REPO" --verify-tag --title "$TAG" --notes "drover $TAG" "$@"
+          fi

@@ -368,6 +368,27 @@ fn defaults_auto_detect_cargo_and_npm_without_config_and_refuse_empty_repo() {
     assert!(out.contains("REFUSED NO_RELEASE_CONFIG"), "out={out}");
 }
 
+#[test]
+fn dry_run_with_a_github_mirror_release_names_the_workflow_it_would_dispatch() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = solo_repo("rel-dry-mirror");
+    let mirror = "[[fleet.sendmeter.mirror]]\nname = \"github\"\nurl = \"https://github.com/acme/sendmeter\"\n";
+    let keys = "release = \"mirror:github\"\nrelease_runner = \"macos-14\"\n";
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, keys, mirror));
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(
+        out.contains("  dispatch release.yml on mirror github for v0.2.5 (runner macos-14)"),
+        "out={out}"
+    );
+
+    let local = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    let (code, out) = run(&local, &Real, &["release", "sendmeter", "patch", "--dry-run"]);
+    assert_eq!(code, 0, "out={out}");
+    assert!(!out.contains("dispatch"), "a local release dispatches nothing: {out}");
+}
+
 pub(crate) fn solo_repo(name: &str) -> Repo {
     setup_repo(
         name,
