@@ -458,3 +458,46 @@ fn a_fleet_that_publishes_no_releases_clears_a_release_wait_on_the_tag() {
     no_gh(&r);
     assert_eq!(told(&sh, GATEKEEPER), 1, "{:?}", sh.methods());
 }
+
+fn dead_waiting_lane(name: &str) -> (drover::Ctx, FakeShed, Fake) {
+    let (c, sh) = lane(name);
+    let r = fake(&[]);
+    wait(&c, &r, "#7");
+    drive(&c, &r);
+    sh.remove(LANE);
+    drive(&at(&c, 60), &r);
+    (c, sh, r)
+}
+
+#[test]
+fn a_dead_waiting_lane_is_respawned_once_its_target_clears() {
+    let (c, sh, r) = dead_waiting_lane("wait-dead-cleared");
+    assert!(kinds(&c, "wait-cleared").is_empty());
+    let spawns = kinds(&c, "spawn").len();
+    ev(&c, 7, "merged", json!({"pr": 70}));
+    let out = drive(&at(&c, 120), &r);
+    assert_eq!(kinds(&c, "spawn").len(), spawns + 1, "{out}");
+    let cleared = kinds(&c, "wait-cleared");
+    assert_eq!(cleared.len(), 1, "{out}\n{:?}", sh.methods());
+    assert_eq!(cleared[0].str("on"), Some("#7"));
+    let lane = cleared[0].str("agent").unwrap().to_string();
+    assert!(
+        sh.sent(&lane).iter().any(|t| t.contains("continue: #7 cleared")),
+        "{:?}",
+        sh.methods()
+    );
+    no_card(&c);
+}
+
+#[test]
+fn a_dead_waiting_lane_is_held_while_its_target_has_not_cleared() {
+    let (c, _sh, r) = dead_waiting_lane("wait-dead-held");
+    let spawns = kinds(&c, "spawn").len();
+    for t in [120, 3600, 4 * 3600] {
+        drive(&at(&c, t), &r);
+    }
+    assert_eq!(kinds(&c, "spawn").len(), spawns);
+    assert!(kinds(&c, "respawn").is_empty());
+    assert!(kinds(&c, "wait-cleared").is_empty());
+    no_card(&c);
+}

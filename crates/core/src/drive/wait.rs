@@ -153,6 +153,10 @@ pub(super) fn check(
             Err(error) => return failed(ctx, out, events, (s, lane, on), &error),
         }
     }
+    let gone = crate::session::get(r, lane).is_ok_and(|x| x.is_none_or(|x| !x.running()));
+    if gone {
+        return respawn(ctx, cfg, r, out, events, (s, lane, on));
+    }
     let text = format!("continue: {on} cleared");
     let typed = super::tell(ctx, r, lane, &text) == Some(true);
     if !(typed && crate::term::landed(r, lane, &text)) {
@@ -165,6 +169,54 @@ pub(super) fn check(
     }
     writeln!(out, "{} #{} wait cleared: {on}", s.fleet, s.issue)?;
     let d = json!({"agent": lane, "on": on});
+    let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-cleared", d).passive();
+    append(&ctx.state, &e)
+}
+
+fn respawn(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    events: &[Event],
+    (s, lane, on): (&IssueState, &str, &str),
+) -> Result<()> {
+    let own = s.lanes.iter().find(|(_, l)| *l == lane).map(|(role, _)| role.as_str());
+    let role = match own {
+        Some(role) => role,
+        None => cfg.fleet(&s.fleet)?.flow().start(),
+    };
+    let n = s.issue.to_string();
+    let args = ["spawn", s.fleet.as_str(), &n, role, "--supersede"];
+    super::CAUSE.set(Some(format!("waiting on {on} cleared, its lane gone")));
+    let at = (s.fleet.as_str(), Some(s.issue), "respawn");
+    if let Some(code) = super::act(ctx, cfg, r, out, events, at, &args)? {
+        writeln!(
+            out,
+            "{} #{} wait cleared: {on}: respawn refused {code}",
+            s.fleet, s.issue
+        )?;
+        return Ok(());
+    }
+    let old = crate::events::last_spawn(events, lane).map_or(0, |e| e.seq);
+    let now = crate::events::working(&ctx.state)?;
+    let fresh = crate::events::of_issue(&now, &s.fleet, s.issue)
+        .into_iter()
+        .rfind(|e| e.kind == "spawn" && e.seq > old)
+        .and_then(|e| e.str("agent"))
+        .map(String::from);
+    let Some(new) = fresh else {
+        writeln!(
+            out,
+            "{} #{} wait cleared: {on}: its gone lane respawning",
+            s.fleet, s.issue
+        )?;
+        return Ok(());
+    };
+    let text = format!("continue: {on} cleared");
+    let sent = super::tell(ctx, r, &new, &text) == Some(true) && crate::term::landed(r, &new, &text);
+    writeln!(out, "{} #{} wait cleared: {on}: respawned {new}", s.fleet, s.issue)?;
+    let d = json!({"agent": new, "on": on, "respawned": lane, "sent": sent});
     let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-cleared", d).passive();
     append(&ctx.state, &e)
 }
