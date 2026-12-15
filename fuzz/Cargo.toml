@@ -1,0 +1,38 @@
+[package]
+name = "drover-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+anyhow = "1"
+libfuzzer-sys = "0.4"
+serde_json = "1"
+drover-core = { path = "../crates/core" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "hook"
+path = "fuzz_targets/hook.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verdict"
+path = "fuzz_targets/verdict.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pr_body"
+path = "fuzz_targets/pr_body.rs"
+test = false
+doc = false
+bench = false

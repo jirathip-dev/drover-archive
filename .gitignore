@@ -17,3 +17,5 @@ body.md
 **/.drover/outbox.acked
 CLAUDE.local.md
 **/.claude/settings.local.json
+fuzz/artifacts/
+fuzz/coverage/

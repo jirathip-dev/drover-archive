@@ -1,0 +1,1 @@
+{"hook_event_name":"PreToolUse","tool_name":"Edit","cwd":"/w","tool_input":{"file_path":"/fuzz/config/fleet.toml","old_string":"a","new_string":"b"}}

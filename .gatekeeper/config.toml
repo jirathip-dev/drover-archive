@@ -65,13 +65,16 @@ soak = "re-runs its own binary as a SOAK_CHILD to measure one process's RSS, nig
 handover_soak = "starts and SIGTERMs whole drover-serve processes for the zero-downtime handover, nightly --release"
 screen_hub = "the nightly --release 30-stream load soak; building every suite test in --release would blow its gate budget"
 
-[pin]
-version = "1.12.0"
-aarch64-apple-darwin = "2cc3ca108bf69892dbb4417e5574b353c1a69d26fb998183dfb0e1d9029711d9"
-x86_64-unknown-linux-gnu = "f34ec2a02ce7a9541914b611b88f5ce108983aa44bf92a0c10ae14c81dc07722"
-
 [core.pr_speed]
 allow = [
   { gate = "release-check", rule = "release", why = "#2875: a const over rustc's const-eval budget fails only the release build of drover-serve; the PR checks must build it as the release does or staging goes green with a release that cannot build" },
   { gate = "release-check", rule = "max-budget", why = "#2875: a cold release build of drover-serve's lib needs up to 900s; it runs only when crates/ or the lockfile change" },
 ]
+
+[pin]
+version = "1.13.1"
+aarch64-apple-darwin = "ca18d447ba794f12df01b3d74c19869a08192fd19a499399481cae7bedc2b10d"
+x86_64-unknown-linux-gnu = "3283fb3b7602b8304b16c1524cf05e50b379f03f71a0da10eab1f94092b8b255"
+
+[rust.fuzz]
+targets = ["hook", "pr_body", "verdict"]
