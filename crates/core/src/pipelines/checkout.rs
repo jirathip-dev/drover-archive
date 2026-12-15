@@ -133,6 +133,15 @@ impl Checkout {
     ) -> Result<Slot, String> {
         let n = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let was = cache::marker(dir);
+        let left = killed_in(r, dir);
+        if !left.is_empty() {
+            let d = json!({"fleet": run.fleet, "slot": n, "run": run.id, "killed": left});
+            append(
+                &ctx.state,
+                &Event::new(ctx.now, &run.fleet, None, "slot-reaped", d).passive(),
+            )
+            .ok();
+        }
         let fresh = new || cold.is_some();
         if fresh && !new {
             drop_slot(
@@ -431,6 +440,11 @@ fn remove(p: &Path) {
     } else {
         std::fs::remove_file(p).ok();
     }
+}
+
+pub(super) fn killed_in(r: &dyn Runner, dir: &Path) -> Vec<String> {
+    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    crate::host::reap(r, &real, false, None).0
 }
 
 fn drop_slot(ctx: &Ctx, r: &dyn Runner, home: &Path, slot: &Path, (run, why): (u64, &str)) {

@@ -814,6 +814,14 @@ fn exec(
         append(Path::new(&s.log_path), note).map_err(|e| format!("log: {e:#}"))?;
     }
     let exit = local(ctx, cfg, r, f, (run, s, meta), co);
+    let left = super::checkout::killed_in(r, &co.dir);
+    if !left.is_empty() {
+        append(
+            Path::new(&s.log_path),
+            &format!("# drover: killed left running: {}", left.join(", ")),
+        )
+        .ok();
+    }
     if let Some(line) = exit.as_ref().ok().and_then(|e| e.1.line()) {
         append(Path::new(&s.log_path), &line).ok();
     }

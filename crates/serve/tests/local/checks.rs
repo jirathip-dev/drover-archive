@@ -17,6 +17,8 @@ mod away;
 mod ci;
 #[path = "checks_held.rs"]
 mod held;
+#[path = "checks_leftover.rs"]
+mod leftover;
 
 type InLine<'a> = Box<dyn Fn(&dyn Runner) + Sync + 'a>;
 
@@ -32,6 +34,7 @@ pub(super) struct Host<'a> {
     fail_add: Mutex<u32>,
     runners: Option<PathBuf>,
     pub(super) env: Vec<(String, String)>,
+    real: bool,
 }
 
 thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -50,6 +53,7 @@ impl<'a> Host<'a> {
             fail_add: Mutex::default(),
             runners: None,
             env: vec![],
+            real: false,
         }
     }
     fn rerun_during(&self, c: &'a drover::Ctx, two: &'a Host<'_>, head: String) {
@@ -71,6 +75,9 @@ impl Runner for Host<'_> {
         self.run_in(prog, args, "")
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        if self.real && ["lsof", "kill", "ps"].contains(&prog) {
+            return drover::runner::Real.run_in(prog, args, input);
+        }
         if prog != "git" {
             return self.fake.run_in(prog, args, input);
         }
@@ -119,6 +126,9 @@ impl Runner for Host<'_> {
         limit: Duration,
         until: &drover::runner::Until,
     ) -> anyhow::Result<Out> {
+        if self.real {
+            return drover::runner::Real.run_until(prog, args, input, limit, until);
+        }
         if let Some(f) = self
             .in_line
             .as_ref()
