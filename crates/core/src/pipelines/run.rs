@@ -325,6 +325,7 @@ fn parts(
     if let Some(end) = first_red(ctx, cfg, (run, steps), (all, set), blobs.as_deref())? {
         return Ok(end);
     }
+    restore(&co.dir, steps);
     let mut fast_red = failed(steps).0.is_some();
     let changed = changed_paths(r, home, run, steps);
     let meta = std::cell::OnceCell::new();
@@ -1153,11 +1154,21 @@ fn keep(dir: &Path, (name, globs): (&str, &[String]), to: &Path) {
             }
         }
     }
+    copy_kept(dir, globs, to);
+}
+
+fn restore(dir: &Path, steps: &[StepRun]) {
+    for s in steps.iter().filter(|s| s.state == "success") {
+        copy_kept(Path::new(&s.kept_dir), &s.spec.keep, dir);
+    }
+}
+
+fn copy_kept(from: &Path, globs: &[String], to: &Path) {
     if globs.is_empty() {
         return;
     }
     let mut all = vec![];
-    files(dir, dir, &mut all);
+    files(from, from, &mut all);
     for rel in all {
         let r = rel.to_string_lossy();
         if globs.iter().any(|g| crate::config::glob(g.as_bytes(), r.as_bytes())) {
@@ -1165,7 +1176,7 @@ fn keep(dir: &Path, (name, globs): (&str, &[String]), to: &Path) {
             if let Some(p) = at.parent() {
                 std::fs::create_dir_all(p).ok();
             }
-            std::fs::copy(dir.join(&rel), at).ok();
+            std::fs::copy(from.join(&rel), at).ok();
         }
     }
 }

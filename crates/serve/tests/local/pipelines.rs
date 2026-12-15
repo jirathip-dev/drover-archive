@@ -619,6 +619,42 @@ fn an_approve_step_waits_for_the_owners_card() {
 }
 
 #[test]
+fn an_approved_step_finds_the_earlier_steps_kept_files_in_its_fresh_checkout() {
+    let w = world("pl-restore");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"build\"\n\
+        run = \"mkdir -p dist && echo sums > dist/SHA256SUMS && echo loose > loose.txt\"\n\
+        heavy = false\nkeep = [\"dist/*\"]\n\n\
+        [[step]]\nname = \"flop\"\nrun = \"mkdir -p junk && echo bad > junk/x && exit 1\"\n\
+        heavy = false\noptional = true\nkeep = [\"junk/*\"]\n\n\
+        [[step]]\nname = \"stage\"\n\
+        run = \"cat dist/SHA256SUMS && test ! -e loose.txt && test ! -e junk/x && echo staged\"\n\
+        heavy = false\napprove = true\nsecrets = []\n";
+    pipeline(&w, "publish", toml);
+    let (id, code, out) = started(&w, &r, "publish");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(steps(&w, id)[2].1, "waiting-approval", "{out}");
+    let cfg = Config::load(&w.c.config).unwrap();
+    drover::card::settle(&w.c, &cfg, &r, "r1", true, None).unwrap();
+    let approve = ["pipeline", "approve", "sendmeter", &id.to_string(), "stage"];
+    assert_eq!(run(&w.c, &r, &approve).0, 0);
+    let (code, out) = go(&w, &r, id);
+    let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[2].log_path).unwrap();
+    assert_eq!(code, 0, "{out}\n{log}");
+    assert_eq!(
+        steps(&w, id),
+        [
+            ("build".to_string(), "success".to_string()),
+            ("flop".to_string(), "failure".to_string()),
+            ("stage".to_string(), "success".to_string())
+        ],
+        "{log}"
+    );
+    assert!(log.contains("sums") && log.contains("staged"), "{log}");
+}
+
+#[test]
 fn an_approve_step_whose_command_no_card_may_run_ends_the_run() {
     let w = world("pl-forbidden");
     let fake = Fake::default();
