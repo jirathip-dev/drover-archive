@@ -5,7 +5,7 @@ For the impl lanes and the reviewer. shed's own types are in shed's ADRs and are
 ## `[hosts]` become shed machines
 
 ```toml
-[hosts.mini]                       # no `machine`: this host. Never registered; its calls stay in drover's runner.
+[hosts.a]                          # no `machine`: this host. Never registered; its calls stay in drover's runner.
 [hosts.box]
 machine = "user@box.example"       # unchanged key and value: now also the target of shed's machine "box"
 ```
