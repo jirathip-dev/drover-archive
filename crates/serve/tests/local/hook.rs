@@ -23,7 +23,8 @@ fn forge(d: &Path) -> PathBuf {
 }
 
 fn hook(config: &str, d: &Path, cwd: &Path, role: &str, cmd: &str) -> Option<String> {
-    std::fs::write(d.join("fleet.toml"), config).unwrap();
+    std::fs::create_dir_all(d.join("cfg")).unwrap();
+    std::fs::write(d.join("cfg/fleet.toml"), config).unwrap();
     let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd,
         "tool_input": {"command": cmd}});
     let mut child = Command::new(crate::common::drover_bin())
@@ -31,7 +32,7 @@ fn hook(config: &str, d: &Path, cwd: &Path, role: &str, cmd: &str) -> Option<Str
         .env_remove("DROVER_SCRATCH_TARGET")
         .env_remove("DROVER_RULES")
         .env("DROVER_LANE", format!("sendmeter:24:{role}"))
-        .env("FLEET_CONFIG", d.join("fleet.toml"))
+        .env("FLEET_CONFIG", d.join("cfg/fleet.toml"))
         .env("FLEET_STATE", d.join("state/events.jsonl"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -199,11 +200,31 @@ fn pushes_to_the_forges_main_staging_or_integration_are_refused_the_lanes_branch
             "git push origin staging".into(),
             "git push origin HEAD:next".into(),
             "git push origin HEAD:refs/heads/next".into(),
+            "git push origin HEAD:heads/next".into(),
+            "git push origin HEAD:heads/staging".into(),
+            "git -c remote.origin.push=HEAD:next push origin".into(),
+            "git -c push.default=matching push".into(),
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=HEAD:next git push".into(),
+            "git push origin :".into(),
+            "git push --repo=origin HEAD:next".into(),
+            "git push --repo origin HEAD:next".into(),
+            "git push origin $(echo HEAD:next)".into(),
+            "B=next; git push origin HEAD:$B".into(),
+            "git push origin 'refs/heads/*:refs/heads/*'".into(),
             "git push -f origin issue-24:main".into(),
             format!("git push {url} HEAD:staging"),
             format!("git push {url} +HEAD:next"),
             "git push --all origin".into(),
             "bash -c 'git push origin HEAD:next'".into(),
+            "git config remote.origin.push HEAD:next && git push origin".into(),
+            "git config --add Remote.origin.Push HEAD:next".into(),
+            "git config set push.default matching".into(),
+            "git config alias.p push".into(),
+            "git -c alias.p=push p origin HEAD:next".into(),
+            "/usr/bin/git push origin HEAD:next".into(),
+            format!("git send-pack {url} HEAD:next"),
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=HEAD:next; git push"
+                .into(),
         ] {
             let why = hook(&cfg, &d, &wt, "impl", &cmd).unwrap_or_else(|| panic!("{name}: {cmd} allowed"));
             assert!(why.contains("REFUSED PUSH_GATED"), "{name}: {cmd}: {why}");
@@ -213,9 +234,24 @@ fn pushes_to_the_forges_main_staging_or_integration_are_refused_the_lanes_branch
             "git push origin issue-24".into(),
             "git push -u origin HEAD".into(),
             format!("git push {url} issue-24"),
+            "git config --get remote.origin.push".into(),
+            "git config user.name lane".into(),
         ] {
             assert_eq!(hook(&cfg, &d, &wt, "impl", &cmd), None, "{name}: {cmd}");
         }
+        for (key, val) in [("remote.origin.push", "HEAD:next"), ("push.default", "matching")] {
+            git(&wt, &["config", key, val]);
+            for cmd in ["git push", "git push origin"] {
+                let why = hook(&cfg, &d, &wt, "impl", cmd).unwrap_or_else(|| panic!("{name}: {key}: {cmd} allowed"));
+                assert!(why.contains("REFUSED PUSH_GATED"), "{name}: {key}: {cmd}: {why}");
+            }
+            git(&wt, &["config", "--unset", key]);
+        }
+        git(&wt, &["config", "alias.p", "push"]);
+        let why =
+            hook(&cfg, &d, &wt, "impl", "git p origin HEAD:next").unwrap_or_else(|| panic!("{name}: alias allowed"));
+        assert!(why.contains("REFUSED PUSH_GATED"), "{name}: alias: {why}");
+        git(&wt, &["config", "--unset", "alias.p"]);
         git(&wt, &["checkout", "-q", "-b", "next"]);
         let why = hook(&cfg, &d, &wt, "impl", "git push").unwrap_or_else(|| panic!("{name}: push on next allowed"));
         assert!(why.contains("REFUSED PUSH_GATED"), "{name}: {why}");

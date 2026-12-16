@@ -3,6 +3,8 @@ use crate::common;
 mod design;
 #[path = "hook/gate.rs"]
 mod gate;
+#[path = "hook/protected.rs"]
+mod protected;
 use common::{tmpdir, CONFIG};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -271,43 +273,6 @@ fn reviewers_are_read_only() {
         None
     );
     assert_eq!(call("rev", "Write", &json!({"file_path": "verdict.md"})), None);
-}
-
-#[test]
-fn protected_config_edits_are_denied() {
-    let d = tmpdir("hook-cfg");
-    let cfg = d.join("fleet.toml");
-    std::fs::write(&cfg, CONFIG).unwrap();
-    let run = |input: Value| {
-        let mut child = Command::new(crate::common::drover_bin())
-            .arg("hook")
-            .env("FLEET_CONFIG", &cfg)
-            .env("FLEET_STATE", d.join("state/events.jsonl"))
-            .env("DROVER_LANE", "sendmeter:24:impl")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
-    };
-    let deny = |tool: &str, ti: Value| {
-        let outs: Vec<String> = shapes(tool, &ti).into_iter().map(&run).collect();
-        assert!(outs[0].contains("\"deny\""), "{outs:?}");
-    };
-    deny("Edit", json!({"file_path": cfg}));
-    deny(
-        "Bash",
-        json!({"command": format!("sed -i '' s/opus/sonnet/ {}", cfg.display())}),
-    );
-    for i in shapes("Bash", &json!({"command": format!("cat {}", cfg.display())})) {
-        assert_eq!(run(i), "");
-    }
 }
 
 #[test]

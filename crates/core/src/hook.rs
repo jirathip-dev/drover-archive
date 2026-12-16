@@ -191,6 +191,8 @@ const GIT_WRITES: &[&str] = &[
     "am",
     "reset",
 ];
+const READERS: &[&str] = &["cat", "grep", "head", "tail", "jq", "wc", "echo", "printf"];
+const LOOKERS: &[&str] = &["cd", "pushd", "ls", "rg", "diff", "stat", "less", "shasum", "sha256sum"];
 const WRITERS: &[&str] = &[
     "rm", "mv", "cp", "tee", "truncate", "chmod", "ln", "install", "dd", "sips",
 ];
@@ -462,7 +464,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
         return Some(d);
     }
     let cmd = &dups(&unquote(cmd, false));
-    let mut cwd = cwd.to_string();
+    let (start, mut cwd) = (cwd, cwd.to_string());
     if let Some(w) = crate::card::forbidden(cmd).filter(|_| p.orchestrator) {
         return Some(format!(
             "REFUSED CARD_FORBIDDEN: this command {w}; an orchestrator never runs it (#538)"
@@ -513,6 +515,8 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
         let writer = !drover
             && (w.iter().any(|w| WRITERS.contains(w))
                 || (w.iter().any(|w| *w == "sed" || *w == "perl") && w.iter().any(|w| w.starts_with("-i"))));
+        let reader = t.first().is_some_and(|c| READERS.contains(c));
+        let reads = drover || reader || t.first().is_some_and(|c| LOOKERS.contains(c));
         let script = edit_scripts(seg, &t);
         let paths = |w: &str, script: bool| -> Vec<String> {
             (w.split(['=', '>']))
@@ -522,7 +526,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
                 })
                 .filter(|w| !w.is_empty() && !w.starts_with('-'))
                 .filter(|w| {
-                    (writer && !script)
+                    ((writer || (!reads && cwd != start)) && !script)
                         || w.starts_with(['/', '~'])
                         || w.starts_with("$HOME")
                         || targets.iter().any(|t| t == w)
@@ -543,10 +547,6 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
             && (t.iter().filter_map(|w| w.strip_prefix('-')))
                 .all(|o| !o.is_empty() && o.chars().all(|c| "rRpvfn".contains(c)));
         let into_own = |w: &str| own(&resolve(w, &cwd));
-        let reader = matches!(
-            t.first(),
-            Some(&("cat" | "grep" | "head" | "tail" | "jq" | "wc" | "echo" | "printf"))
-        );
         let reads_only = if targets.is_empty() {
             plain_cp
                 && t.len() > 2
@@ -589,7 +589,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
                      copy there, edit the copy, then `drover config propose`"
                 ));
             }
-            if writer || !targets.is_empty() {
+            if writer || !reads || !targets.is_empty() {
                 return Some(format!(
                     "REFUSED PROTECTED_PATH: writing under {pp} is blocked; use `drover set` / `drover profiles sync`"
                 ));
@@ -1340,7 +1340,7 @@ fn api_writes(rest: &[&str]) -> bool {
 }
 
 fn git_sub(t: &[&str], cwd: &str) -> Option<(usize, String)> {
-    let g = t.iter().position(|w| *w == "git")?;
+    let g = t.iter().position(|w| w.rsplit('/').next() == Some("git"))?;
     let mut dir = cwd.to_string();
     let mut i = g + 1;
     while let Some(w) = t.get(i).filter(|w| w.starts_with('-')) {
@@ -1364,7 +1364,110 @@ fn reviewer_git(t: &[&str], p: &Policy) -> Option<String> {
     })
 }
 
+const GIT_BUILTINS: &[&str] = &[
+    "add",
+    "am",
+    "apply",
+    "bisect",
+    "blame",
+    "branch",
+    "cat-file",
+    "checkout",
+    "cherry-pick",
+    "clean",
+    "clone",
+    "commit",
+    "config",
+    "describe",
+    "diff",
+    "fetch",
+    "format-patch",
+    "grep",
+    "init",
+    "log",
+    "ls-files",
+    "ls-remote",
+    "merge",
+    "merge-base",
+    "mv",
+    "notes",
+    "pull",
+    "push",
+    "range-diff",
+    "rebase",
+    "reflog",
+    "remote",
+    "reset",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "revert",
+    "rm",
+    "shortlog",
+    "show",
+    "stash",
+    "status",
+    "submodule",
+    "switch",
+    "tag",
+    "worktree",
+];
+
+fn push_key(k: &str) -> bool {
+    let k = k.to_ascii_lowercase();
+    let last = k.rsplit('.').next().unwrap_or_default();
+    k.starts_with("push.")
+        || k.starts_with("alias.")
+        || ((k.starts_with("remote.") || k.starts_with("branch."))
+            && ["push", "mirror", "merge", "remote", "pushremote", "pushdefault"].contains(&last))
+}
+
+fn push_config(t: &[&str], cwd: &str, r: &dyn Runner) -> Option<String> {
+    let gated = || Some(format!("{PUSH_GATED_BY} a configured push destination or alias"));
+    if t.iter().any(|w| w.starts_with("GIT_CONFIG") && w.contains('=')) {
+        return gated();
+    }
+    let (i, dir) = git_sub(t, cwd)?;
+    let flag = |w: &&str| {
+        push_key(
+            w.trim_start_matches("--config-env=")
+                .split('=')
+                .next()
+                .unwrap_or_default(),
+        )
+    };
+    if t.iter().take(i).any(flag) {
+        return gated();
+    }
+    let args = t.get(i + 1..).unwrap_or_default();
+    let reads = [
+        "--get",
+        "--get-all",
+        "--get-regexp",
+        "-l",
+        "--list",
+        "get",
+        "list",
+        "--unset",
+        "--unset-all",
+        "unset",
+    ];
+    match t.get(i).copied()? {
+        "send-pack" => Some(format!("{PUSH_GATED_BY} `git send-pack`: use `git push`")),
+        "config" if !args.iter().any(|w| reads.contains(w)) && args.iter().any(|w| push_key(w)) => gated(),
+        s if !GIT_BUILTINS.contains(&s) => git_out(r, &dir, &["config", "--get", &format!("alias.{s}")])
+            .filter(|a| a.contains("push"))
+            .and(gated()),
+        _ => None,
+    }
+}
+
+const PUSH_GATED_BY: &str = "REFUSED PUSH_GATED: integration branches change only via `drover merge`; refused";
+
 fn git_push(t: &[&str], cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String> {
+    if let Some(why) = push_config(t, cwd, r) {
+        return Some(why);
+    }
     let (i, dir) = git_sub(t, cwd)?;
     if t.get(i) != Some(&"push") {
         return None;
@@ -1383,9 +1486,15 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String>
             return deny(w);
         }
         force |= ["-f", "-d", "--force", "--delete"].contains(&w) || w.starts_with("--force-");
-        if ["-o", "--push-option", "--repo", "--receive-pack", "--exec"].contains(&w) {
+        if w.split('=').next() == Some("--repo") {
+            return deny("a `--repo` remote: name the remote as the first argument");
+        }
+        if ["-o", "--push-option", "--receive-pack", "--exec"].contains(&w) {
             j += 2;
             continue;
+        }
+        if w.contains('$') {
+            return deny("a shell-expanded destination: name the branch");
         }
         if !w.starts_with('-') {
             pos.push(w);
@@ -1396,13 +1505,34 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, r: &dyn Runner) -> Option<String>
         let plus = b.starts_with('+') || b.starts_with(':');
         let b = b.trim_start_matches('+');
         let dst = b.rsplit(':').next().unwrap_or(b);
-        let dst = dst.trim_start_matches("refs/heads/");
+        if b == ":" || dst.contains('*') {
+            return deny("every matching branch");
+        }
+        let dst = dst.rsplit('/').next().unwrap_or(dst);
         if dst == crate::design::BRANCH {
             return renders(p.renders, force || plus);
         }
         p.branches.iter().any(|x| x == dst).then(|| deny(dst)).flatten()
     };
     if pos.len() <= 1 {
+        let set = git_out(
+            r,
+            &dir,
+            &["config", "--get-regexp", r"^(remote\..*\.(push|mirror)|push\.default)$"],
+        );
+        for (k, v) in set.iter().flat_map(|s| s.lines()).filter_map(|l| l.split_once(' ')) {
+            let why = match (k.rsplit('.').next(), v) {
+                (Some("default"), "upstream" | "tracking") => {
+                    git_out(r, &dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]).and_then(|u| protected(&u))
+                }
+                (Some("default"), "matching") | (Some("mirror"), "true") => deny("every matching branch"),
+                (Some("default" | "mirror"), _) => None,
+                _ => protected(v),
+            };
+            if why.is_some() {
+                return why;
+            }
+        }
         return protected(&cur_branch(&dir)?);
     }
     for refspec in pos.iter().skip(1) {
