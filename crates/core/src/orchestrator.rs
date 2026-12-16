@@ -646,6 +646,14 @@ pub(crate) fn log(ctx: &Ctx, cfg: &Config, t: &Event, from: &str, (text, files):
     emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))
 }
 
+/// Thread `t`'s sessions start sandboxed: an `all` thread always, a repo's thread as that repo's lanes do (#3248).
+pub fn sandboxed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event) -> bool {
+    t.fleet == "all"
+        || cfg
+            .fleet(&t.fleet)
+            .is_ok_and(|f| crate::spawn::repo::sandboxed(ctx, r, f))
+}
+
 /// The thread's conductor's working folder, one per thread: `<state dir>/conductor/<thread>/`, or `<[conductor] dir>/<thread>/`.
 pub fn dir(ctx: &Ctx, cfg: &Config, id: &str) -> std::path::PathBuf {
     let (new, old) = (
@@ -1347,7 +1355,7 @@ fn start(
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
     let offer = (guard == crate::acp::Guard::Judge).then(|| offered(cfg, &crate::models::Seen::read(r), fleet, &role));
-    let sandboxed = || t.fleet == "all" || crate::spawn::repo::sandboxed(ctx, r, f);
+    let sandboxed = || sandboxed(ctx, cfg, r, t);
     let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, guard, &catalog, offer.as_ref()), sandboxed) {
         Ok((cmd, _)) => cmd,
         Err(e) => {

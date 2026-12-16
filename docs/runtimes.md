@@ -180,7 +180,9 @@ integration head is `Legacy` (a root `AGENTS.md` or `CLAUDE.md`, no `.agents/ins
 as above (project and local settings, the profile copied in) until its move PR lands or `[limits] sandbox_wait_days`
 (7) pass since its move issue (`agent instructions: move AGENTS.md/CLAUDE.md to .agents/instructions.md`) was filed,
 then sandboxed with no repo text. An `all` thread is always sandboxed. `drover doctor`'s `legacy` row says which.
-That legacy branch, its key and its doctor line carry `remove-by: 2027-01-31`.
+That legacy branch, its key and its doctor line carry `remove-by: 2027-01-31`. `drover clean` lists the `CLAUDE.local.md` and
+`.claude/settings.local.json` a sandboxed thread's folder still holds from before, and `--yes` removes them and the
+emptied `.claude/` (#3250, `remove-by: 2027-03-01`).
 
 **Canary proof (ADR §1; 2026-12-17, the mini).** shed 0.3.2 with claude-acp 0.117.0 (Claude Code 2.1.337), on a
 signed-in shed account. A scratch git repo (branch `staging`, no remote) under a temp folder in `$HOME` had a distinct

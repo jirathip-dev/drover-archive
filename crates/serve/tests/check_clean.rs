@@ -1291,3 +1291,58 @@ fn the_lane_view_reads_logged_lanes_worktrees_never_a_legacy_alias_or_a_cleaned_
         "{calls:?}"
     );
 }
+
+#[test]
+fn clean_drops_harness_files_only_from_sandboxed_threads_folders_once() {
+    let d = tmpdir("clean-thread-files");
+    let threads = d.join("threads");
+    let moved = "\n[fleet.moved]\nrepo = \"jirathip-dev/moved\"\nlocal = \"/tmp/does-not-matter/moved\"\nintegration = \"staging\"\n\n[fleet.moved.role.impl]\nharness = \"claude\"\n";
+    let cfg = format!("{CONFIG}{moved}\n[orchestrator]\ndir = \"{}\"\n", threads.display());
+    let c = ctx(&d, &cfg);
+    let files = ["CLAUDE.local.md", ".claude/settings.local.json"];
+    for (ts, fleet, id) in [(10, "all", "t1"), (11, "moved", "t2"), (12, "sendmeter", "t3")] {
+        append(
+            &c.state,
+            &Event::new(ts, fleet, None, "thread-new", json!({"thread": id, "title": id})),
+        )
+        .unwrap();
+        for f in files {
+            let p = threads.join(id).join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        std::fs::write(threads.join(id).join(".brief.md"), "x").unwrap();
+    }
+    let head = |repo: &str, file: &str| {
+        format!("git -C /tmp/does-not-matter/{repo} cat-file -e refs/remotes/origin/staging:{file}")
+    };
+    let _sh = shed(&c, &[]);
+    let r = || {
+        Fake::default()
+            .reply(&head("moved", ".agents/instructions.md"), "")
+            .reply(&head("sendmeter", "AGENTS.md"), "")
+    };
+    let lines = |out: &str, word: &str| out.lines().filter(|l| l.starts_with(word)).count();
+    let (code, dry) = run(&c, &r(), &["clean"]);
+    assert_eq!((code, lines(&dry, "thread file ")), (0, 4), "{dry}");
+    assert!(!dry.contains(&threads.join("t3").display().to_string()), "{dry}");
+    assert!(threads.join("t1/CLAUDE.local.md").exists());
+    let (code, done) = run(&c, &r(), &["clean", "--yes"]);
+    assert_eq!((code, lines(&done, "removed thread file ")), (0, 4), "{done}");
+    for id in ["t1", "t2"] {
+        let t = threads.join(id);
+        assert!(
+            !t.join("CLAUDE.local.md").exists() && !t.join(".claude").exists(),
+            "{done}"
+        );
+        assert!(t.join(".brief.md").exists(), "{done}");
+    }
+    for f in files {
+        assert!(
+            threads.join("t3").join(f).exists(),
+            "the legacy repo's thread keeps {f}: {done}"
+        );
+    }
+    let (code, again) = run(&c, &r(), &["clean"]);
+    assert_eq!((code, lines(&again, "thread file ")), (0, 0), "{again}");
+}
