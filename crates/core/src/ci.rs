@@ -383,7 +383,15 @@ fn one(
                 .cause(&ci.call, j)
                 .unwrap_or_else(|e| Cause::unread(j.step.clone(), &crate::lanes::mask(&format!("{e:#}"))))
         });
-        for e in episode::step(&ep, &sight, cause.as_ref(), ctx.now, (&cfg.limits, w.rerun_first)) {
+        let first = match (
+            w.rerun_first,
+            w.name == nightly::NIGHTLY.name && !ci.mirror.nightly_blocks(name),
+        ) {
+            (_, true) => episode::First::File,
+            (true, false) => episode::First::Rerun,
+            (false, false) => episode::First::Strike,
+        };
+        for e in episode::step(&ep, &sight, cause.as_ref(), ctx.now, (&cfg.limits, first)) {
             let e = match (e, standing) {
                 (episode::Effect::File(c), Some(n)) => episode::Effect::Add(n, c),
                 (e, _) => e,
@@ -500,7 +508,9 @@ fn row(fleet: &str, (m, w): (&Mirror, &str), job: &str, ep: &Episode) -> Value {
             format!("#{issue} on {}", ep.reds.iter().cloned().collect::<Vec<_>>().join(", ")),
         ),
     };
-    json!({"fleet": fleet, "mirror": m.name, "watch": w, "job": job, "state": state, "detail": detail})
+    let report_only = w == nightly::NIGHTLY.name && !m.nightly_blocks(job);
+    json!({"fleet": fleet, "mirror": m.name, "watch": w, "job": job, "state": state, "detail": detail,
+        "report_only": report_only})
 }
 
 fn watch_words(roles: &[&str]) -> String {
@@ -553,9 +563,14 @@ pub fn show(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, as_json): (&st
     }
     for x in &rows {
         let s = |k: &str| x.at(k).as_str().unwrap_or_default().to_string();
+        let gate = if x.at("report_only").as_bool() == Some(true) {
+            " report-only"
+        } else {
+            ""
+        };
         writeln!(
             out,
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {}{gate} {}",
             s("fleet"),
             s("mirror"),
             s("watch"),
@@ -669,7 +684,7 @@ pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::R
         };
         let red: Vec<&str> = jobs
             .iter()
-            .filter(|(_, s)| !matches!(s.as_str(), Some("green" | "skipped")))
+            .filter(|(j, s)| m.nightly_blocks(j) && !matches!(s.as_str(), Some("green" | "skipped")))
             .map(|(j, _)| j.as_str())
             .collect();
         if !red.is_empty() {

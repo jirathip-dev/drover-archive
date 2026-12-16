@@ -76,6 +76,7 @@ name = "github"
 url = "https://github.com/owner/web"
 watch = ["push", "nightly"]     # subset of ["push", "nightly"]; [] disables CI watching; omitted keeps host defaults
 nightly_workflow = "nightly.yml" # GitHub workflow file to dispatch (default: "nightly.yml")
+nightly_blocking = ["nightly-coverage", "nightly-browser"] # nightly jobs that gate promote (default: every job)
 
 [[fleet.web.mirror]]
 name = "gitlab"
@@ -95,6 +96,7 @@ every = "off"         # no sweep for this fleet
   - `"mirror:<name>"` skips the local daily sweep; on the daily sweep schedule (when the integration head moved since the last dispatch and `sweep_hours` elapsed), `drover integration <fleet> sweep` dispatches nightly on that single mirror — GitHub `POST repos/{repo}/actions/workflows/{nightly_workflow}/dispatches` (`{"ref": "<integration>", "inputs": {"runner": "<nightly_runner>"}}`, omitting `inputs` when `nightly_runner` is unset) or GitLab `POST projects/{id}/pipeline` (`ref` + `variables` `NIGHTLY=1` and optional `NIGHTLY_RUNNER`) — and records a passive `nightly-dispatched` event `(fleet, mirror, sha, runner)` to prevent duplicate dispatches for the same head. A dispatch that never started a run (GitHub's 404 while the workflow file is not on the mirror's default branch `main` yet, an auth or network error) is never a red sweep: that head's sweep runs locally with its nightly part, a passive `nightly-fallback` `(fleet, mirror, sha, cause)` is logged once per head, and the promotion guard reads that local sweep at the head. `drover doctor` warns when a `mirror:` nightly or release names a workflow file missing from that mirror's default branch.
   - `"off"` disables both local daily sweeps and cloud nightly watches; `drover promote` does not block on nightly.
   - When `nightly` is omitted, `local_nightly` keeps backward compatibility (`true` -> `"local"`, `false` -> legacy off-host watch on every supported CI mirror). When `nightly` is set, it takes precedence over `local_nightly`.
+- **Per-mirror `nightly_blocking` (#3191):** the nightly jobs that gate `drover promote`, matched against the job name (or its part after ` / `). Unset, every job gates, as before. A red job not listed never blocks promote (`PROMOTE_BLOCKED` names only red listed jobs), `drover mirror ci` marks it `report-only`, and it files its issue on its first red night (no strike, no rerun); a green night of it closes the issue. Listed jobs keep the strike, then file.
 - **Per-mirror `watch`:** `watch` accepts `"push"` (release/push watch) and `"nightly"` (nightly watch), or `[]` to disable CI watching on a standby mirror. When `watch` is omitted on a supported CI host (GitHub, GitLab, Azure), `"push"` is active and `"nightly"` is active on the selected `nightly = "mirror:<name>"` mirror (or all supported CI mirrors under legacy `local_nightly = false`). `drover mirror ci <fleet>` and `drover mirror status <fleet>` show both each mirror's active `watch` roles and the fleet's active `nightly` target.
 
 ## Release target and public release asset mirroring (#2969)

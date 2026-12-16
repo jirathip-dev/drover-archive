@@ -120,6 +120,7 @@ paths = ["supabase/migrations/**"]
 # url = "https://github.com/<owner>/web"
 # watch = ["push", "nightly"]
 # nightly_workflow = "nightly.yml"
+# nightly_blocking = ["nightly-coverage", "nightly-browser"]   # #3191: nightly jobs that gate promote; the rest are report-only and file on their first red (unset: every job)
 # release_workflow = "release.yml"
 # publish_releases = false
 

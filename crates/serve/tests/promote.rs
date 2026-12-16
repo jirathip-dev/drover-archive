@@ -259,6 +259,46 @@ fn cloud_nightly_guard_enforces_green_watch_run_on_staging() {
 }
 
 #[test]
+fn only_nightly_blocking_jobs_gate_promote_and_every_job_blocks_with_the_key_unset() {
+    let _g = env_lock();
+    clear_lane();
+    let repo = setup_local_repo("promote-nightly-blocking", &[]);
+    let ci_mirror = setup_bare_mirror(&repo.dir, "gitlab", &repo.forge);
+    alias(&repo.forge, &ci_mirror, "git@gitlab.com:group/app.git");
+    let mirror = "[[fleet.sendmeter.mirror]]\nname = \"gl\"\nurl = \"git@gitlab.com:group/app.git\"\n";
+    let unset = local_config(&repo.forge, &repo.work, "local_nightly = false\n", mirror);
+    let blocking = local_config(
+        &repo.forge,
+        &repo.work,
+        "local_nightly = false\n",
+        &format!("{mirror}nightly_blocking = [\"nightly-coverage\", \"nightly-browser\"]\n"),
+    );
+    let c = ctx(&repo.dir, &unset);
+
+    let jobs = json!({"nightly / nightly-perf": "red", "nightly / nightly-coverage": "green"});
+    record_nightly_watch(&c, 100, "10", &repo.staging_sha, &jobs);
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "with the key unset a red perf job blocks: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+    assert!(out.contains("nightly-perf"), "out={out}");
+
+    std::fs::write(&c.config, &blocking).unwrap();
+    let jobs = json!({"nightly / nightly-perf": "red", "nightly / nightly-coverage": "red"});
+    record_nightly_watch(&c, 200, "11", &repo.staging_sha, &jobs);
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "a red blocking job blocks: {out}");
+    assert!(out.contains("REFUSED PROMOTE_BLOCKED"), "out={out}");
+    assert!(out.contains("red (nightly / nightly-coverage)"), "out={out}");
+    assert!(!out.contains("nightly-perf"), "a report-only job is never named: {out}");
+
+    let jobs = json!({"nightly / nightly-perf": "red", "nightly / nightly-coverage": "green"});
+    record_nightly_watch(&c, 300, "12", &repo.staging_sha, &jobs);
+    let (code, out) = run(&c, &Real, &["promote", "sendmeter"]);
+    assert_eq!(code, 0, "a red report-only job never blocks: {out}");
+    assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
+}
+
+#[test]
 fn local_nightly_gates_enforce_latest_sweep_checked_green() {
     let _g = env_lock();
     clear_lane();

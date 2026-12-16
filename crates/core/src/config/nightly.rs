@@ -99,6 +99,13 @@ impl Mirror {
         }
     }
 
+    /// Whether nightly `job` gates promotion: unset `nightly_blocking` blocks on every job; a name matches the job or its ` / ` suffix.
+    pub fn nightly_blocks(&self, job: &str) -> bool {
+        self.nightly_blocking
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|n| job == n || job.ends_with(&format!(" / {n}"))))
+    }
+
     /// The effective CI watch roles active on this mirror for fleet `f`.
     pub fn active_watches(&self, f: &Fleet) -> Vec<&'static str> {
         ["push", "nightly"]
@@ -120,6 +127,9 @@ pub(super) fn check(name: &str, f: &Fleet) -> Result<()> {
         }
         if m.nightly_workflow.as_deref().is_some_and(|w| w.trim().is_empty()) {
             bail!("{at}: nightly_workflow is empty");
+        }
+        if m.nightly_blocking.iter().flatten().any(|j| j.trim().is_empty()) {
+            bail!("{at}: nightly_blocking names an empty job");
         }
     }
     if f.nightly_runner.as_ref().is_some_and(Runners::empty) {

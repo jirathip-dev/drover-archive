@@ -658,6 +658,62 @@ fn the_second_red_night_files_one_nightly_issue_and_a_third_adds_to_it() {
     }
 }
 
+fn blocking_world(name: &str, h: Host, blocking: &str) -> drover::Ctx {
+    let cfg = config(h)
+        .replacen("[fleet.sendmeter]\n", "[fleet.sendmeter]\nlocal_nightly = false\n", 1)
+        .replacen(
+            "public = false\n\n[fleet.sendmeter.role",
+            &format!("public = false\nnightly_blocking = [\"{blocking}\"]\n\n[fleet.sendmeter.role"),
+            1,
+        );
+    let host = match h {
+        Host::Gitlab => "gitlab",
+        Host::Github => "github",
+        Host::Azure => "azure",
+    };
+    ctx(&tmpdir(&format!("mirror-ci-blocking-{name}-{host}")), &cfg)
+}
+
+#[test]
+fn a_report_only_job_files_on_its_first_red_night_and_a_blocking_one_strikes() {
+    for h in HOSTS {
+        let c = blocking_world("report", h, "nightly-coverage");
+        night(&c, h, (100, St::Green));
+        let f = night(&c, h, (101, St::Red));
+        assert!(!f.called(h.rerun_line()), "a report-only red is not rerun");
+        let made = filed(&f);
+        assert_eq!(
+            made.len(),
+            1,
+            "a report-only red files on first sight: {:?}",
+            f.calls.borrow()
+        );
+        assert!(
+            made[0].contains("--title nightly: sendmeter red at 4f1c2a0"),
+            "{}",
+            made[0]
+        );
+        let red = kinds(&c, "watch-red");
+        assert_eq!((red.len(), red[0].issue), (1, Some(ISSUE)));
+        let (code, out) = run(&c, &Fake::default(), &["mirror", "ci", "sendmeter"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains(&format!("{} red report-only #{ISSUE}", h.job())), "{out}");
+        let f = night(&c, h, (102, St::Green));
+        assert!(f.called("gh issue close"), "{:?}", f.calls.borrow());
+
+        let c = blocking_world("strike", h, "build-image");
+        night(&c, h, (100, St::Green));
+        let f = night(&c, h, (101, St::Red));
+        assert_eq!(
+            filed(&f),
+            Vec::<String>::new(),
+            "a blocking job's first red is a strike"
+        );
+        let red = kinds(&c, "watch-red");
+        assert_eq!((red.len(), red[0].issue), (1, None));
+    }
+}
+
 #[test]
 fn a_green_night_closes_the_nightly_issue() {
     for h in HOSTS {

@@ -19,6 +19,8 @@ pub struct Mirror {
     pub watch: Option<Vec<String>>,
     /// Workflow file dispatched for cloud nightly on this mirror (default `"nightly.yml"` on GitHub).
     pub nightly_workflow: Option<String>,
+    /// Nightly jobs that gate promotion; the rest are report-only and file on their first red (unset = every job).
+    pub nightly_blocking: Option<Vec<String>>,
     /// Mirror locally built release assets and `SHA256SUMS` to GitHub Releases on this mirror (default `false`).
     #[serde(default)]
     pub publish_releases: bool,

@@ -195,35 +195,38 @@ pub fn fresh(ep: &Episode, seen: &Seen) -> bool {
     seen.red() && ep.last.is_none_or(|l| seen.at() > l)
 }
 
-fn red(ep: &Episode, seen: &Seen, c: &Cause, (l, rerun_first): (&Limits, bool)) -> Vec<Effect> {
-    let first = |c: &Cause| match c {
-        Cause::Code { .. } if !rerun_first => Effect::Strike(c.clone()),
+fn red(ep: &Episode, seen: &Seen, c: &Cause, (l, first): (&Limits, First)) -> Vec<Effect> {
+    let opening = |c: &Cause| match (first, c) {
+        (First::File, _) => Effect::File(c.clone()),
+        (First::Strike, Cause::Code { .. }) => Effect::Strike(c.clone()),
         _ => Effect::Rerun(c.clone()),
     };
     match (&ep.phase, c) {
         (Phase::Green | Phase::Strike, _) if seen.newer_running => vec![],
         (Phase::Down, _) if seen.newer_running => vec![Effect::Up],
-        (Phase::Down, _) => vec![Effect::Up, first(c)],
+        (Phase::Down, _) => vec![Effect::Up, opening(c)],
         (Phase::Rerun { infra, .. }, Cause::Infra(w)) if u64::from(*infra) >= l.check_infra_tries => {
             vec![Effect::Down(w.clone())]
         }
-        (Phase::Green, _) => vec![first(c)],
+        (Phase::Green, _) => vec![opening(c)],
         (Phase::Rerun { .. } | Phase::Strike, Cause::Infra(_)) => vec![Effect::Rerun(c.clone())],
-        (Phase::Rerun { .. }, Cause::Code { .. }) if !rerun_first => vec![first(c)],
+        (Phase::Rerun { .. }, Cause::Code { .. }) if first != First::Rerun => vec![opening(c)],
         (Phase::Rerun { .. } | Phase::Strike, Cause::Code { .. }) => vec![Effect::File(c.clone())],
         (Phase::Red { issue, .. }, Cause::Code { .. }) => vec![Effect::Add(*issue, c.clone())],
         (Phase::Red { .. }, Cause::Infra(_)) => vec![],
     }
 }
 
-/// The effects of one sight of a job on its episode: pure, no call made; `rerun_first` false makes a first code red a strike, not a rerun.
-pub fn step(
-    ep: &Episode,
-    seen: &Seen,
-    cause: Option<&Cause>,
-    now: u64,
-    (l, rerun_first): (&Limits, bool),
-) -> Vec<Effect> {
+/// What a job's first red does: rerun it, strike it (the next red files), or file at once (a report-only job).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    Rerun,
+    Strike,
+    File,
+}
+
+/// The effects of one sight of a job on its episode: pure, no call made; `first` says what its first red does.
+pub fn step(ep: &Episode, seen: &Seen, cause: Option<&Cause>, now: u64, (l, first): (&Limits, First)) -> Vec<Effect> {
     let mut out = match &ep.phase {
         _ if seen.behind(ep) => vec![],
         Phase::Rerun { .. } if seen.green() => vec![Effect::Flake],
@@ -232,7 +235,7 @@ pub fn step(
             vec![Effect::Close(*issue)]
         }
         _ => match cause.filter(|_| fresh(ep, seen)) {
-            Some(c) => red(ep, seen, c, (l, rerun_first)),
+            Some(c) => red(ep, seen, c, (l, first)),
             None => vec![],
         },
     };
@@ -313,7 +316,7 @@ mod tests {
             job: Some(j),
             newer_running: false,
         };
-        step(ep, &seen, c, 0, (Limits::fallback(), true))
+        step(ep, &seen, c, 0, (Limits::fallback(), First::Rerun))
     }
 
     #[test]
@@ -419,9 +422,9 @@ mod tests {
             newer_running: false,
         };
         let l = Limits::fallback();
-        assert_eq!(step(&ep, &seen, None, 60, (l, true)), vec![]);
+        assert_eq!(step(&ep, &seen, None, 60, (l, First::Rerun)), vec![]);
         assert_eq!(
-            step(&ep, &seen, None, l.base_red_hours * 3600, (l, true)),
+            step(&ep, &seen, None, l.base_red_hours * 3600, (l, First::Rerun)),
             vec![Effect::Long(9)]
         );
     }
@@ -435,7 +438,13 @@ mod tests {
             newer_running: true,
         };
         assert_eq!(
-            step(&Episode::default(), &seen, Some(&c), 0, (Limits::fallback(), true)),
+            step(
+                &Episode::default(),
+                &seen,
+                Some(&c),
+                0,
+                (Limits::fallback(), First::Rerun)
+            ),
             vec![]
         );
     }
@@ -450,7 +459,7 @@ mod tests {
                 job: Some(&j),
                 newer_running: false,
             };
-            step(ep, &seen, Some(c), 0, (Limits::fallback(), false))
+            step(ep, &seen, Some(c), 0, (Limits::fallback(), First::Strike))
         };
         assert_eq!(night(&Episode::default(), 7, &c), vec![Effect::Strike(c.clone())]);
         assert_eq!(
@@ -463,7 +472,25 @@ mod tests {
             ..Episode::default()
         };
         assert_eq!(night(&struck, 7, &c), vec![]);
-        assert_eq!(night(&struck, 8, &c), vec![Effect::File(c)]);
+        assert_eq!(night(&struck, 8, &c), vec![Effect::File(c.clone())]);
+        let (r, j) = (run(7, RunEnd::Red), job(7, 1, JobEnd::Red));
+        let seen = Seen {
+            run: &r,
+            job: Some(&j),
+            newer_running: false,
+        };
+        for cause in [&c, &infra] {
+            assert_eq!(
+                step(
+                    &Episode::default(),
+                    &seen,
+                    Some(cause),
+                    0,
+                    (Limits::fallback(), First::File)
+                ),
+                vec![Effect::File(cause.clone())]
+            );
+        }
     }
 
     #[test]
