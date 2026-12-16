@@ -343,11 +343,9 @@ impl Checkout {
         self.slot.as_ref().is_some_and(|s| s.first)
     }
 
-    /// The cache sign in a red part's `log` on a warm slot: the slot, not the tree, may be at fault.
+    /// The cache sign in a red part's `log` on a slot, warm or cold: the slot, not the tree, may be at fault.
     pub fn suspect(&self, log: &Path) -> Option<String> {
-        if self.cold || self.slot.is_none() {
-            return None;
-        }
+        self.slot.as_ref()?;
         let text = std::fs::read_to_string(log).ok()?;
         let line = text.lines().find(|l| CACHE_SIGNS.iter().any(|s| l.contains(s)))?;
         Some(line.trim().to_string())

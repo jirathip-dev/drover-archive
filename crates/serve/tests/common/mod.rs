@@ -1038,7 +1038,13 @@ pub fn drover_bin() -> &'static str {
                 "debug" => "dev",
                 p => p,
             };
-            let o = std::process::Command::new(env!("CARGO"))
+            let cargo = Path::new(env!("CARGO"));
+            let mut build = std::process::Command::new(cargo);
+            let rustc = cargo.with_file_name("rustc");
+            if rustc.is_file() {
+                build.env("RUSTC", rustc);
+            }
+            let o = build
                 .args([
                     "build",
                     "--frozen",

@@ -160,43 +160,73 @@ fn a_runs_second_step_reads_what_its_first_wrote_in_the_slot_it_holds_throughout
     );
 }
 
+const E0514: &str = "error[E0514]: found crate `autocfg` compiled by an incompatible version of rustc";
+
 #[test]
-fn a_cache_sign_in_a_red_warm_part_drops_the_slot_and_runs_again_cold_where_red_is_red() {
+fn an_e0514_part_clears_its_slot_before_each_infra_try_and_ends_checks_down_never_red() {
     let w = world("sl-sign");
     let fake = Fake::default();
     let r = Host::new(&fake);
     commit_on(&w, "staging", &[("step.sh", "echo green\n")]);
     pipeline(&w, "build", BUILD);
     assert_eq!(started(&w, &r, "build").1, 0);
-    let bad = "echo 'error[E0786]: found invalid metadata files for crate `serde`'\nexit 101\n";
-    commit_on(&w, "staging", &[("step.sh", bad)]);
+    let bad = format!(
+        "[ -e target/left ] && echo 'saw what a try left'\nmkdir -p target && touch target/left\necho '{E0514}'\nexit 101\n"
+    );
+    commit_on(&w, "staging", &[("step.sh", bad.as_str())]);
 
     let (id, code, out) = started(&w, &r, "build");
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("queued again, an infra try (error[E0786]"), "{out}");
+    assert!(out.contains("queued again, an infra try (error[E0514]"), "{out}");
     let run = runs::get(&w.c, id).unwrap().unwrap();
     assert_eq!((run.state.as_str(), run.infra, run.cold), ("queued", 1, true));
+    assert!(!slot(&w, 0).exists(), "the slot is deleted");
+
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "{out}");
+    let l = log(&w, id, 0);
+    assert!(l.contains("# drover slot 0: cold (a suspect slot was dropped)"), "{l}");
+    assert!(out.contains("queued again, an infra try (error[E0514]"), "{out}");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().infra, 2, "{out}");
+    assert!(!slot(&w, 0).exists(), "a cold slot with the sign is cleared too");
+
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("held after 3 infra tries (error[E0514]"), "{out}");
+    assert!(!log(&w, id, 0).contains("saw what a try left"), "{}", log(&w, id, 0));
+    let run = runs::get(&w.c, id).unwrap().unwrap();
+    assert_eq!((run.state.as_str(), run.infra), ("held", 3));
     assert_eq!(
         steps(&w, id),
         [("b".to_string(), "queued".to_string())],
         "no failure step"
     );
-    assert!(!slot(&w, 0).exists(), "the slot is deleted");
-    let ev = kinds(&w, "slot-dropped");
-    assert_eq!(ev.len(), 1, "{ev:?}");
-    assert_eq!(
-        (&ev[0].data["slot"], &ev[0].data["run"]),
-        (&serde_json::json!("slot-0"), &serde_json::json!(id))
-    );
+    assert_eq!(kinds(&w, "slot-dropped").len(), 3);
+    assert_eq!(kinds(&w, "checks-down").len(), 1);
     assert!(kinds(&w, "pipeline-failed").is_empty());
+}
 
+#[test]
+fn a_slot_whose_target_holds_an_rlib_from_another_rustc_passes_on_its_first_retry() {
+    let w = world("sl-stale");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let left = "mkdir -p target/debug/deps && touch target/debug/.cargo-lock target/debug/deps/libautocfg-0bf6.rlib\n";
+    commit_on(&w, "staging", &[("Cargo.toml", "[package]\n"), ("step.sh", left)]);
+    pipeline(&w, "build", BUILD);
+    assert_eq!(started(&w, &r, "build").1, 0);
+    assert!(slot(&w, 0).join("co/target/debug/deps/libautocfg-0bf6.rlib").exists());
+    let reads =
+        format!("if [ -e target/debug/deps/libautocfg-0bf6.rlib ]; then echo '{E0514}'; exit 101; fi\necho built\n");
+    commit_on(&w, "staging", &[("step.sh", reads.as_str())]);
+
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("queued again, an infra try (error[E0514]"), "{out}");
     let (code, out) = go(&w, &r, id);
-    assert_eq!(code, 1, "{out}");
-    let l = log(&w, id, 0);
-    assert!(l.contains("# drover slot 0: cold (a suspect slot was dropped)"), "{l}");
-    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "failure", "{out}");
-    assert_eq!(steps(&w, id), [("b".to_string(), "failure".to_string())]);
-    assert_eq!(kinds(&w, "pipeline-failed").len(), 1);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "success", "{out}");
+    assert!(log(&w, id, 0).contains("built"), "{}", log(&w, id, 0));
 }
 
 #[test]
