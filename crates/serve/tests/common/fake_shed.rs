@@ -85,6 +85,8 @@ pub struct State {
     pub tools_missing: Vec<Value>,
     /// The last start phase a prompt to an ACP terminal gets (none: all four, `spawned` to `first_token`).
     pub phase_last: Option<String>,
+    /// What an ACP `run` with a model or effort reports as its session (none: that model and effort).
+    pub session: Option<Value>,
     /// Real shed's refusals: `rm` of a live terminal is `STILL_RUNNING`, `run` of a taken name `NAME_TAKEN`.
     pub strict: bool,
 }
@@ -600,8 +602,12 @@ fn run(name: String, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if let Some(why) = st.run_errors.pop_front() {
         return Err(RpcError::new(ErrorCode::Io, why));
     }
-    let t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
+    let mut t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
         "state": "running", "flow": flow("running"), "exit": null, "pid": 9, "acp": p["acp"]});
+    if !p["model"].is_null() || !p["effort"].is_null() {
+        let own = json!({"id": format!("{name}-session"), "model": p["model"], "effort": p["effort"]});
+        t["session"] = st.session.clone().unwrap_or(own);
+    }
     st.terms.insert(name, t.clone());
     if st.adapters && p["acp"].is_string() && p["cmd"].as_array().is_some_and(|c| !c.is_empty()) {
         let out = adapter(p);

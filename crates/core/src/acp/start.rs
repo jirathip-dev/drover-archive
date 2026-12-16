@@ -22,12 +22,14 @@ pub fn of(
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
     let catalog = crate::agents::Catalog::read(r)?;
-    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog))?;
+    let offer =
+        (guard == Guard::Judge).then(|| crate::models::Seen::read(r).offer(cfg, Some(id), &cfg.account(fleet, role)));
+    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog, offer.as_ref()))?;
     let (own, h) = (guard == Guard::Judge, providers::get(&p.harness));
-    p.model = p
-        .model
-        .take()
-        .filter(|_| if own { agent.takes_model } else { h.takes_model() });
+    p.model = p.model.take().filter(|m| match &offer {
+        Some(o) => crate::agents::fits(Some(&agent), o, Some(m), None).is_ok(),
+        None => h.takes_model(),
+    });
     p.effort = (p.effort.take()).filter(|e| {
         if own {
             agent.efforts.contains(e)
@@ -36,9 +38,9 @@ pub fn of(
         }
     });
     let f = cfg.fleet(fleet)?;
-    if guard == Guard::Judge {
+    if let Some(o) = &offer {
         let own = f.role(role)?;
-        crate::agents::fits(&agent, own.model.as_deref(), own.effort.as_deref())?;
+        crate::agents::fits(Some(&agent), o, own.model.as_deref(), own.effort.as_deref())?;
     }
     if f.family(role) == "rev" {
         same_vendor(ctx, cfg, fleet, &agent, &catalog)?;
@@ -58,11 +60,11 @@ pub fn of(
     Ok((acp, agent, guard))
 }
 
-/// An ACP lane's start for plan `p` on agent `id`, refused `ACP_UNGUARDED` when its guard cannot run here.
+/// An ACP lane's start for plan `p` on agent `id` (a judged one runs a model it fits with `offer`), refused `ACP_UNGUARDED` when its guard cannot run here.
 pub fn acp_cmd(
     ctx: &Ctx,
     p: &Plan,
-    (id, guard, catalog): (&str, Guard, &crate::agents::Catalog),
+    (id, guard, catalog, offer): (&str, Guard, &crate::agents::Catalog, Option<&crate::models::Offer>),
 ) -> Result<(term::Acp, crate::agents::Agent)> {
     let dir = providers::profiles_root(ctx).join(&p.profile);
     let why = match guard {
@@ -91,7 +93,8 @@ pub fn acp_cmd(
         cmd: crate::acp::command(ctx, &agent.keys),
         secs: ctx.limits().acp_judge_secs,
         env: p.judge_env(),
-        model: p.model.clone().filter(|_| own && agent.takes_model),
+        model: (p.model.clone())
+            .filter(|m| own && offer.is_some_and(|o| crate::agents::fits(Some(&agent), o, Some(m), None).is_ok())),
         effort: p.effort.clone().filter(|e| own && agent.efforts.contains(e)),
     });
     let acp = term::Acp {

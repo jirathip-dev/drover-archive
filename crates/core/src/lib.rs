@@ -389,7 +389,9 @@ fn check_wanted(
                 _ => {}
             }
         }
-        models::Seen::read(r).for_role(cfg, fleet, role, &to).check(m)?;
+        let offer = models::Seen::read(r).for_role(cfg, fleet, role, &to);
+        let catalog = agents::Catalog::read(r).unwrap_or_default();
+        agents::fits(catalog.get(&offer.agent), &offer, Some(m), None)?;
     }
     Ok(())
 }

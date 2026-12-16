@@ -33,7 +33,7 @@ impl Shed {
     fn call(&self, r: &dyn Runner, m: Method, params: impl serde::Serialize) -> Result<Value> {
         shed::call(r, &self.0.wire, m, json!(params))
     }
-    /// Start ACP lane `name` (`acp_params`: shed makes its bridge) in one `run` call. A terminal of that name an earlier lane left exited is removed first.
+    /// Start ACP lane `name` (`acp_params`: shed makes its bridge) in one `run` call; a judged start with a model or effort errs `SESSION_MODEL` (the lane killed) unless its ready session reports them. A terminal of that name an earlier lane left exited is removed first.
     pub fn start(
         &self,
         ctx: &crate::Ctx,
@@ -47,7 +47,30 @@ impl Shed {
             crate::session::transcript::archive(r, ctx, name)?;
             self.rm(r, name)?;
         }
-        shed::run(r, &self.0.wire, &self.acp_params(name, labels, cwd, acp))
+        shed::run(r, &self.0.wire, &self.acp_params(name, labels, cwd, acp))?;
+        match &acp.judge {
+            Some(j) if j.model.is_some() || j.effort.is_some() => self.confirm(r, name, j),
+            _ => Ok(()),
+        }
+    }
+    fn confirm(&self, r: &dyn Runner, name: &str, j: &Judged) -> Result<()> {
+        let limit = std::time::Duration::from_secs(r.limits().acp_start_minutes.saturating_mul(60));
+        let up = self.ready(r, name, limit)?;
+        let t = self.call(r, Method::Get, Target { name: name.into() })?;
+        let said = |k: &str| t.get("session").and_then(|s| s.get(k)).and_then(Value::as_str);
+        let (model, effort) = (said("model"), said("effort"));
+        let same = |want: &Option<String>, got: Option<&str>| want.as_deref().is_none_or(|w| got == Some(w));
+        if up && same(&j.model, model) && same(&j.effort, effort) {
+            return Ok(());
+        }
+        self.call(r, Method::Kill, Target { name: name.into() }).ok();
+        crate::gate::refused(
+            "SESSION_MODEL",
+            format!(
+                "lane {name}'s session runs model {model:?} at effort {effort:?}, not the role's {:?} at {:?}; it is stopped and no prompt was sent: pick a model and effort `shed models ls` lists for the agent",
+                j.model, j.effort
+            ),
+        )
     }
     /// Remove session `name`.
     pub fn rm(&self, r: &dyn Runner, name: &str) -> Result<()> {

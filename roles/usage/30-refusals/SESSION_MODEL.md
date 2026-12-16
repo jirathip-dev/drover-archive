@@ -1,0 +1,1 @@
+- SESSION_MODEL: spawn, a thread's start: a judged ACP lane's ready session reports another model or effort than the role's (or none), so drover stops it before the first prompt; pick a model and effort `shed models ls` lists for the agent

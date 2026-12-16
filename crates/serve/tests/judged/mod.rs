@@ -154,6 +154,123 @@ fn a_judged_agent_with_a_bad_value_is_refused() {
     );
 }
 
+fn picks_in_session(cmd: &[&str]) -> Fake {
+    judged_on(
+        &json!([{"id": "fake-acp", "source": "built-in",
+            "provider": {"agent": "fake", "model_args": [], "model_env": null, "efforts": ["medium"], "install": "fake install"},
+            "installed": {"id": "fake-acp", "version": "1.0.0", "distribution": "binary", "cmd": cmd}}])
+        .to_string(),
+    )
+}
+
+fn session_lane(name: &str, model: &str, effort: &str) -> (FakeShed, drover::Ctx) {
+    let b = FakeShed::new();
+    ready(&b);
+    b.lock().models = Some(json!([{"agent": "fake-acp", "account": "work",
+        "models": [["gpt-6.3-astra", "GPT-6.3 Astra"]], "seen": 1, "age_secs": 60}]));
+    let cfg = judged_config(&b.sock).replace(
+        "model = \"opus\"",
+        &format!("model = \"{model}\"\neffort = \"{effort}\""),
+    );
+    let c = acp_ctx(name, &cfg);
+    stamp(&c, "guarded");
+    (b, c)
+}
+
+#[test]
+fn a_role_on_an_agent_that_picks_its_model_in_session_runs_a_model_shed_lists() {
+    let (b, c) = session_lane("acp-session-model", "gpt-6.3-astra", "medium");
+    let f = picks_in_session(&["env"]);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl", "--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "{out}");
+    let start = b.started();
+    assert_eq!(
+        (&start["model"], &start["effort"]),
+        (&json!("gpt-6.3-astra"), &json!("medium")),
+        "{start}"
+    );
+}
+
+#[test]
+fn a_model_or_effort_shed_does_not_list_for_the_agent_is_refused() {
+    let (b, c) = session_lane("acp-session-unlisted", "gpt-9", "medium");
+    let f = picks_in_session(&["env"]);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl", "--dry-run"]);
+    assert!(
+        code == 3
+            && out.contains("REFUSED BAD_VALUE: model \"gpt-9\" is not one agent fake-acp offers: shed has [\"gpt-6.3-astra\"], recorded 60s ago on account work"),
+        "{out}"
+    );
+    let (b, c) = session_lane("acp-session-effort", "gpt-6.3-astra", "high");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl", "--dry-run"]);
+    assert!(
+        code == 3 && out.contains("REFUSED BAD_VALUE: agent fake-acp takes no effort \"high\" ([\"medium\"])"),
+        "{out}"
+    );
+    assert!(b.all("run").is_empty(), "nothing started");
+}
+
+#[test]
+fn an_agent_with_no_model_args_and_no_models_record_takes_no_model() {
+    let (b, c) = session_lane("acp-session-none", "gpt-6.3-astra", "medium");
+    b.lock().models = Some(json!([]));
+    let (code, out) = run(
+        &c,
+        &b.cli(&picks_in_session(&["env"])),
+        &["spawn", "sendmeter", "12", "impl", "--dry-run"],
+    );
+    assert!(
+        code == 3 && out.contains("REFUSED BAD_VALUE: agent fake-acp takes no model, not \"gpt-6.3-astra\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_session_on_another_model_than_the_roles_fails_the_start_before_any_prompt() {
+    let (b, c) = session_lane("acp-session-other", "gpt-6.3-astra", "medium");
+    b.lock().session = Some(json!({"id": "s", "model": "gpt-5-mini", "effort": "medium"}));
+    let (code, out) = run(
+        &c,
+        &b.cli(&picks_in_session(&["env"])),
+        &["spawn", "sendmeter", "12", "impl"],
+    );
+    assert!(
+        code == 3
+            && out.contains("REFUSED SESSION_MODEL")
+            && out.contains("runs model Some(\"gpt-5-mini\")")
+            && out.contains("not the role's Some(\"gpt-6.3-astra\")"),
+        "{out}"
+    );
+    assert!(b.briefed().is_empty(), "no prompt sent: {:?}", b.briefed());
+    let lane = b.started()["name"].as_str().unwrap().to_string();
+    assert!(b.called("kill", &lane), "the lane is stopped: {:?}", b.methods());
+}
+
+#[test]
+fn drover_set_and_spawn_take_the_same_models_for_an_agent_that_picks_in_session() {
+    let (b, c) = session_lane("acp-session-set", "gpt-6.3-astra", "medium");
+    let f = picks_in_session(&["env"]);
+    let set = |m: &str| {
+        run(
+            &c,
+            &b.cli(&f),
+            &["set", "sendmeter", "rev", "--agent", "fake-acp", "--model", m],
+        )
+    };
+    let (code, out) = set("gpt-6.3-astra");
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = set("gpt-9");
+    assert!(
+        code == 3 && out.contains("REFUSED BAD_VALUE: model \"gpt-9\" is not one agent fake-acp offers"),
+        "{out}"
+    );
+    b.lock().models = Some(json!([]));
+    let (code, out) = set("gpt-6.3-astra");
+    assert!(code == 3 && out.contains("agent fake-acp takes no model"), "{out}");
+}
+
 #[test]
 fn the_test_run_lets_only_an_agent_that_asks_first_start() {
     let exe = crate::common::drover_bin();

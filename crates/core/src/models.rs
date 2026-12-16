@@ -11,7 +11,7 @@ pub struct Seen(std::result::Result<Vec<SeenModels>, String>);
 /// Where an agent's model list came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    Shed { age_secs: u64 },
+    Shed { age_secs: u64, account: String },
     NoRecord,
     Fleet(String),
     NoAgent,
@@ -63,7 +63,10 @@ impl Seen {
         Offer {
             agent: agent.into(),
             models: rec.map_or_else(Vec::new, |s| s.models.iter().map(|m| m[0].clone()).collect()),
-            source: rec.map_or(Source::NoRecord, |s| Source::Shed { age_secs: s.age_secs }),
+            source: rec.map_or(Source::NoRecord, |s| Source::Shed {
+                age_secs: s.age_secs,
+                account: s.account.clone(),
+            }),
         }
     }
 
@@ -87,6 +90,11 @@ impl Seen {
 }
 
 impl Offer {
+    /// Whether a list says which models the agent takes: shed's record of them, or fleet.toml's while shed cannot say.
+    pub fn listed(&self) -> bool {
+        matches!(self.source, Source::Shed { .. } | Source::Fleet(_)) && !self.models.is_empty()
+    }
+
     /// `BAD_VALUE` unless `model` is one the agent offers, naming the agent and its list, or why there is none.
     pub fn check(&self, model: &str) -> Result<()> {
         if self.models.iter().any(|m| m == model) {
@@ -101,8 +109,8 @@ impl Offer {
             Source::Fleet(why) => {
                 format!("model {model:?} is not in fleet.toml's `models` {all:?} for agent {a} (shed's models.ls: {why})")
             }
-            Source::Shed { age_secs } => format!(
-                "model {model:?} is not one agent {a} offers: shed has {all:?}, recorded {} ago",
+            Source::Shed { age_secs, account } => format!(
+                "model {model:?} is not one agent {a} offers: shed has {all:?}, recorded {} ago on account {account}",
                 crate::events::age(*age_secs)
             ),
         };

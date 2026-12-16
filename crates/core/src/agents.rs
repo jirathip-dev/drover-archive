@@ -93,12 +93,21 @@ pub fn installed(c: &Catalog, id: &str) -> Result<Agent> {
     Ok(a.clone())
 }
 
-/// `BAD_VALUE` when a role's own model or effort is one agent `a` does not take.
-pub fn fits(a: &Agent, model: Option<&str>, effort: Option<&str>) -> Result<()> {
-    if let Some(m) = model.filter(|_| !a.takes_model) {
-        return crate::gate::refused("BAD_VALUE", format!("agent {} takes no model, not {m:?}", a.id));
+/// `BAD_VALUE` unless agent `a` (none: not in shed's list) takes `model` and `effort`: a model `o` lists, else one its provider's `model_env`/`model_args` carry.
+pub fn fits(a: Option<&Agent>, o: &crate::models::Offer, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+    if let Some(m) = model {
+        match a {
+            Some(a) if !o.listed() && !a.takes_model => {
+                return crate::gate::refused(
+                    "BAD_VALUE",
+                    format!("agent {} takes no model, not {m:?}: no model_args or model_env, and shed lists no models for it", a.id),
+                );
+            }
+            Some(_) if !o.listed() => {}
+            _ => o.check(m)?,
+        }
     }
-    if let Some(e) = effort.filter(|e| !a.efforts.iter().any(|x| x == e)) {
+    if let Some((a, e)) = a.zip(effort).filter(|(a, e)| !a.efforts.iter().any(|x| x == e)) {
         return crate::gate::refused(
             "BAD_VALUE",
             format!("agent {} takes no effort {e:?} ({:?})", a.id, a.efforts),
