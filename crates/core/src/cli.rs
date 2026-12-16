@@ -447,8 +447,10 @@ enum Cmd {
         #[arg(help = "Write the page as static files into this dir instead of serving (docs/serve.md)")]
         #[arg(long)]
         export: Option<std::path::PathBuf>,
-        #[arg(help = "With --export: the inert demo, its shed/gh/host reads canned in runner.json next to fleet.toml")]
-        #[arg(long, requires = "export")]
+        #[arg(
+            help = "The inert demo, its shed/gh/host reads canned in runner.json next to fleet.toml: exported, or live on --addr with no handover, webhooks or scene device"
+        )]
+        #[arg(long)]
         demo: bool,
     },
     #[command(about = "Web push to the page's subscribed devices")]
@@ -1429,7 +1431,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             demo,
             ..
         } => crate::timer::export(ctx, r, &dir, demo)?,
-        Cmd::Serve { addr, read_only, .. } => crate::timer::serve(ctx, r, &addr, read_only)?,
+        Cmd::Serve {
+            addr, read_only, demo, ..
+        } => crate::timer::serve(ctx, r, &addr, read_only, demo)?,
         Cmd::Push { cmd: PushCmd::Test } => {
             let cfg = Config::load(&ctx.config)?;
             let Some(sub) = cfg.webpush_sub() else {

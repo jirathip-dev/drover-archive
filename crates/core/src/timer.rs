@@ -226,14 +226,11 @@ pub fn serve_exe(ctx: &Ctx) -> PathBuf {
 }
 
 /// `drover serve --addr`: the linked page server's, else `drover-serve`'s (#1755).
-pub fn serve(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool) -> Result<()> {
+pub fn serve(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, demo: bool) -> Result<()> {
+    let flags = [read_only.then_some("--read-only"), demo.then_some("--demo")];
     match crate::SERVE.get() {
-        Some(s) => (s.0)(ctx, r, addr, read_only),
-        None => serve_exec(
-            ctx,
-            &["--addr".as_ref(), addr.as_ref()],
-            read_only.then_some("--read-only"),
-        ),
+        Some(s) => (s.0)(ctx, r, addr, read_only, demo),
+        None => serve_exec(ctx, &["--addr".as_ref(), addr.as_ref()], &flags),
     }
 }
 
@@ -241,15 +238,19 @@ pub fn serve(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool) -> Result<(
 pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &Path, demo: bool) -> Result<()> {
     match crate::SERVE.get() {
         Some(s) => (s.1)(ctx, r, dir, demo),
-        None => serve_exec(ctx, &["--export".as_ref(), dir.as_os_str()], demo.then_some("--demo")),
+        None => serve_exec(
+            ctx,
+            &["--export".as_ref(), dir.as_os_str()],
+            &[demo.then_some("--demo")],
+        ),
     }
 }
 
-fn serve_exec(ctx: &Ctx, args: &[&std::ffi::OsStr], flag: Option<&str>) -> Result<()> {
+fn serve_exec(ctx: &Ctx, args: &[&std::ffi::OsStr], flags: &[Option<&str>]) -> Result<()> {
     let exe = serve_exe(ctx);
     let line = std::iter::once(exe.as_os_str())
         .chain(args.iter().copied())
-        .chain(flag.map(std::ffi::OsStr::new))
+        .chain(flags.iter().flatten().map(std::ffi::OsStr::new))
         .map(std::ffi::OsStr::to_os_string);
     crate::runner::exec(&line.collect::<Vec<_>>(), &[("DROVER_EXE", &ctx.exe)])
         .with_context(|| format!("{}: install it beside drover", exe.display()))

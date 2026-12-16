@@ -50,6 +50,20 @@ timeout 30 sh -c "until curl -fsS -o /dev/null http://127.0.0.1:$DROVER_PORT/; d
 - Teardown: `agent-browser --session "${DROVER_AGENT:-verify-$DROVER_PORT}" close || true`, then
   `kill "$(cat "$S/server.pid")"`, then `rm -rf "${S:?}/site"`.
 
+## Explore
+
+The nightly explore job (docs/explore.md) reads only this block. Unlike Launch, it serves the demo live:
+`serve --demo` on a scratch copy of `demo/` in `$EXPLORE_STATE`, its commands answered from `runner.json`, so a tap
+that approves, merges or parks reaches only that copy. drover owns the port, the folder and the teardown.
+
+```toml
+kind = "web"
+build = "cargo build --bin drover --bin drover-serve"
+seed = "cp -R demo/. \"$EXPLORE_STATE\""
+start = "DROVER_HOME=\"$EXPLORE_STATE\" FLEET_CONFIG=\"$EXPLORE_STATE/fleet.toml\" FLEET_STATE=\"$EXPLORE_STATE/events.jsonl\" \"${CARGO_TARGET_DIR:-target}/debug/drover\" serve --demo --addr \"127.0.0.1:$EXPLORE_PORT\""
+url = "/desk"
+```
+
 ## Doctor
 
 ```sh

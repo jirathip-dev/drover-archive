@@ -831,3 +831,187 @@ fn explore_pins_are_checked_where_fleet_toml_is_read() {
     assert_eq!(missing[0], "[explore] pins bombadil 0.9.0 but the adapter speaks 0.8.1");
     assert_eq!(Config::parse(CONFIG).unwrap().explore, drover::explore::Pins::default());
 }
+
+#[test]
+fn drovers_own_recipe_serves_the_demo_on_scratch_state() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.drover/verify.md")).unwrap();
+    let rc = parse(&text).unwrap().unwrap();
+    let Recipe::Web { seed, start, url, .. } = &rc else {
+        panic!("{rc:?}")
+    };
+    assert_eq!(url, "/desk");
+    assert!(seed.contains("\"$EXPLORE_STATE\""), "{seed}");
+    for want in [
+        "serve --demo",
+        "127.0.0.1:$EXPLORE_PORT",
+        "FLEET_STATE=\"$EXPLORE_STATE/",
+    ] {
+        assert!(start.contains(want), "{start}");
+    }
+    let live = Live {
+        dirs: vec![
+            drover::config::home().join(".local/share/drover"),
+            drover::config::home().join(".config/drover"),
+        ],
+        ports: vec![7777, 7778],
+    };
+    check(&rc, &live).unwrap();
+}
+
+struct Short(PathBuf);
+
+impl Drop for Short {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+#[test]
+fn a_demo_serve_runs_no_command_and_opens_no_shed_socket() {
+    use std::io::{BufRead, BufReader};
+    let d = tmpdir("explore-demo");
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+    let before = std::fs::read(demo.join("events.jsonl")).unwrap();
+    let state = d.join("state");
+    let cp = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(demo.join("."))
+        .arg(&state)
+        .status()
+        .unwrap();
+    assert!(cp.success());
+    let short = Short(PathBuf::from(format!("/tmp/fleet-test-dh-{}", std::process::id())));
+    let (home, run_dir, ran) = (short.0.join("h"), short.0.join("r"), d.join("ran.log"));
+    let sock = if cfg!(target_os = "macos") {
+        home.join("Library/Caches/shed/shed.sock")
+    } else {
+        run_dir.join("shed.sock")
+    };
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let shed = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    shed.set_nonblocking(true).unwrap();
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for p in [
+        "sh",
+        "git",
+        "gh",
+        "shed",
+        "hostname",
+        "ps",
+        "curl",
+        "tmux",
+        "kill",
+        "lsof",
+        "launchctl",
+        "sysctl",
+        "vm_stat",
+        "df",
+        "du",
+        "pgrep",
+        "uptime",
+        "top",
+        "security",
+        "open",
+        "osascript",
+        "nohup",
+        "claude",
+        "drover",
+    ] {
+        let f = bin.join(p);
+        std::fs::write(&f, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let c = drover::Ctx {
+        config: state.join("fleet.toml"),
+        state: state.join("events.jsonl"),
+        worktrees: d.join("worktrees"),
+        exe: "/opt/drover/bin/drover".into(),
+        now: 1_793_500_000,
+        home: state.clone(),
+    };
+    let cookie = pair(
+        &drover_serve::Server::new(&c, &Fake::default(), Some("127.0.0.1:7777".into())),
+        &c,
+        "Mozilla/5.0 (iPhone)",
+        c.now,
+    );
+    let mut child = std::process::Command::new(serve_bin())
+        .args(["--demo", "--addr", "127.0.0.1:0"])
+        .env_clear()
+        .env("FLEET_CONFIG", &c.config)
+        .env("FLEET_STATE", &c.state)
+        .env("FLEET_WORKTREES", &c.worktrees)
+        .env("DROVER_HOME", &c.home)
+        .env("HOME", &home)
+        .env("XDG_RUNTIME_DIR", &run_dir)
+        .env("TMPDIR", &d)
+        .env("PATH", &bin)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let child = KillOnDrop(child);
+    let mut first = String::new();
+    err.read_line(&mut first).unwrap();
+    let addr = first
+        .trim()
+        .strip_prefix("drover serve: demo on http://")
+        .unwrap_or_else(|| panic!("{first}"))
+        .trim_end_matches('/')
+        .to_string();
+    std::thread::spawn(move || for _ in err.lines() {});
+    let get = |path: &str| {
+        http(
+            &addr,
+            &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{cookie}Connection: close\r\n\r\n"),
+        )
+    };
+    let desk = get("/desk");
+    assert!(desk.starts_with("HTTP/1.1 200"), "{desk}");
+    let lanes = get("/api/v1/state");
+    assert!(
+        lanes.starts_with("HTTP/1.1 200") && lanes.contains("acme-web"),
+        "{lanes}"
+    );
+    let needs = get("/api/v1/needs");
+    let needs: serde_json::Value = serde_json::from_str(needs.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let body = format!("fleet=acme-web&mtime={}", needs["mtime"].as_str().unwrap());
+    let res = http(
+        &addr,
+        &format!(
+            "POST /api/v1/pause HTTP/1.1\r\nHost: {addr}\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+    drop(child);
+    let paused = drover::events::read(&c.state)
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == "pause" && e.fleet == "acme-web");
+    assert!(paused, "the tap reached the scratch copy's log");
+    assert_eq!(
+        std::fs::read(demo.join("events.jsonl")).unwrap(),
+        before,
+        "demo/ is never written"
+    );
+    let ran = std::fs::read_to_string(&ran).unwrap_or_default();
+    assert!(ran.is_empty(), "the demo serve ran a real command:\n{ran}");
+    let opened = shed.accept().map(|_| ()).map_err(|e| e.kind());
+    assert_eq!(
+        opened,
+        Err(std::io::ErrorKind::WouldBlock),
+        "the demo serve opened the shed socket"
+    );
+}

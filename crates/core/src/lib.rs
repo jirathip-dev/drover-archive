@@ -206,7 +206,7 @@ fn var(k: &str) -> Option<std::ffi::OsString> {
 
 /// (`serve`, `serve --export`), set by the binary: the server crate depends on this one, never the reverse.
 pub static SERVE: std::sync::OnceLock<(Serve, Export)> = std::sync::OnceLock::new();
-type Serve = fn(&Ctx, &dyn Runner, &str, bool) -> Result<()>;
+type Serve = fn(&Ctx, &dyn Runner, &str, bool, bool) -> Result<()>;
 type Export = fn(&Ctx, &dyn Runner, &std::path::Path, bool) -> Result<()>;
 /// `drover service` (api addr), set by the binary from the service crate.
 pub static SERVICE: std::sync::OnceLock<Service> = std::sync::OnceLock::new();

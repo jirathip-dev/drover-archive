@@ -157,13 +157,23 @@ pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> R
     drover_api::serve::export(ctx, r, dir, demo, &files)
 }
 
-/// `drover serve`: the board on `addr` plus, unless read-only, the Funnel listener on `[serve] hooks_addr`.
-pub fn serve(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool) -> Result<()> {
+/// `drover serve`: the board on `addr` plus, unless read-only, the Funnel listener on `[serve] hooks_addr`; `demo`: the board alone on the demo's canned runner.
+pub fn serve(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, demo: bool) -> Result<()> {
+    if demo {
+        return demo_on(ctx, addr, read_only);
+    }
     let res = board(ctx, r, addr, read_only, !read_only);
     if res.is_err() {
         started(ctx, "failed");
     }
     res
+}
+
+fn demo_on(ctx: &Ctx, addr: &str, read_only: bool) -> Result<()> {
+    let canned = drover_api::serve::Canned::demo(ctx)?;
+    let l = TcpListener::bind(addr)?;
+    drover_core::stderr!("drover serve: demo on http://{}/", l.local_addr()?);
+    serve_scoped(ctx, &canned, l, read_only, None, &None, None)
 }
 
 fn held(ctx: &Ctx, r: &dyn Runner, addr: &str, e: std::io::Error) -> Result<Option<TcpListener>> {

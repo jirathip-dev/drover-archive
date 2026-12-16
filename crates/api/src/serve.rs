@@ -2076,8 +2076,18 @@ pub fn in_words(e: &Event, serial: &str) -> (&'static str, &'static str, String)
     (t, k, x.replace("{raw}", raw))
 }
 
+/// The demo's runner: each command answered from `runner.json` by its line's prefix, shed's calls included; nothing runs.
 #[derive(Default)]
-struct Canned(BTreeMap<String, String>);
+pub struct Canned(BTreeMap<String, String>);
+
+impl Canned {
+    /// The answers in `runner.json` beside the demo's `fleet.toml`.
+    pub fn demo(ctx: &Ctx) -> Result<Canned> {
+        let path = ctx.config.with_file_name("runner.json");
+        let text = std::fs::read_to_string(&path).with_context(|| format!("the demo's {}", path.display()))?;
+        Ok(Canned(serde_json::from_str(&text)?))
+    }
+}
 
 impl Runner for Canned {
     fn run(&self, prog: &str, args: &[String]) -> Result<crate::runner::Out> {
@@ -2114,6 +2124,15 @@ impl Runner for Canned {
         })
     }
     fn sleep(&self, _: u64) {}
+    fn attached(&self, _: &str, _: &[String]) -> Result<i32> {
+        Ok(1)
+    }
+    fn attached_until(&self, _: &str, _: &[String], _: Duration, _: &dyn Fn() -> bool) -> Result<i32> {
+        Ok(1)
+    }
+    fn stream(&self, prog: &str, _: &[String], _: &str) -> Result<Box<dyn std::io::Read + Send>> {
+        bail!("the demo streams nothing (wanted {prog})")
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         let wire = crate::shed::Wire::Connect;
         Some(crate::shed::Shed {
@@ -2154,13 +2173,7 @@ pub fn export(
     demo: bool,
     files: &dyn Fn(&Ctx) -> Result<Files>,
 ) -> Result<()> {
-    let canned = if demo {
-        Canned(serde_json::from_str(&std::fs::read_to_string(
-            ctx.config.with_file_name("runner.json"),
-        )?)?)
-    } else {
-        Canned::default()
-    };
+    let canned = if demo { Canned::demo(ctx)? } else { Canned::default() };
     let _scratch = demo.then(crate::db::Scratch::start);
     let (r, events): (&dyn Runner, _) = (if demo { &canned } else { r }, working(&ctx.state)?);
     let ctx = &Ctx {

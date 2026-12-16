@@ -312,7 +312,7 @@ fn a_serve_that_cannot_take_its_port_logs_each_failure_and_a_fourth_in_an_hour_a
     std::thread::spawn(move || l.incoming().for_each(drop));
     let f = Fake::default();
     for n in 1..=4 {
-        let e = drover_serve::hooks::serve(&c, &f, &addr, false).unwrap_err();
+        let e = drover_serve::hooks::serve(&c, &f, &addr, false, false).unwrap_err();
         assert!(format!("{e:#}").contains("in use"), "{e:#}");
         assert_eq!(run(&c, &f, &["check"]).0, 0);
         let want: &[&str] = if n < 4 { &[] } else { &["serve-loop"] };

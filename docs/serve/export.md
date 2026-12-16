@@ -18,3 +18,8 @@ The page carries a `demo` badge and a one-line note; an action only says "Demo w
 there is no stream (the dot is a static blue), no pairing and no "enable alerts". Lane sheets are the exported
 `screens/lanes/<agent>`. `.github/workflows/pages.yml` publishes it on every push to `staging`; CI exports it too and
 runs the leak gate over `docs/`, `demo/` and the export.
+
+#3244: without `--export`, `drover serve --demo --addr <host:port>` serves the demo live on the `fleet.toml` and log
+it is pointed at, with every command answered from `runner.json` beside it: no shed socket, no real command, no
+handover, webhooks or scene device. Its taps write that folder, so it runs on a scratch copy of `demo/`, never on
+`demo/` itself: drover's `## Explore` recipe (docs/explore.md) does this in its sandbox.
