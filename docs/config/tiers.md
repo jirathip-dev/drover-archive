@@ -31,6 +31,9 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
   `PROMOTE_BLOCKED` with no sweep read at the head asks for that sweep itself and names its run, and
   `drover integration <fleet> sweep` asks it at once while a nightly fell back at the head or a release is halted
   `PROMOTE_BLOCKED`. `drover release <fleet> resume` continues once it is green.
+  On a `nightly = "mirror:<name>"` fleet (#3187) a refusal on a nightly run that is not at the integration head
+  says how many commits behind it is and dispatches the nightly at the head at once, once per head; a red run at
+  the head itself dispatches nothing.
 - In a repo with `.gatekeeper/run` the sweep also runs gatekeeper's nightly gates in CI mode (one part, `nightly`:
   `--nightly --ci`) and, when the tree has `.gatekeeper/gates/coverage.toml`, `local/coverage` in CI mode (#2650).
   A coverage drop is a cleanup finding like any daily gate's. The nightly part never is: on a local fleet the

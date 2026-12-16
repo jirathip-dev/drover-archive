@@ -479,6 +479,15 @@ pub fn guard(
     }))
 }
 
+/// #3187: a promotion blocked on a mirror nightly not at the integration head asks the nightly at the head at once (once per head); what it did.
+pub fn ask_nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> String {
+    let mut said = Vec::new();
+    match look(ctx, cfg, (r, &mut said), fleet, Due::Blocked) {
+        Ok(_) => String::from_utf8_lossy(&said).trim().replace('\n', "; "),
+        Err(e) => format!("asking a nightly at the head failed: {e:#}"),
+    }
+}
+
 /// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.
 pub fn held<'a>(events: &'a [Event], st: &States, fleet: &str) -> Option<&'a Event> {
     let e = crate::events::of_kind(events, &[RED])

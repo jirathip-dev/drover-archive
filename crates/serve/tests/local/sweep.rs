@@ -1321,3 +1321,74 @@ fn a_nightly_fallback_at_a_new_head_inside_sweep_hours_asks_its_sweep_at_once() 
     );
     assert_eq!(kinds(&w, "nightly-fallback").len(), 2);
 }
+
+fn red_night(w: &World, sha: &str) {
+    let data = json!({
+        "watch": "nightly",
+        "mirror": "github",
+        "branch": "staging",
+        "run": "7",
+        "sha": sha,
+        "jobs": {"e2e": "red", "unit": "green"}
+    });
+    append(&w.c.state, &Event::new(w.c.now, "sendmeter", None, "watch-run", data)).unwrap();
+}
+
+#[test]
+fn a_promote_blocked_on_a_red_mirror_nightly_behind_the_head_dispatches_one_at_the_head_once() {
+    let _g = crate::promote::env_lock();
+    crate::promote::clear_lane();
+    let w = world_nightly("promote-stale-night", "\nnightly = \"mirror:github\"", GH_MIRROR);
+    let a = land(&w, &[("a.txt", Some("1\n"))], "first (#70)");
+    let (out, posts) = gh_sweep(&w.c);
+    assert_eq!(posts, 1, "{out}");
+    red_night(&w, &a);
+    land(&w, &[("b.txt", Some("2\n"))], "second (#71)");
+    let b = land(&w, &[("c.txt", Some("3\n"))], "third (#72)");
+    let fake = Fake::default().reply("gh api --method POST", "");
+    let r = Host::new(&fake);
+
+    let (code, out) = run(&at(&w, 1), &r, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains(&format!(
+            "REFUSED PROMOTE_BLOCKED: sendmeter: mirror github nightly on staging at {a:.7} is red (e2e); \
+             at {a:.7}, 2 commits behind staging head {b:.7}; dispatched nightly to mirror github at {b:.7}"
+        )),
+        "{out}"
+    );
+    assert_eq!(fake.count("gh api --method POST"), 1);
+    let sent = kinds(&w, "nightly-dispatched");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].str("sha"), Some(b.as_str()));
+
+    let (code, out) = run(&at(&w, 2), &r, &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains(&format!("{b:.7} is dispatched to mirror github already")),
+        "{out}"
+    );
+    assert_eq!(fake.count("gh api --method POST"), 1, "one dispatch per head");
+    assert_eq!(kinds(&w, "nightly-dispatched").len(), 2);
+}
+
+#[test]
+fn a_promote_blocked_on_a_red_mirror_nightly_at_the_head_dispatches_nothing() {
+    let _g = crate::promote::env_lock();
+    crate::promote::clear_lane();
+    let w = world_nightly("promote-red-night-head", "\nnightly = \"mirror:github\"", GH_MIRROR);
+    let a = land(&w, &[("a.txt", Some("1\n"))], "first (#70)");
+    red_night(&w, &a);
+    let fake = Fake::default().reply("gh api --method POST", "");
+
+    let (code, out) = run(&w.c, &Host::new(&fake), &["promote", "sendmeter"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains(&format!(
+            "REFUSED PROMOTE_BLOCKED: sendmeter: mirror github nightly on staging at {a:.7} is red (e2e)\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(fake.count("gh api --method POST"), 0);
+    assert!(kinds(&w, "nightly-dispatched").is_empty());
+}

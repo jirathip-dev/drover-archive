@@ -618,14 +618,28 @@ pub(crate) fn green_night(log: &[Event], fleet: &str) -> bool {
     })
 }
 
+/// A cloud nightly that blocks promotion: why, and the sha of the run it judged (none when no run was seen).
+#[derive(Debug, PartialEq, Eq)]
+pub struct NightlyBlock {
+    pub why: String,
+    pub at: Option<String>,
+}
+
 /// Latest finished cloud nightly on `f.integration` across nightly-watched mirrors: `Ok(())` when seen and every reporting mirror's latest is green.
-pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::Result<(), String> {
+pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::Result<(), NightlyBlock> {
+    let block = |why: String, at: Option<&str>| NightlyBlock {
+        why,
+        at: at.map(str::to_string),
+    };
     let w = &nightly::NIGHTLY;
     let watched: Vec<&Mirror> = f.mirror.iter().filter(|m| (w.applies)(f, m)).collect();
     if watched.is_empty() {
-        return Err(format!(
-            "nightly ({}) expects cloud CI but {fleet} has no watched CI mirror configured",
-            f.nightly_target().label()
+        return Err(block(
+            format!(
+                "nightly ({}) expects cloud CI but {fleet} has no watched CI mirror configured",
+                f.nightly_target().label()
+            ),
+            None,
         ));
     }
     let runs = of_kind(log, &["watch-run"]);
@@ -645,9 +659,12 @@ pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::R
         seen = true;
         let sha = e.str("sha").unwrap_or("?");
         let Some(jobs) = e.val("jobs").as_object().filter(|j| !j.is_empty()) else {
-            return Err(format!(
-                "mirror {} nightly on {} at {sha:.7} reported no jobs",
-                m.name, f.integration
+            return Err(block(
+                format!(
+                    "mirror {} nightly on {} at {sha:.7} reported no jobs",
+                    m.name, f.integration
+                ),
+                e.str("sha"),
             ));
         };
         let red: Vec<&str> = jobs
@@ -662,18 +679,24 @@ pub fn nightly_standing(log: &[Event], fleet: &str, f: &Fleet) -> std::result::R
             } else {
                 format!(": {url}")
             };
-            return Err(format!(
-                "mirror {} nightly on {} at {sha:.7} is red ({}){at}",
-                m.name,
-                f.integration,
-                red.join(", ")
+            return Err(block(
+                format!(
+                    "mirror {} nightly on {} at {sha:.7} is red ({}){at}",
+                    m.name,
+                    f.integration,
+                    red.join(", ")
+                ),
+                e.str("sha"),
             ));
         }
     }
     if !seen {
-        return Err(format!(
-            "no finished cloud nightly seen on {} yet; run `drover mirror watch {fleet}`",
-            f.integration
+        return Err(block(
+            format!(
+                "no finished cloud nightly seen on {} yet; run `drover mirror watch {fleet}`",
+                f.integration
+            ),
+            None,
         ));
     }
     Ok(())

@@ -69,7 +69,7 @@ fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), di
                 let at = |l: &[Event]| crate::sweep::fallback_standing(l, fleet, sha).unwrap_or(Ok(()));
                 crate::sweep::guard(ctx, cfg, r, (fleet, sha), &at)?
             } else {
-                crate::ci::nightly_standing(&log, fleet, f)
+                cloud_standing(ctx, cfg, r, (fleet, f), dir, sha, &log)
             };
             return match standing {
                 Ok(()) => Ok(()),
@@ -89,6 +89,34 @@ fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), di
         Ok(()) => Ok(()),
         Err(why) => gate::refused("PROMOTE_BLOCKED", format!("{fleet}: {why}")),
     }
+}
+
+fn cloud_standing(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, f): (&str, &Fleet),
+    dir: &Path,
+    sha: &str,
+    log: &[Event],
+) -> std::result::Result<(), String> {
+    let Err(no) = crate::ci::nightly_standing(log, fleet, f) else {
+        return Ok(());
+    };
+    if no.at.as_deref() == Some(sha) {
+        return Err(no.why);
+    }
+    let behind = no.at.map_or(String::new(), |at| {
+        match git::count_commits(r, dir, &format!("{at}..{sha}")) {
+            Ok(n) => format!("; at {at:.7}, {n} commits behind {} head {sha:.7}", f.integration),
+            Err(_) => format!("; at {at:.7}, not {} head {sha:.7}", f.integration),
+        }
+    });
+    let asked = match f.nightly_target() {
+        crate::config::NightlyTarget::Mirror(_) => format!("; {}", crate::sweep::ask_nightly(ctx, cfg, r, fleet)),
+        _ => String::new(),
+    };
+    Err(format!("{}{behind}{asked}", no.why))
 }
 
 fn head_check(ctx: &Ctx, r: &dyn Runner, (fleet, f): (&str, &Fleet), sha: &str) -> Result<()> {
