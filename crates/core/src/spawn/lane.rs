@@ -118,3 +118,40 @@ fn extended(events: &[Event], (fleet, issue, agent): (&str, u64, &str)) -> Optio
         .any(|e| e.seq > from && e.is("round-extended", fleet, issue));
     owner.then(|| "owner extended one more round".into())
 }
+
+pub(super) fn contract(role: &str, local: bool, base: &str, branch: &str, text: &str) -> String {
+    if role != "impl" || !local {
+        return text.into();
+    }
+    let phase = if base.strip_prefix("origin/") == Some(branch) {
+        "Validate a pushed draft. Inspect the existing diff against integration and preserve good work. Fill gaps only."
+    } else {
+        "Draft. Implement the issue on the assigned branch."
+    };
+    format!("{phase} Run focused tests. Commit and push any changes.\n\n\
+        Use `drover turn validate --body-file <file>` with the PR body to open or update the PR and run the gates in one step. \
+        For an existing PR with current evidence, use `drover turn validate` alone. \
+        On refusal, fix the findings and retry validation in this same session. Success ends the turn and queues CI.\n\n\
+        Branch, evidence and safety rules (separate PR commands and `turn done` are the manual fallback):\n{text}")
+}
+
+#[test]
+fn local_impl_distinguishes_fetched_draft_from_integration() {
+    let render = |role, local, base| contract(role, local, base, "custom", "rules");
+    let new = render("impl", true, "origin/staging");
+    let adopted = render("impl", true, "origin/custom");
+    assert!(new.starts_with("Draft."));
+    assert!(adopted.starts_with("Validate a pushed draft."));
+    for text in [new, adopted] {
+        for part in [
+            "focused tests",
+            "drover turn validate --body-file",
+            "same session",
+            "rules",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+    assert_eq!(render("rev", true, "origin/custom"), "rules");
+    assert_eq!(render("impl", false, "origin/custom"), "rules");
+}

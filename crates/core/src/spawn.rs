@@ -623,7 +623,7 @@ fn brief(
         fix = fix,
         rules = rules,
         docs = docs,
-        contract = contract.trim_end()
+        contract = lane::contract(&p.role, words.forge, &p.base, branch, contract.trim_end())
     )
 }
 

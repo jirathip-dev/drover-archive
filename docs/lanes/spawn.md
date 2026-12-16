@@ -180,3 +180,22 @@ handed over with `drover queue <fleet> add <n> --from-pr <pr>` (`queue set <n> f
 both refuse a PR into another base (`BASE_MISMATCH`) or from a fork. Every lookup of the issue's PR (gate, `drover pr`,
 `wait`, merge, verdict, board, waiting) reads the recorded branch, `issue-<n>` otherwise, and an impl, fix or update
 worktree starts at `origin/<branch>` whenever the branch is on the forge, so the lane's pushes fast-forward the PR.
+
+## Draft and validate on a local forge
+
+A regular impl lane starts in draft mode on integration. If Drover fetched
+the issue branch or an adopted PR branch, the brief asks the lane to check
+that diff against the issue first. An outside author can push the draft to
+`issue-N` and hand off its commit and focused test results. The lane owns
+the remaining work, including verification of any supplied evidence.
+
+Run focused tests and push changes. From the impl lane, run
+`drover turn validate --body-file <file>` with a complete PR body. Drover
+opens a PR using the issue title or updates the open PR. Omit the flag to
+keep an existing body. A refusal can leave a PR open. Fix the reported
+problems and retry in the same session, refreshing evidence after a push.
+
+Validation checks the registered worktree against the pushed head and runs
+the normal done and UI gates. Success queues CI and records a done turn
+with phase `validate`. Review, fix rounds and landing still run as usual.
+Other roles and GitHub fleets keep their existing turn commands.

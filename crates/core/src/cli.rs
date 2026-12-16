@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 mod lane_hook;
 mod queue_cmd;
+mod turn;
 use lane_hook::{run_acp, run_hook};
 pub use queue_cmd::queue_cmd;
 
@@ -128,21 +129,7 @@ enum Cmd {
     #[command(
         about = "An impl, design or architect lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once (a design lane's `done` hands off its head)"
     )]
-    Turn {
-        #[arg(
-            help = "done (pushed, ready for review) | blocked (--why: needs the owner) | waiting (--on, --why: resumes itself) | need-input (`ask` first) | working (mid-task)"
-        )]
-        #[arg(value_parser = ["done", "blocked", "waiting", "need-input", "working"])]
-        state: String,
-        #[arg(help = "Why: the blocker, the question, what is left")]
-        #[arg(long, required_if_eq_any([("state", "blocked"), ("state", "waiting")]))]
-        why: Option<String>,
-        #[arg(
-            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@X` (released: the tag X or vX, and for a fleet that publishes releases its assets and each publishing mirror's release) or `ci` (a check run got a runner, or a newer push)"
-        )]
-        #[arg(long, required_if_eq("state", "waiting"))]
-        on: Option<String>,
-    },
+    Turn(turn::Args),
     #[command(about = "Owner only: park a needs-human issue (its card's [park]); the card clears")]
     Park {
         fleet: String,
@@ -1170,8 +1157,9 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
     };
     let kicks_own = matches!(
         cli.cmd,
-        Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. }) | Cmd::Done { .. }
+        Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. }) | Cmd::Done { .. }
     );
+    let kicks_own = kicks_own || matches!(&cli.cmd, Cmd::Turn(t) if t.state != "validate");
     if let (true, Some(lane)) = (kicks_own, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();
     }
@@ -1829,37 +1817,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::triage::flag_orphans(ctx, &cfg, r, out, (&fleet, issue))?;
                     crate::jobs::done(ctx, &cfg, r, out, (&fleet, issue), &no_change)?;
                 }
-                Cmd::Turn { state, why, on } => {
-                    let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
-                    let mut it = lane.splitn(3, ':');
-                    let (Some(f), Some(Ok(n)), Some(role)) = (it.next(), it.next().map(str::parse), it.next()) else {
-                        bail!("`drover turn` is a lane's own verb: DROVER_LANE names no <fleet>:<issue>:<role>");
-                    };
-                    let done = state == "done";
-                    let (head, build, pushed) = crate::done::head(ctx, &cfg, r, (f, n, role), done)?;
-                    if build {
-                        crate::pipelines::trigger::done(ctx, &cfg, r, out, (f, n), head.as_deref())?;
-                    }
-                    let mut d = json!({"state": state, "why": why, "role": role, "sha": head, "pushed": pushed});
-                    let ui = (done && build).then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
-                    if let Some(u) = ui.transpose()?.flatten() {
-                        d.put("ui_check", u);
-                    }
-                    if let Some(on) = on.filter(|_| state == "waiting") {
-                        crate::drive::wait::target(&on)?;
-                        let head = runner::ok(r, "git", &["rev-parse", "HEAD"]).unwrap_or_default();
-                        d.put("head", json!(head.trim()));
-                        d.put("on", json!(on));
-                    }
-                    emit(&ctx.state, &cfg, Event::new(ctx.now, f, Some(n), "turn-end", d))?;
-                    writeln!(out, "recorded {f}#{n} turn-end: {state}")?;
-                    if state == "need-input" {
-                        writeln!(out, "ask the question with `drover ask {f} {n} …` if you have not")?;
-                    }
-                    if state != "working" {
-                        kick(f, n, "turn");
-                    }
-                }
+                Cmd::Turn(args) => turn::run(ctx, &cfg, r, out, args)?,
                 Cmd::Why { at, json } => crate::why::show(ctx, &cfg, r, out, &at, json)?,
                 Cmd::Search(a) => return crate::search::cli(ctx, out, &a),
                 Cmd::Lesson(LessonCmd::Digest { fleet, days, min_fails }) => {

@@ -233,15 +233,11 @@ fn file(c: &drover::Ctx, name: &str, text: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
+#[path = "checks_validate.rs"]
+mod validate;
+
 pub(super) fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
-    let b = file(&w.c, "spec.md", "Meter it.\n");
-    let (code, out) = run(
-        &w.c,
-        r,
-        &["issue", "new", "sendmeter", "--title", "Meter it", "--body-file", &b],
-    );
-    assert_eq!(code, 0, "{out}");
-    let head = push(w, check);
+    let head = validate::drafted(w, r, check);
     let b = file(&w.c, "pr.md", &body(&head));
     let (code, out) = run(
         &w.c,
@@ -258,9 +254,6 @@ pub(super) fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
         ],
     );
     assert_eq!(code, 0, "{out}");
-    let spawn = json!({"role": "impl", "agent": "sendmeter-impl-2300", "pane": "sendmeter-impl-2300",
-        "worktree": w.work, "branch": "issue-2300"});
-    append(&w.c.state, &Event::new(10, "sendmeter", Some(2300), "spawn", spawn)).unwrap();
     head
 }
 
