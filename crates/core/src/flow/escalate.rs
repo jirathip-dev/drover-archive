@@ -39,6 +39,11 @@ fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Optio
     if last.is_empty() {
         last.extend(raw(events, s, ep).and_then(|e| e.str("reason")).map(String::from));
     }
+    if last.is_empty() {
+        let ended = (mine.iter().rev().take_while(|e| e.ts >= ep.began)).find(|e| e.kind == "turn-end");
+        let why = ended.and_then(|e| e.str("why")).filter(|w| !w.is_empty());
+        last.extend(why.map(|w| code.map_or_else(|| w.to_string(), |c| format!("{c} {w}"))));
+    }
     if let Some(h) = crate::cut::state::halt(events, &s.fleet, s.issue) {
         let opts = h.choices().into_iter().filter(|c| *c != "force resume");
         return (format!("{}: {}", step.row, h.why), opts.map(String::from).collect());
@@ -567,6 +572,26 @@ mod tests {
         for kind in ["ask-owner", "needs-human", "needs-human-owner"] {
             assert_eq!(fx.count(kind), 0, "{kind}: no owner card");
         }
+    }
+
+    #[test]
+    fn a_lane_blocked_card_carries_the_lanes_why_and_code_on_the_thread_line_the_owner_card_and_the_ask() {
+        let fx = Fx::new("blocked-why", true);
+        let row = "issue/build/lane-blocked";
+        let why = "needs a signing key the owner holds";
+        fx.add(
+            Some(7),
+            "turn-end",
+            json!({"state": "blocked", "why": why, "role": "impl"}),
+        );
+        fx.up(row, orch(), Some("TURN_BLOCKED"));
+        let q = fx.last("needs-decision").str("question").unwrap().to_string();
+        assert!(q.contains(why) && q.contains("TURN_BLOCKED"), "{q}");
+        assert!(fx.last("thread-msg").str("text").unwrap().contains(why));
+        fx.up(row, owner(), Some("TURN_BLOCKED"));
+        let nh = fx.last("needs-human");
+        assert!(nh.str("reason").unwrap().contains(why));
+        assert_eq!(nh.str("code"), Some("TURN_BLOCKED"));
     }
 
     #[test]
