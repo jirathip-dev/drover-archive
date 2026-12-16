@@ -170,3 +170,63 @@ fn the_approvals_pending_start_line_gives_way_to_the_design_approved_line() {
     assert!(row(&status).contains(HELD), "{status}");
     assert!(!row(&waiting).contains("starting, waiting for host"), "{waiting}");
 }
+
+fn queued(c: &drover::Ctx, r: &Fake) -> bool {
+    let (code, ls) = run(c, r, &["queue", "sendmeter", "ls"]);
+    assert_eq!(code, 0, "{ls}");
+    ls.lines()
+        .any(|l| l.split_whitespace().any(|w| w == "#12" || w == "12"))
+}
+
+#[test]
+fn an_approved_architect_held_on_the_cap_over_passes_stays_queued_and_starts_impl_once_the_cap_frees() {
+    let (c, r, _sh) = approved("approved-requeue-3163");
+    let d = json!({"action": "approve", "role": "impl", "since": 25, "after": null, "reason": null, "failed": false});
+    ev(&c, 25, "pending-action", d);
+    for pass in 0..4 {
+        let at = drover::Ctx {
+            now: c.now + pass * 3600,
+            ..c.clone()
+        };
+        let (code, out) = run(&at, &r, &["drive"]);
+        assert_eq!(code, 0, "{out}");
+        let (code, rm) = run(&at, &r, &["queue", "sendmeter", "rm", "12"]);
+        assert_eq!(code, 3, "pass {pass}: {rm}");
+        assert!(rm.contains("REFUSED APPROVED_UNSTARTED"), "{rm}");
+        assert!(queued(&at, &r), "pass {pass}: #12 left the queue\n{out}");
+        let (_, status) = run(&at, &r, &["status", "sendmeter"]);
+        assert!(!row(&status).contains("not queued"), "pass {pass}: {status}");
+    }
+    let merged = Event::new(40, "sendmeter", Some(11), "merged", json!({"pr": 7}));
+    append(&c.state, &merged).unwrap();
+    let at = drover::Ctx {
+        now: c.now + 5 * 3600,
+        ..c.clone()
+    };
+    let r = Fake::default()
+        .pressure("1")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply("git -C", "")
+        .reply("gh issue view", r#"{"title":"t","body":"b"}"#);
+    let (code, out) = run(&at, &r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    let st = fold(&read(&c.state).unwrap());
+    assert_eq!(st[&("sendmeter".to_string(), 12)].state, "impl", "{out}");
+}
+
+#[test]
+fn an_approved_issue_off_the_queue_says_so_and_never_starts_next_pass() {
+    let (c, r, _sh) = approved("approved-unqueued-3163");
+    refused(&c, 30);
+    let rm = json!({"op": "rm", "issues": [12]});
+    append(&c.state, &Event::new(31, "sendmeter", None, "queue", rm)).unwrap();
+    assert!(!queued(&c, &r));
+    let (waiting, status) = lines(&c, &r);
+    let off =
+        "held until queued again: design approved but off the queue; `drover queue sendmeter add 12` starts its impl";
+    assert!(row(&status).contains(off), "{status}");
+    assert!(!status.contains("starts next pass"), "{status}");
+    assert!(row(&waiting).contains(off), "{waiting}");
+    assert!(row(&waiting).contains("waits on: blocked-on"), "{waiting}");
+    assert!(!row(&waiting).contains("waits on: ask"), "{waiting}");
+}

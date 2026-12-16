@@ -57,7 +57,10 @@ fn queue_data(
             before,
             after,
         } => queue::op("mv", &[issue], top, before, after, None),
-        QueueCmd::Rm { issue } => queue::op("rm", &[issue], false, None, None, None),
+        QueueCmd::Rm { issue } => {
+            crate::design::keeps_place(ctx, fleet, issue)?;
+            queue::op("rm", &[issue], false, None, None, None)
+        }
         QueueCmd::Block { issue, on } => json!({"op": "block", "issues": [issue], "on": blockers(&on)}),
         QueueCmd::Unblock { issue, on } => {
             json!({"op": "unblock", "issues": [issue], "on": blockers(&on)})

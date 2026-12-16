@@ -1,0 +1,1 @@
+- APPROVED_UNSTARTED: queue rm (#3163): the issue's design or architect stage is approved and its impl has not started; it keeps its queue place until drive starts its impl under the normal admission rules; close the issue to drop it, or hold it with `drover queue <fleet> block --on <issue> <n>`

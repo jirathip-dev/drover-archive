@@ -348,7 +348,9 @@ fn an_epic_child_taken_off_the_queue_shows_not_queued_and_queued_again_shows_que
     .unwrap();
     assert!(status_of(&c, &r, 12).contains(" queued "), "{}", status_of(&c, &r, 12));
 
-    assert_eq!(run(&c, &r, &["queue", "sendmeter", "rm", "12"]).0, 0);
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "rm", "12"]).0, 3);
+    let rm = json!({"op": "rm", "issues": [12]});
+    append(&c.state, &Event::new(6, "sendmeter", None, "queue", rm)).unwrap();
     let (sub, api, status) = child_state(&c, &r, 12);
     assert_eq!((sub, api), (json!("not queued"), json!("not queued")));
     assert!(status.contains("not queued"), "{status}");

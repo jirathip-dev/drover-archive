@@ -821,16 +821,21 @@ pub fn tools(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (f, n, agent): (&str, u64,
     crate::gate::refused("MISSING_TOOL", why)
 }
 
-/// `s` with its architect and design stages approved and no impl started since: `design approved · impl waits on <CODE>: <detail>`, drive's last refused start since the approval.
+pub(crate) const OFF_QUEUE: &str = "held until queued again";
+
+/// `s` with its architect and design stages approved and no impl started since: `design approved · impl waits on <CODE>: <detail>`, drive's last refused start since the approval, or `held until queued again` off the queue.
 pub fn impl_held(all: &[Event], s: &IssueState) -> Option<String> {
-    if !matches!(s.state.as_str(), "queued" | "design") || !events::has_any_kind(all, &["design-approved"]) {
-        return None;
+    let since = unbuilt(all, s)?;
+    if !crate::queue::replay_arc(all, &s.fleet)
+        .iter()
+        .any(|i| i.issue == s.issue)
+    {
+        return Some(format!(
+            "{OFF_QUEUE}: design approved but off the queue; `drover queue {} add {}` starts its impl",
+            s.fleet, s.issue
+        ));
     }
-    let mine = events::of_issue(all, &s.fleet, s.issue);
-    let at = mine.iter().rposition(|e| e.kind == "design-approved")?;
-    let since = mine.get(at..).unwrap_or_default();
-    let built = |e: &&Event| e.kind == "spawn" && !events::design(e);
-    if since.iter().any(built) || crate::queue::wants_design(all, &s.fleet, s.issue).is_some() {
+    if crate::queue::wants_design(all, &s.fleet, s.issue).is_some() {
         return None;
     }
     let tried = |e: &&&Event| e.kind == "driven" && e.str("step") == Some("start") && e.str("code").is_some();
@@ -840,6 +845,35 @@ pub fn impl_held(all: &[Event], s: &IssueState) -> Option<String> {
     let code = e.str("code").unwrap_or_default();
     let why = crate::drive::words(Some(code), "start", e.str("result").unwrap_or_default());
     Some(format!("design approved · impl waits on {code}: {why}"))
+}
+
+fn unbuilt<'a>(all: &'a [Event], s: &IssueState) -> Option<Vec<&'a Event>> {
+    if !matches!(s.state.as_str(), "queued" | "design") || !events::has_any_kind(all, &["design-approved"]) {
+        return None;
+    }
+    let mut mine = events::of_issue(all, &s.fleet, s.issue);
+    let at = mine.iter().rposition(|e| e.kind == "design-approved")?;
+    let since = mine.split_off(at);
+    let built = |e: &&Event| e.kind == "spawn" && !events::design(e);
+    (!since.iter().any(built)).then_some(since)
+}
+
+/// `queue rm` of an issue whose approved design or architect stage waits on its impl start is refused `APPROVED_UNSTARTED`: it keeps its queue place until impl starts or it is closed.
+pub fn keeps_place(ctx: &Ctx, fleet: &str, n: u64) -> Result<()> {
+    let all = working(&ctx.state)?;
+    let Some(s) = events::fold(&all).remove(&(fleet.to_string(), n)) else {
+        return Ok(());
+    };
+    if unbuilt(&all, &s).is_none() || crate::queue::wants_design(&all, fleet, n).is_some() {
+        return Ok(());
+    }
+    crate::gate::refused(
+        "APPROVED_UNSTARTED",
+        format!(
+            "#{n}'s design is approved and its impl has not started: it keeps its queue place until impl starts; \
+             close the issue (`drover issue close {fleet} {n}`) to drop it, or hold it with `drover queue {fleet} block --on <issue> {n}`"
+        ),
+    )
 }
 
 pub(crate) fn held_row(log: &crate::waiting::Log, s: &IssueState) -> Option<crate::waiting::Waiting> {

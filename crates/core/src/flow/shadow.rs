@@ -233,7 +233,7 @@ fn held(pass: &Pass, (s, ep, events): (&IssueState, &Episode, &[Event]), row: &s
 }
 
 pub(crate) fn blocked_by(w: &crate::waiting::Waiting) -> bool {
-    w.what.starts_with(crate::waiting::BLOCKED_BY)
+    w.what.starts_with(crate::waiting::BLOCKED_BY) || w.what.starts_with(crate::design::OFF_QUEUE)
 }
 
 #[cfg(test)]
