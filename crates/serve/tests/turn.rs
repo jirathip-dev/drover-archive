@@ -44,6 +44,12 @@ fn lane_at(name: &str, live: bool, pr: Option<&str>, head: Option<&str>) -> (dro
     if live {
         sh.lane(LANE, "idle", &wt.to_string_lossy());
     }
+    let r = fake(&c, pr, head);
+    (c, r, sh)
+}
+
+fn fake(c: &drover::Ctx, pr: Option<&str>, head: Option<&str>) -> Fake {
+    let wt = c.worktrees.join("sendmeter/issue-12");
     let mut r = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
         .pressure("1\n")
@@ -58,7 +64,7 @@ fn lane_at(name: &str, live: bool, pr: Option<&str>, head: Option<&str>) -> (dro
     if let Some(h) = head {
         r = r.reply(&format!("git -C {} log", wt.display()), &format!("{h} 20"));
     }
-    (c, r.reply("git -C", ""), sh)
+    r.reply("git -C", "")
 }
 
 fn pr(head: &str, ci: &str) -> String {
@@ -382,6 +388,36 @@ fn done_with_nothing_pushed_is_nudged_once_then_blocked() {
         "it never loops"
     );
     assert!(!respawned(&sh), "never respawned");
+}
+
+fn lane_blocked_asks(c: &drover::Ctx) -> Vec<Event> {
+    let all = read(&c.state).unwrap();
+    let open = drover::events::open_asks(&all);
+    open.into_iter()
+        .filter(|a| a.str("row") == Some("lane-blocked"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_done_before_the_push_then_a_passing_done_at_the_pushed_head_is_not_outran() {
+    let (c, r, sh) = lane("turn-done-early", true, None);
+    turn(&c, &r, &["done"]);
+    drive(&c, &r);
+    assert_eq!(typed(&sh, NUDGE), 1, "{:?}", sh.methods());
+    let head = sha("abc");
+    let pushed = fake(&c, Some(&pr(&head, "pending")), Some(&sha("def")));
+    turn(&at(&c, 120), &pushed, &["done"]);
+    assert_eq!(kinds(&c, "turn-end")[1].str("sha"), Some(head.as_str()));
+    let (_, flow) = run(&at(&c, 120), &pushed, &["waiting", "sendmeter", "--flow"]);
+    assert!(!flow.contains("outran its prompt"), "{flow}");
+    for secs in [120, 900, 1800, 3600] {
+        drive(&at(&c, secs), &pushed);
+    }
+    let (_, flow) = run(&at(&c, 3600), &pushed, &["waiting", "sendmeter", "--flow"]);
+    assert!(!flow.contains("outran its prompt"), "{flow}");
+    assert!(lane_blocked_asks(&c).is_empty(), "{:?}", lane_blocked_asks(&c));
+    assert!(kinds(&c, "needs-human").is_empty(), "{:?}", kinds(&c, "needs-human"));
 }
 
 #[test]

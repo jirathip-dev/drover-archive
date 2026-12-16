@@ -254,7 +254,7 @@ impl<'a> Seen<'a> {
         }
         let (ask, a) = self.ask_of(s);
         let (mut turn, mut t) = turn(ev, s);
-        if turn != Turn::Blocked && outran(ev, s, now, &self.cfg.limits) {
+        if turn != Turn::Blocked && outran(ev, s, now, &self.cfg.limits).is_some() {
             (turn, t) = (Turn::Blocked, format!("{t}, outran its prompt"));
         }
         let agent = sp.and_then(|e| e.str("agent")).unwrap_or_default();
@@ -618,13 +618,20 @@ pub(crate) fn due_check<'a>(fc: &'a crate::config::Fleet, s: &IssueState, pushed
     (check && crate::gate::verified(fc, Some(s), pushed).is_err()).then_some(next)
 }
 
-fn outran(events: &[Event], s: &IssueState, now: u64, l: &crate::config::Limits) -> bool {
-    let lane = s.build.as_ref().and_then(|b| s.lanes.get(b));
-    let (Some(t), Some(lane)) = (crate::waiting::turn(events, s), lane) else {
-        return false;
-    };
+pub(crate) fn outran(events: &[Event], s: &IssueState, now: u64, l: &crate::config::Limits) -> Option<String> {
+    let lane = s.build.as_ref().and_then(|b| s.lanes.get(b))?;
+    let t = crate::waiting::turn(events, s)?;
+    let nudge =
+        |e: &&Event| e.kind == "turn-prompted" && e.str("agent") == Some(lane) && e.str("state") == Some("done");
+    let p = (t.str("state") == Some("done"))
+        .then(|| events.iter().rfind(|e| nudge(e) && e.seq < t.seq))
+        .flatten();
+    let done = |e: &&Event| e.is("turn-end", &s.fleet, s.issue) && e.str("state") == Some("done");
+    let nudged = p.and_then(|p| events.iter().rfind(|e| done(e) && e.seq < p.seq));
+    if nudged.is_some_and(|d| d.str("sha") != t.str("sha")) {
+        return None;
+    }
     let limits = (l.stall_minutes * 60, l.wait_max_hours * 3600);
-    crate::waiting::turned(events, t, lane, now, limits)
-        .1
-        .starts_with(crate::waiting::TURN_BLOCKED)
+    let (_, said) = crate::waiting::turned(events, t, lane, now, limits);
+    said.strip_prefix(crate::waiting::TURN_BLOCKED).map(String::from)
 }

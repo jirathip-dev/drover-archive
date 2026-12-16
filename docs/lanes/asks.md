@@ -11,7 +11,8 @@ orchestrator role of its own. The owner gets no card or push while the desk hold
 Gate (UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; a
 round count alone is never a yes, #3045): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged
 `by: orchestrator-<thread> (gate)`, and the rationale lands as one line under the PR body's `## Decisions` (the
-issue's when no PR is open); any yes, `drover ask <fleet> --escalate <id> --gate-yes <1-3>` makes it the owner's card,
+issue's when no PR is open); #3258: the lane's line carries it, `DECISION <id>: <text> — because <rationale>` (a
+`--basis` answer its quote); any yes, `drover ask <fleet> --escalate <id> --gate-yes <1-3>` makes it the owner's card,
 naming that question (`--gate-yes 4` is `BAD_VALUE`; an ask offering retry or one more round is never escalated: the
 owner question goes as its own `drover ask <fleet> --thread <id> …`). `--gate` is refused `OWNER_ASK` on spend,
 secrets, merge overrides, prod data and main; `drover extend --gate` has no round limit. The owner card is only the
@@ -46,6 +47,6 @@ logged `by: owner (typed)`; any other line is `NOT_TYPED`; #838: `answer <fleet>
 "<note>"` needs no `--typed` (logged `by: owner`), `--note` with no choice is `BAD_VALUE`, and a design or architect
 ask with no thread of its own (a job's) is posted into the repo's desk thread, so its orchestrator can relay it), `withdrawn → q<new>` (`drover ask withdraw`, by its own
 thread's orchestrator), `delivered to t<n>` or `failed` (a handoff card), `expired`, `closed: merged`, `closed: lane
-gone`. `drover check` expires an ask open over `[limits] ask_expire_hours` (24) that nobody waits on: a thread ask
+gone`, `closed: superseded` (#3258: a `lane-blocked` card once the lane's `turn done` passes at a pushed head). `drover check` expires an ask open over `[limits] ask_expire_hours` (24) that nobody waits on: a thread ask
 with no lane, a handoff card, an ask whose lane is no live agent. A live lane's ask never expires; `ask-waiting`
 repeats for it once a day. The first `check` after #584 sweeps the log once (`asks-swept`, with the count).

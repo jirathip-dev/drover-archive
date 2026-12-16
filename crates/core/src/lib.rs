@@ -993,7 +993,8 @@ pub(crate) fn answer_with(
     }
     let mins = cfg.limits.ask_default_minutes;
     let note = (by == "default").then(|| format!(" (default after {mins} min, nobody replied)"));
-    let msg = format!("DECISION {id}: {text}{}", note.unwrap_or_default());
+    let because = basis.map_or(String::new(), |b| format!(" — because {b}"));
+    let msg = format!("DECISION {id}: {text}{because}{}", note.unwrap_or_default());
     if let Some(t) = ask.str("thread").filter(|_| by != TYPED) {
         let agent = orchestrator::say(ctx, cfg, r, (t, &msg, &[]), (by, true))?;
         let q = ask.str("question").unwrap_or_default();

@@ -762,9 +762,13 @@ pub fn ends_asks(kind: &str) -> bool {
             | "clean"
             | "spawn"
             | "lane-killed"
+            | "turn-end"
     ) || kind.starts_with("ask-")
         || went_on(kind)
 }
+
+/// The flow row whose ask a passing `turn done` at a pushed head supersedes.
+pub const LANE_BLOCKED: &str = "issue/build/lane-blocked";
 
 /// An event kind that takes an issue on: out of needs-human, ending its extend ask, or to a newer design ask.
 pub fn went_on(kind: &str) -> bool {
@@ -990,7 +994,9 @@ pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option
     let mine =
         a.issue.is_none() && matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
     let ended = a.data.get("extend").is_some() || crate::design::is_ask(a);
-    let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && ended;
+    let passed = e.kind == "turn-end" && e.str("state") == Some("done") && e.str("sha").is_some();
+    let unblocked = passed && a.str("row") == Some(LANE_BLOCKED);
+    let superseded = a.issue.is_some() && e.issue == a.issue && (went_on(&e.kind) && ended || unblocked);
     let id = names(e, a);
     if e.fleet != a.fleet {
         None

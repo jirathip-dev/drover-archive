@@ -122,6 +122,7 @@ fn project_ask(c: &Connection, e: &Event) -> Result<()> {
         }
         "spawn" | "lane-killed" => ("agent", text("agent"), 7),
         _ if went_on.is_some() => ("issue", went_on.clone().unwrap_or(Sql::Null), 7),
+        "turn-end" if issue.is_some() => ("issue", issue.unwrap_or(Sql::Null), 7),
         _ => return Ok(()),
     };
     let q = format!("SELECT seq, json, rank FROM asks WHERE fleet = ?1 AND ({col} IS ?2 OR issue = ?5 AND agent IS NULL) AND (rank IS NULL OR rank BETWEEN ?3 AND ?4)");

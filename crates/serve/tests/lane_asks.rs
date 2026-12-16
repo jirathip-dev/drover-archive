@@ -241,7 +241,11 @@ fn a_gate_answer_reaches_the_lane_and_writes_one_decisions_line() {
     let args = ["answer", "sendmeter", "q1", "1", "--gate", why];
     let (code, out) = gate(&c, &sh, &f, "t1", &args);
     assert_eq!((code, out.as_str()), (0, "sendmeter q1: yes -> sendmeter-impl-36\n"));
-    assert!(typed(&sh, "DECISION q1: yes"), "{:?}", sh.methods());
+    assert!(
+        typed(&sh, &format!("DECISION q1: yes — because {why}")),
+        "{:?}",
+        sh.methods()
+    );
     let d = &kinds(&c, "decision")[0];
     assert_eq!(
         (d.str("by"), d.str("basis")),
@@ -426,7 +430,11 @@ fn a_spec_quote_answer_reaches_the_lane_posts_an_fyi_and_pushes_nothing() {
     let quote = "Keep the old sender behind a flag until the owner says so.";
     let (code, out) = orchestrator_answer(&c, &sh, "t1", "q1", "2", quote);
     assert_eq!((code, out.as_str()), (0, "sendmeter q1: no -> sendmeter-impl-36\n"));
-    assert!(typed(&sh, "DECISION q1: no"), "{:?}", sh.methods());
+    assert!(
+        typed(&sh, &format!("DECISION q1: no — because {quote}")),
+        "{:?}",
+        sh.methods()
+    );
     let d = &kinds(&c, "decision")[0];
     assert_eq!((d.str("by"), d.str("basis")), (Some("orchestrator-t1"), Some(quote)));
     let fyi = kinds(&c, "thread-msg").pop().unwrap();

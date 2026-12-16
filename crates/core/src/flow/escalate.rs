@@ -26,7 +26,13 @@ fn lane_ask(a: &Event) -> bool {
     a.val("ladder").as_bool() == Some(true)
 }
 
-fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Option<&str>) -> (String, Vec<String>) {
+fn card(
+    events: &[Event],
+    (s, ep, now): (&IssueState, &Episode, u64),
+    limits: &crate::config::Limits,
+    step: &Step,
+    code: Option<&str>,
+) -> (String, Vec<String>) {
     let mine = of_issue(events, &s.fleet, s.issue);
     let tried = mine.iter().filter(|e| e.ts >= ep.began && e.kind == "row-tried");
     let lines: Vec<String> = (tried.filter(|e| e.str("row") == Some(&step.row)))
@@ -43,6 +49,9 @@ fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Optio
         let ended = (mine.iter().rev().take_while(|e| e.ts >= ep.began)).find(|e| e.kind == "turn-end");
         let why = ended.and_then(|e| e.str("why")).filter(|w| !w.is_empty());
         last.extend(why.map(|w| code.map_or_else(|| w.to_string(), |c| format!("{c} {w}"))));
+    }
+    if last.is_empty() {
+        last.extend(super::facts::outran(events, s, now, limits));
     }
     if let Some(h) = crate::cut::state::halt(events, &s.fleet, s.issue) {
         let opts = h.choices().into_iter().filter(|c| *c != "force resume");
@@ -123,7 +132,7 @@ pub fn escalate(
         )?;
         return Ok(Level::Auto);
     }
-    let (q, opts) = card(&events, s, ep, step, code);
+    let (q, opts) = card(&events, (s, ep, ctx.now), &cfg.limits, step, code);
     let to = home.filter(|_| matches!(step.level, Level::Orchestrator { .. }));
     let (ask, new) = ask_of(pass, cfg, (s, ep), step, mine_open, (&q, &opts, &to, &cause))?;
     let fresh = working(&ctx.state)?;
@@ -592,6 +601,74 @@ mod tests {
         let nh = fx.last("needs-human");
         assert!(nh.str("reason").unwrap().contains(why));
         assert_eq!(nh.str("code"), Some("TURN_BLOCKED"));
+    }
+
+    fn at(fx: &Fx, ts: u64, kind: &str, d: serde_json::Value) {
+        append(&fx.ctx.state, &Event::new(ts, "f", Some(7), kind, d)).unwrap();
+    }
+
+    fn nudged_twice(name: &str) -> Fx {
+        let mut fx = Fx::new(name, true);
+        fx.s.build = Some("impl".into());
+        fx.s.lanes.insert("impl".into(), "f-impl-7".into());
+        at(&fx, 9000, "spawn", json!({"role": "impl", "agent": "f-impl-7"}));
+        at(
+            &fx,
+            9100,
+            "turn-end",
+            json!({"state": "done", "role": "impl", "sha": null}),
+        );
+        at(
+            &fx,
+            9200,
+            "turn-prompted",
+            json!({"agent": "f-impl-7", "state": "done", "sent": true}),
+        );
+        at(
+            &fx,
+            9300,
+            "turn-end",
+            json!({"state": "done", "role": "impl", "sha": null}),
+        );
+        fx
+    }
+
+    #[test]
+    fn a_lane_blocked_ask_with_no_turn_why_carries_the_turns_text_never_an_empty_reason() {
+        let fx = nudged_twice("blocked-text");
+        fx.up(crate::events::LANE_BLOCKED, orch(), None);
+        let q = fx.last("needs-decision").str("question").unwrap().to_string();
+        assert_eq!(q, "issue/build/lane-blocked: done again with nothing pushed");
+    }
+
+    #[test]
+    fn a_passing_turn_done_at_a_pushed_head_supersedes_the_open_lane_blocked_ask_and_its_card() {
+        let fx = nudged_twice("blocked-superseded");
+        fx.up(crate::events::LANE_BLOCKED, orch(), None);
+        let ask = fx.last("needs-decision");
+        assert_eq!(crate::events::open_asks(&fx.events()).len(), 1);
+        at(
+            &fx,
+            9400,
+            "turn-end",
+            json!({"state": "working", "role": "impl", "sha": null}),
+        );
+        assert_eq!(
+            crate::events::open_asks(&fx.events()).len(),
+            1,
+            "a turn with no head ends nothing"
+        );
+        let head = "a".repeat(40);
+        at(
+            &fx,
+            9500,
+            "turn-end",
+            json!({"state": "done", "role": "impl", "sha": head}),
+        );
+        let events = fx.events();
+        assert!(crate::events::open_asks(&events).is_empty(), "the desk card clears");
+        let ask = events.iter().find(|e| e.seq == ask.seq).unwrap();
+        assert_eq!(crate::events::closed(&events, ask), Some("closed: superseded"));
     }
 
     #[test]
