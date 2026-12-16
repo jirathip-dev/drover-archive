@@ -1066,3 +1066,81 @@ fn pr_close_closes_a_local_pr_and_logs_it_with_by() {
     assert_eq!(run(&w.c, &r, &args), (0, "sendmeter#2300: no open PR\n".into()));
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
+
+fn trailered(w: &World, mode: &str, human: &str) -> String {
+    if mode == "merge" {
+        let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+        let cfg = cfg.replacen(
+            "integration = \"staging\"",
+            "integration = \"staging\"\nmerge = \"merge\"",
+            1,
+        );
+        std::fs::write(&w.c.config, cfg).unwrap();
+    }
+    let fake = Fake::default();
+    let r = Git(&fake);
+    issue_pushed(w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    let commit = |file: &str, body: &str| {
+        std::fs::write(w.work.join(file), file).unwrap();
+        g(&w.work, &["add", "."]);
+        g(&w.work, &["commit", "-qm", &format!("add {file}"), "-m", body]);
+    };
+    commit("a.txt", "Why a.\n\nLaw: x (#1)\nRatchet: y\nCo-authored-by: A <a@a>");
+    commit("b.txt", "Law: x (#1)");
+    g(&w.work, &["push", "-q", "origin", "issue-2300"]);
+    let head = g(&w.work, &["rev-parse", "HEAD"]);
+    assert_eq!(open(w, &r, "2300").0, 0);
+    let text = format!(
+        "Meters every send.\n\n## For humans\n- sends are metered\n{human}\n## AC check\n\n- \"metered\": meter.txt:2\n- \"hourly\": meter.txt:2\n\n\
+         Evidence at {head:.7}\n"
+    );
+    let b = body_file(&w.c, "pr2.md", &text);
+    let (code, out) = run(&w.c, &r, &["pr", "edit", "sendmeter", "2300", "--body-file", &b]);
+    assert_eq!(code, 0, "{out}");
+    merge_ready(w, &r, &head);
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}\n{:?}", fake.calls.borrow());
+    g(&w.forge, &["log", "-1", "--format=%B", "staging"])
+}
+
+fn trailers(msg: &str) -> String {
+    let out = Command::new("git")
+        .args(["interpret-trailers", "--parse"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut p| {
+            std::io::Write::write_all(p.stdin.as_mut().unwrap(), msg.as_bytes())?;
+            p.wait_with_output()
+        })
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn a_squash_merge_carries_the_branch_law_and_ratchet_trailers_once_and_no_others() {
+    let w = world("forge-trailers", "staging");
+    let msg = trailered(&w, "squash", "");
+    assert_eq!(trailers(&msg), "Law: x (#1)\nRatchet: y\n", "{msg}");
+    assert_eq!(msg.matches("Law: x (#1)").count(), 1, "{msg}");
+    assert!(!msg.contains("Co-authored-by"), "{msg}");
+}
+
+#[test]
+fn a_trailer_already_in_the_merge_body_is_not_repeated() {
+    let w = world("forge-trailers-body", "staging");
+    let msg = trailered(&w, "squash", "Ratchet: y\n");
+    assert_eq!(msg.matches("Ratchet: y").count(), 1, "{msg}");
+    assert_eq!(msg.matches("Law: x (#1)").count(), 1, "{msg}");
+    assert_eq!(trailers(&msg), "Law: x (#1)\n", "{msg}");
+}
+
+#[test]
+fn a_merge_mode_land_keeps_its_message_and_the_commits_keep_their_trailers() {
+    let w = world("forge-trailers-merge", "staging");
+    let msg = trailered(&w, "merge", "");
+    assert!(!msg.contains("Law:") && !msg.contains("Ratchet:"), "{msg}");
+    assert!(msg.contains("Closes #2300"), "{msg}");
+    let branch = g(&w.forge, &["log", "--format=%B", "staging^2"]);
+    assert_eq!(branch.matches("Law: x (#1)").count(), 2, "{branch}");
+}

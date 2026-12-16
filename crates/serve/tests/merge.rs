@@ -595,6 +595,26 @@ fn merge_message_copies_the_human_summary_and_the_facts_line() {
 }
 
 #[test]
+fn a_github_squash_body_carries_the_branch_law_and_ratchet_trailers() {
+    let (_d, c) = setup("msg-trailers", CONFIG, &[("PASS", HEAD)]);
+    let view = json!({"number": 34, "title": "Trim the cap", "body": "Closes #12",
+        "files": [{"path": "src/a.rs", "additions": 1, "deletions": 9}],
+        "commits": [{"messageBody": "Why.\n\nLaw: x (#1)\nCo-authored-by: A <a@a>"},
+            {"messageBody": "Ratchet: y\nLaw: x (#1)"}]});
+    let r = pr("staging", &green()).once(
+        "gh pr view 34 -R jirathip-dev/sendmeter --json number",
+        0,
+        &view.to_string(),
+    );
+    let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    let want = format!(
+        "gh pr merge 34 -R jirathip-dev/sendmeter --squash --delete-branch --match-head-commit {HEAD} --subject Trim the cap (#34) --body Closes #12 · 1 review round · src -8 · PASS 1111111\n\nLaw: x (#1)\nRatchet: y"
+    );
+    assert!(r.calls.borrow().contains(&want), "{:#?}", r.calls.borrow());
+}
+
+#[test]
 fn merge_without_a_human_summary_gives_the_facts_line_only() {
     let (_d, c) = setup("msg-none", CONFIG, &[("PASS", HEAD)]);
     let view = json!({"number": 34, "title": "[#12] Trim the cap", "body": "Closes #12",

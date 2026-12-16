@@ -1,4 +1,4 @@
-use crate::config::{Check, Config, Fleet, Premerge};
+use crate::config::{Check, Config, Fleet, MergeMode, Premerge};
 use crate::events::{emit, fold, working, Event, IssueState, Json};
 use crate::overlap::git;
 use crate::runner::Runner;
@@ -1096,8 +1096,10 @@ pub fn verified(f: &Fleet, st: Option<&IssueState>, head: &str) -> Result<(), Re
     Ok(())
 }
 
-/// The merge commit reads like a changelog: `<title> (#PR)`, then the PR body's `## For humans` lines, and a facts line. Returns (subject, body, whether the summary was there).
-pub fn merge_message(pr: &Value, issue: u64, rounds: u32, sha: &str) -> (String, String, bool) {
+const GATE_TRAILERS: [&str; 2] = ["Law:", "Ratchet:"];
+
+/// The merge commit reads like a changelog: `<title> (#PR)`, the `## For humans` lines, a facts line, then on a squash the branch commits' `Law:`/`Ratchet:` lines. Returns (subject, body, whether the summary was there).
+pub fn merge_message(pr: &Value, issue: u64, rounds: u32, sha: &str, mode: MergeMode) -> (String, String, bool) {
     let title = pr["title"].as_str().unwrap_or_default().trim();
     let strip = |open: &str, close: char| {
         let t = title.strip_prefix(open)?;
@@ -1123,6 +1125,19 @@ pub fn merge_message(pr: &Value, issue: u64, rounds: u32, sha: &str) -> (String,
         facts
     } else {
         format!("{}\n\n{facts}", human.join("\n"))
+    };
+    let mut carried: Vec<&str> = Vec::new();
+    let commits = pr["commits"].as_array().into_iter().flatten();
+    for l in commits.flat_map(|c| c["messageBody"].as_str().unwrap_or_default().lines().map(str::trim_end)) {
+        let gate = GATE_TRAILERS.iter().any(|k| l.starts_with(k));
+        if mode == MergeMode::Squash && gate && !carried.contains(&l) && !body.lines().any(|b| b == l) {
+            carried.push(l);
+        }
+    }
+    let body = if carried.is_empty() {
+        body
+    } else {
+        format!("{body}\n\n{}", carried.join("\n"))
     };
     (format!("{title} (#{num})"), body, !human.is_empty())
 }
@@ -1510,7 +1525,7 @@ pub(crate) fn land_one(
     gh::forget_pr(ctx, fleet, issue);
     let fields = "number,title,body,files,commits";
     let info = f.forge(ctx, r).pr_view(num, fields).unwrap_or_else(|_| m.pr.clone());
-    let (subject, body, human) = merge_message(&info, issue, m.rounds, head);
+    let (subject, body, human) = merge_message(&info, issue, m.rounds, head, f.merge);
     if !human {
         let d = json!({"pr": num});
         emit(
