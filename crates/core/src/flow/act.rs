@@ -153,9 +153,9 @@ fn spawn(f: &str, it: &Item, a: Action) -> Option<(&'static str, Vec<String>)> {
         }
         Action::Repair if matches!(it.step.exit, Exit::Retry(Action::Start)) => return None,
         Action::SpawnBuild | Action::Repair => ("respawn", build, &[]),
-        Action::SpawnCheck | Action::NoChange => ("review", check, &[]),
+        Action::SpawnCheck => ("review", check, &[]),
         Action::Respawn | Action::Move => ("respawn", role, &["--supersede"]),
-        Action::RespawnCheck => ("review", check, &["--supersede"]),
+        Action::RespawnCheck | Action::NoChange => ("review", check, &["--supersede"]),
         Action::Update => ("conflict", build, &["--supersede", "--update"]),
         _ => return None,
     };

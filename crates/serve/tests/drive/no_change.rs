@@ -206,3 +206,55 @@ fn an_earlier_rev_blocking_fail_followed_by_a_gates_fail_at_same_head_is_not_aut
         assert_eq!(state(&c), "fix(1)", "{label}: {out}");
     }
 }
+
+fn no_change_behind(name: &str, rev: &str) -> (drover::Ctx, Fake) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let head = sha("abc");
+    lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    ev(&c, 20, "pushed", json!({"sha": head}));
+    let rwt = lane(&c, 25, "rev", "sendmeter-rev-12-r1", "rev-12-r1");
+    let body = "FAIL (form-only)\n1. blocking [form]: the PR body lacks For humans";
+    let d = json!({"verdict": "FAIL", "sha": head, "body": body, "stage": "rev", "loop": "rev", "form_only": true});
+    ev(&c, 30, "verdict", d);
+    let wt = lane(&c, c.now - 900, "impl", "sendmeter-impl-12", "issue-12");
+    let r = fake(&[
+        ("sendmeter-impl-12", "idle", wt.to_string_lossy().to_string()),
+        ("sendmeter-rev-12-r1", rev, rwt.to_string_lossy().to_string()),
+    ])
+    .reply("gh pr view issue-12", &pr(&head, "green"))
+    .reply("gh issue", "")
+    .reply("git -C", "");
+    let earlier = drover::Ctx {
+        now: c.now - 600,
+        ..c.clone()
+    };
+    let (code, out) = run(
+        &earlier,
+        &r,
+        &["done", "sendmeter", "12", "--no-change", "the finding is wrong"],
+    );
+    assert_eq!(code, 0, "{out}");
+    (c, r)
+}
+
+#[test]
+fn a_no_change_review_replaces_the_finished_reviewer_at_that_head_without_an_ask() {
+    let (c, r) = no_change_behind("drive-noop-rev-done", "done");
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["review"], "{out}");
+    assert_eq!(started("sendmeter-rev-12-r1").len(), 1, "{out}");
+    assert!(!out.contains("LANE_LIVE"), "{out}");
+    assert!(kinds(&c, "needs-decision").is_empty(), "{out}");
+    assert!(state(&c).starts_with("review"), "{}", state(&c));
+}
+
+#[test]
+fn a_no_change_review_waits_on_a_reviewer_still_progressing_without_a_card() {
+    let (c, r) = no_change_behind("drive-noop-rev-busy", "working");
+    let was = state(&c);
+    let (out, _) = drive(&c, &r);
+    assert!(out.contains("REFUSED LANE_PROGRESSING"), "{out}");
+    assert!(started("sendmeter-rev-12-r1").is_empty(), "{out}");
+    assert!(kinds(&c, "needs-decision").is_empty(), "{out}");
+    assert_eq!(state(&c), was);
+}

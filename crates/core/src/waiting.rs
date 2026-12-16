@@ -759,10 +759,10 @@ fn waits(
                 && (!s.reviewed(pushed) || s.last_event == "fix-no-change" || fix_done(events, f, n).is_some())
                 && (at("pushed") || (s.reviewed(pushed) || at("turn-end")) && head.is_none_or(|h| h.0 == pushed)) =>
         {
-            let how = match s.rounds {
-                _ if s.reviewed(pushed) => "no change at ",
-                0 => "pushed ",
-                _ => "pushed fix ",
+            let (how, tail) = match s.rounds {
+                _ if s.reviewed(pushed) => ("no change at ", " --supersede"),
+                0 => ("pushed ", ""),
+                _ => ("pushed fix ", ""),
             };
             let mut what = drive(&format!("{how}{}", &pushed[..7.min(pushed.len())]), "spawn review");
             let tried = crate::events::last_of(events, "driven", (f, n));
@@ -775,7 +775,7 @@ fn waits(
                         "drive",
                         &why,
                         s.last_ts,
-                        cmd("spawn", &format!(" {}", to(build, "push"))),
+                        cmd("spawn", &format!(" {}{tail}", to(build, "push"))),
                     );
                 }
                 what = Say::ReviewerSlot(why);
@@ -783,7 +783,7 @@ fn waits(
             said(
                 what,
                 head.map_or(s.last_ts, |h| h.1.max(s.last_ts)),
-                cmd("spawn", &format!(" {}", to(build, "push"))),
+                cmd("spawn", &format!(" {}{tail}", to(build, "push"))),
             )
         }
         "impl" | "fix" if s.last_event == "lane-killed" => said(
