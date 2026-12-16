@@ -16,8 +16,9 @@ fn a_ci_only_gate_runs_in_ci_mode_and_its_failing_test_turns_the_check_red() {
         {"gate":{"id":"local/soak","budget":5},"decision":{"skip":"nightly"}}]}]}"#;
     let s = seen.display();
     let script = format!(
-        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"$3 ${{GITHUB_ACTIONS:-lane}} ${{RUNNER_ENVIRONMENT:-}}\" >> {s}/ran\n\
-         [ \"$3\" = local/test-1 ] && [ \"$GITHUB_ACTIONS\" = true ] && {{ echo 'FAIL drover::a_deliberately_failing_test'; exit 1; }}\n\
+        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) mode=lane; for a in \"$@\"; do [ \"$a\" = --ci ] && mode=ci; done\n\
+         echo \"$3 $mode\" >> {s}/ran\n\
+         [ \"$3\" = local/test-1 ] && [ $mode = ci ] && {{ echo 'FAIL drover::a_deliberately_failing_test'; exit 1; }}\n\
          echo \"skip or ok $3\" ;;\nesac\n"
     );
     std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
@@ -29,7 +30,7 @@ fn a_ci_only_gate_runs_in_ci_mode_and_its_failing_test_turns_the_check_red() {
     assert_eq!(code, 1, "{out}");
     let ran = std::fs::read_to_string(seen.join("ran")).unwrap();
     assert_eq!(
-        ran, "core/a lane \nlocal/test-1 true self-hosted\n",
+        ran, "core/a lane\nlocal/test-1 ci\n",
         "the CI-only gate runs in CI mode, the others as before, the nightly one never"
     );
     let (_, steps) = states(&w, &head);
@@ -40,6 +41,36 @@ fn a_ci_only_gate_runs_in_ci_mode_and_its_failing_test_turns_the_check_red() {
     assert_eq!(row(&w, &head).unwrap().state, "failure");
     let pr = pr_json(&w, &r);
     assert_eq!(pr["statusCheckRollup"][0]["conclusion"], "FAILURE");
+}
+
+#[test]
+fn a_ci_only_gate_gatekeeper_skips_as_a_lane_run_turns_the_check_red_not_green() {
+    let w = world("checks-ci-skipped", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"local/test-1","budget":5},"decision":{"skip":{"ci-only":"quiet-host"}}}]}]}"#;
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\n\
+         check) echo \"skip  $3                         CI only on a lane's host: needs a quiet host\"; echo '1 gates passed' ;;\nesac\n"
+    );
+    std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    let (_, steps) = states(&w, &head);
+    let got: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
+    assert_eq!(
+        got,
+        [("local/test-1", "failure")],
+        "a test shard that ran no test is not green"
+    );
+    let log = std::fs::read_to_string(&steps[0].log_path).unwrap();
+    assert!(log.contains("ran nothing, skipped as a lane's run: CI only"), "{log}");
+    assert_eq!(pr_json(&w, &r)["statusCheckRollup"][0]["conclusion"], "FAILURE");
 }
 
 #[test]

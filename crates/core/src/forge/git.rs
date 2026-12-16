@@ -194,6 +194,18 @@ pub fn resolve(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     }
 }
 
+pub(crate) fn subject(r: &dyn Runner, dir: &Path, rev: &str) -> Result<String, GitError> {
+    Ok(ok_in(r, "log", dir, &["log", "-1", "--format=%s", rev])?
+        .trim()
+        .to_string())
+}
+
+pub(crate) fn first_parent(r: &dyn Runner, dir: &Path, rev: &str) -> Result<String, GitError> {
+    Ok(ok_in(r, "rev-parse", dir, &["rev-parse", &format!("{rev}^1")])?
+        .trim()
+        .to_string())
+}
+
 pub(crate) fn commit_at(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     resolve(r, dir, &format!("{rev}^{{commit}}"))
 }

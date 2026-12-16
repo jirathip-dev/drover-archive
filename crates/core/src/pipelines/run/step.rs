@@ -144,6 +144,10 @@ fn step_verdict(run: &Run, s: &StepRun, ran: &Ran) -> (&'static str, String) {
     if ran.code() != 0 {
         return ("failure", ran.why().to_string());
     }
+    let log = std::fs::read_to_string(&s.log_path).unwrap_or_default();
+    if let Some(w) = crate::gatekeeper::ci_only_skip(&s.name, &log) {
+        return ("failure", format!("ran nothing, skipped as a lane's run: {w}"));
+    }
     if run.pipeline == crate::pipelines::plan::DAILY {
         if let Some(w) = scope_skip(s) {
             return ("failure", format!("skipped for scope: {w}"));

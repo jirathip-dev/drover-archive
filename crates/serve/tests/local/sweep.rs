@@ -580,6 +580,7 @@ fn land_red_tiers(w: &World, gk: &str) -> String {
         "nightly",
         "hotspots",
         "gatekeeper",
+        "skills",
     ] {
         cfg.push_str(&format!("\n[job.{off}]\nevery = \"off\"\n"));
     }

@@ -72,6 +72,11 @@ fn brief(role: &str, update: bool) -> (String, String) {
     (std::fs::read_to_string(&found[0]).unwrap(), runs)
 }
 
+fn skill(role: &str) -> String {
+    let c = ctx(&tmpdir("local-brief-skill"), &config(Path::new("/tmp/does-not-matter")));
+    run(&c, &fake(), &["help", "--skill", "--fleet", "api", "--role", role]).1
+}
+
 fn gh_call(l: &str) -> bool {
     l.match_indices("gh ").any(|(i, _)| {
         let before = l[..i].chars().next_back();
@@ -106,16 +111,18 @@ fn every_roles_brief_on_a_local_fleet_runs_no_gh() {
                 "{b}"
             );
             assert!(b.contains("`drover pr edit api 2300 --body-file <file>`"), "{b}");
-            assert!(b.contains("`drover issue show <fleet> <issue>`"), "{b}");
+            let skill = skill("impl");
+            assert!(skill.contains("`drover issue show <fleet> <issue>`"), "{skill}");
         }
         if role == "rev" {
+            let skill = skill("rev");
             assert!(
-                b.contains("confirm the `gates` check is green at the head with `drover pr`"),
-                "{b}"
+                skill.contains("confirm the `gates` check is green at the head with `drover pr`"),
+                "{skill}"
             );
             assert!(
-                b.contains("block's commands go through `drover forge run <fleet> <sha> -- <cmd>`"),
-                "{b}"
+                skill.contains("block's commands go through `drover forge run <fleet> <sha> -- <cmd>`"),
+                "{skill}"
             );
         }
     }

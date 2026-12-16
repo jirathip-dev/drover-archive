@@ -1020,11 +1020,21 @@ fn repo_seam(name: &str, inside: &str, line: &str) {
         .unwrap()
         .1;
     let outside = "crates/core/src/x.rs";
-    let files = [
-        ("crates/core/src/providers/mod.rs", "fn p() {}\n"),
-        ("crates/core/src/shed.rs", "fn s() {}\n"),
-        (outside, "fn x() {}\n"),
-    ];
+    let owners: Vec<String> = seams
+        .lines()
+        .filter_map(|l| l.strip_prefix("owner = ["))
+        .flat_map(|l| {
+            l.trim_end_matches(']')
+                .split(',')
+                .map(|o| o.trim().trim_matches('"').to_string())
+        })
+        .map(|o| o.strip_suffix("/**").map_or(o.clone(), |d| format!("{d}/mod.rs")))
+        .collect();
+    let files: Vec<(&str, &str)> = owners
+        .iter()
+        .map(|o| (o.as_str(), "fn o() {}\n"))
+        .chain([(outside, "fn x() {}\n")])
+        .collect();
     let d = committed(&format!("arch-seam-{name}"), &format!("[[seam]]{seams}"), &files);
     for f in [outside, inside] {
         let was = std::fs::read_to_string(d.join(f)).unwrap();

@@ -631,7 +631,8 @@ fn a_kick_refused_host_busy_releases_its_slot_in_the_same_pass() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("HOST_BUSY"), "{out}");
     let seen = r.2.borrow().clone();
-    assert!(seen.first() == Some(&true) && seen.last() == Some(&false), "{seen:?}");
+    assert_eq!(seen.first(), Some(&true), "{seen:?}");
+    assert!(marker(&c, 1).is_none(), "{out}");
 }
 
 #[test]

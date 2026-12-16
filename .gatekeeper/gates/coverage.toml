@@ -7,8 +7,7 @@ setup = ["rust", "node"]
 needs = ["coverage"]
 run = '''
 set -eu
-[ "$(ulimit -n)" = unlimited ] || [ "$(ulimit -n)" -ge 4096 ] || ulimit -n 4096 || ulimit -n "$(ulimit -Hn)" || true
 if [ -n "${DROVER_NEXTEST_ONLY:-}" ]; then set -- --no-clean -E "$DROVER_NEXTEST_ONLY"; elif [ -n "${DROVER_NEXTEST_SKIP:-}" ]; then set -- -E "default() & not ($DROVER_NEXTEST_SKIP)"; else set --; fi
-PATH="$(dirname {tool:cargo-nextest}):$PATH" {tool:cargo-llvm-cov} llvm-cov nextest --workspace --locked --no-fail-fast --profile coverage --json --summary-only --output-path target/coverage.json "$@"
+PATH="$(dirname {tool:cargo-nextest}):$PATH" sh scripts/nextest-env.sh {tool:cargo-llvm-cov} llvm-cov nextest --workspace --locked --no-fail-fast --profile coverage --json --summary-only --output-path target/coverage.json "$@"
 python3 -c 'import json; d=json.load(open("target/coverage.json"))["data"][0]["totals"]["lines"]; print(f"line coverage: {d[\"percent\"]:.2f}% ({d[\"covered\"]}/{d[\"count\"]})")'
 '''

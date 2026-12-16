@@ -100,7 +100,11 @@ fn gone_pane_with_safe_work_is_parked_dirty_is_dead() {
         (&json!("dead"), &json!("r"), &json!(true)),
         "{risky}"
     );
-    assert_eq!(sections(&s), ["held"], "a paused fleet's issues with no pane are held");
+    assert_eq!(
+        sections(&s),
+        ["paused"],
+        "#3006: a paused fleet's issues with no pane fold into its paused section"
+    );
     let tones = |n: u64| row(&s, n).map(|r| (r["state"].clone(), r["tone"].clone()));
     assert_eq!(
         tones(12),

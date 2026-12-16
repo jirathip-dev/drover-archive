@@ -1008,7 +1008,7 @@ fn disk_low_stops_the_pass() {
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["start", "start"], "{out}");
     assert!(out.contains("sendmeter #2 start: REFUSED DISK_LOW"), "{out}");
-    assert_eq!(r.count("df -k /"), 4, "#3 not tried");
+    assert_eq!(r.count("df -k /"), 3, "#3 not tried");
     assert_eq!(state_of(&c, 3), "queued");
 }
 

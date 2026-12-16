@@ -94,6 +94,7 @@ pub(crate) fn local_config(forge: &Path, work: &Path, extra_fleet: &str, extra_t
                 &format!("local = \"{}\"", work.display()),
                 1,
             )
+            .replacen("[limits]\n", &format!("[limits]\n{}", crate::common::heavy::IDLE), 1)
     )
 }
 

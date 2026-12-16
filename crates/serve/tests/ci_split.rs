@@ -147,7 +147,7 @@ fn every_cli_test_file_is_wired_into_a_test_binary() {
     for e in std::fs::read_dir(&tests).unwrap() {
         let p = e.unwrap().path();
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        if name.starts_with("suite_") && is_rs(&p) {
+        if wired.contains(&name) && is_rs(&p) {
             let text = std::fs::read_to_string(&p).unwrap();
             for line in text.lines() {
                 if let Some(rest) = line.trim().strip_prefix("#[path = \"") {
@@ -169,4 +169,76 @@ fn every_cli_test_file_is_wired_into_a_test_binary() {
         }
     }
     assert!(missing.is_empty(), "unwired crates/serve/tests files: {missing:?}");
+}
+
+fn nextest_env(script: &str) -> (i32, String) {
+    let o = Command::new("sh")
+        .arg(root().join("scripts/nextest-env.sh"))
+        .args(["sh", "-c", script])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    (o.status.code().unwrap_or(-1), out)
+}
+
+#[test]
+fn the_nextest_env_runs_tests_in_a_scratch_tmpdir_with_its_own_git_config_and_fails_a_left_temp_dir() {
+    let (code, out) = nextest_env("echo \"$TMPDIR\"; git config --global core.fsync; git config --global gc.auto");
+    assert_eq!(code, 0, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("/tmp/drover-test."), "{out}");
+    assert_eq!(&lines[1..], ["none", "0"], "{out}");
+    assert!(!Path::new(lines[0]).exists(), "{out}");
+    let (code, out) = nextest_env("mkdir \"$TMPDIR/fleet-test-left\"");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("test temp dirs left behind:") && out.contains("fleet-test-left"),
+        "{out}"
+    );
+    let (code, out) = nextest_env("exit 100");
+    assert_eq!(code, 100, "{out}");
+}
+
+#[test]
+fn every_profiled_nextest_gate_runs_in_the_pr_shards_env_and_coverage_drops_only_the_solo_tests() {
+    let mut profiles = Vec::new();
+    for e in std::fs::read_dir(root().join(".gatekeeper/gates")).unwrap() {
+        let p = e.unwrap().path();
+        let gate: toml::Table = std::fs::read_to_string(&p).unwrap().parse().unwrap();
+        let run = gate.get("run").and_then(toml::Value::as_str).unwrap_or_default();
+        for line in run
+            .lines()
+            .filter(|l| l.contains("nextest") && l.contains("--profile "))
+        {
+            assert!(
+                line.contains("sh scripts/nextest-env.sh {tool:"),
+                "{} runs nextest outside scripts/nextest-env.sh: {line}",
+                p.display()
+            );
+            let profile = line
+                .split("--profile ")
+                .nth(1)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap();
+            profiles.push(profile.to_string());
+        }
+    }
+    profiles.sort();
+    profiles.dedup();
+    assert_eq!(profiles, ["ci", "coverage"]);
+    let conf: toml::Value = toml::from_str(include_str!("../../../.config/nextest.toml")).unwrap();
+    let filter = |p: &str| conf["profile"][p]["default-filter"].as_str().unwrap().to_string();
+    let solo: Vec<&str> = conf["profile"]["default"]["overrides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o.get("threads-required").and_then(toml::Value::as_str) == Some("num-cpus"))
+        .map(|o| o["filter"].as_str().unwrap())
+        .collect();
+    let ci = filter("ci");
+    let ci_inner = ci.strip_prefix("not (").and_then(|f| f.strip_suffix(')')).unwrap();
+    assert_eq!(filter("coverage"), format!("not ({ci_inner} | {})", solo.join(" | ")));
 }

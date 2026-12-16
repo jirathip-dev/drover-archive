@@ -52,7 +52,7 @@ counted)`.
 `.drover/tiers.toml` at the merge base (#2649) or gatekeeper's selection unless `done_checks` is set. Gates listed under
 `daily` (and `local/coverage`) drop out of a normal PR's check and run in the daily sweep; a cleanup issue's PR keeps
 them so it proves the findings are gone. #2490: a gate gatekeeper skips on a lane as CI only (the test shards) is a part
-too, run in CI mode (`GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted`); the other gates run as a lane's, so they keep
+too, run in CI mode (`check --gate <id> --ci`, #3210: since gatekeeper 1.12 the env-only form is skipped as a lane run, and a part whose log still says gatekeeper skipped it `CI only` fails, since it ran nothing); the other gates run as a lane's, so they keep
 gatekeeper's result cache. A part that passed on a tree is not run again on that tree: see "Result rows" in
 `docs/releases/local-parts.md`.
 #2528, #2974: every fast-tier part finishes before failing the check; if any fast part failed, the remaining PR-tier

@@ -237,13 +237,9 @@ pub(crate) fn close(
 
 fn preflight(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, n): (&str, u64), branch: &str, body: &str) -> Result<()> {
     let head = f.forge(ctx, r).branch_head(branch)?;
-    let clone = f.local_path().to_string_lossy().into_owned();
-    let git = |a: &[&str]| {
-        let args = [&["-C", clone.as_str()][..], a].concat();
-        crate::runner::ok(r, "git", &args).ok().map(|s| s.trim().to_string())
-    };
-    let subject = |c: &str| git(&["log", "-1", "--format=%s", c]);
-    let parent = |c: &str| git(&["rev-parse", &format!("{c}^1")]);
+    let clone = f.local_path();
+    let subject = |c: &str| super::git::subject(r, &clone, c).ok();
+    let parent = |c: &str| super::git::first_parent(r, &clone, c).ok();
     match crate::done::body_refusal(ctx, r, f, (fleet, n), (body, head.trim()), (&subject, &parent)) {
         Some(why) => refused("PR_BODY", why),
         None => Ok(()),

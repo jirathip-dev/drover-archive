@@ -252,13 +252,15 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         .1,
         "c2\n"
     );
-    std::fs::write(&c.config, new.clone() + "\n# hand edit\n").unwrap();
+    std::fs::write(&c.config, new.replace("stall_minutes = 30", "stall_minutes = 32")).unwrap();
     assert!(toast(&config(&s, "c2", "apply", &cookie, T + 40)).contains("CONFIG_MOVED"));
     assert_eq!(
         toast(&config(&s, "c2", "discard", &cookie, T + 50)),
         "config c2 discarded by owner"
     );
-    assert!(std::fs::read_to_string(&c.config).unwrap().ends_with("# hand edit\n"));
+    assert!(std::fs::read_to_string(&c.config)
+        .unwrap()
+        .contains("stall_minutes = 32"));
 }
 
 #[test]

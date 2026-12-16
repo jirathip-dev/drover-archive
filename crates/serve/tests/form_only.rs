@@ -217,7 +217,7 @@ fn past_form_rounds_they_count_and_the_same_form_blocker_gets_stuck() {
 }
 
 #[test]
-fn the_r4_stuck_card_on_an_issue_queued_from_a_thread_lands_with_the_owner() {
+fn the_r4_stuck_card_on_an_issue_queued_from_a_thread_goes_to_that_thread_first() {
     let (c, d) = fixture("form-stuck-owner", "");
     let ev = |ts, n: Option<u64>, kind: &str, d: serde_json::Value| {
         append(&c.state, &Event::new(ts, "sendmeter", n, kind, d)).unwrap();
@@ -257,8 +257,20 @@ fn the_r4_stuck_card_on_an_issue_queued_from_a_thread_lands_with_the_owner() {
         Target::Thread { id: "t1".into() },
         "the issue's other cards go home"
     );
-    assert_eq!(to("STUCK"), Target::Owner);
-    assert!(!log.iter().any(|e| e.kind == "ask-owner" || e.kind == "thread-msg"));
+    assert_eq!(
+        to("STUCK"),
+        Target::Thread { id: "t1".into() },
+        "#2772: STUCK goes to its thread first, the owner only on the desk's escalation"
+    );
+    assert!(!log.iter().any(|e| e.kind == "ask-owner"));
+    let sent: Vec<_> = log.iter().filter(|e| e.kind == "thread-msg").collect();
+    assert_eq!(
+        sent.iter()
+            .map(|e| (e.str("thread"), e.str("code")))
+            .collect::<Vec<_>>(),
+        [(Some("t1"), Some("STUCK"))],
+        "{sent:?}"
+    );
 }
 
 #[test]

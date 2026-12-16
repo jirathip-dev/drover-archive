@@ -7,21 +7,10 @@ needs = ["quiet-host"]
 projects = ["**"]
 run = '''
 set -u
-tmp=$(mktemp -d /tmp/drover-test.XXXXXX) || exit 1
-cleanup() { chmod -R u+rwx -- "${tmp:?}" 2>/dev/null || true; rm -rf -- "${tmp:?}"; }
-trap cleanup EXIT INT TERM
-export TMPDIR="$tmp"
-printf '[core]\n\tfsync = none\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n' > "$tmp/gitconfig"
-export GIT_CONFIG_NOSYSTEM=1
-export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
-status=0
 set -- {only}
 jobs=""
 if [ "$#" -gt 0 ]; then jobs="-j 1"; elif [ -n "${DROVER_NEXTEST_ONLY:-}" ]; then set -- -E "$DROVER_NEXTEST_ONLY"; elif [ -n "${DROVER_NEXTEST_SKIP:-}" ]; then set -- -E "default() & not ($DROVER_NEXTEST_SKIP)"; fi
-{tool:cargo-nextest} nextest run --locked --no-fail-fast --no-tests=pass --profile ci {cargo-packages} --partition hash:1/4 $jobs "$@" || status=$?
-left=$(find "$tmp" -maxdepth 1 -name 'fleet-test-*')
-if [ -n "$left" ]; then echo "test temp dirs left behind:"; echo "$left"; status=1; fi
-exit "$status"
+sh scripts/nextest-env.sh {tool:cargo-nextest} nextest run --locked --no-fail-fast --no-tests=pass --profile ci {cargo-packages} --partition hash:1/4 $jobs "$@"
 '''
 
 [timed]

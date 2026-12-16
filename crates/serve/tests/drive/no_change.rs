@@ -57,7 +57,7 @@ fn a_premerge_fail_with_ci_green_starts_a_fix_round_not_a_no_change() {
         .reply("gh issue", "")
         .reply("git -C", "");
     let (out, _) = drive(&c, &r);
-    assert!(out.contains("sendmeter #12 fix: prompted sendmeter-impl-12"), "{out}");
+    assert_eq!(started("sendmeter-impl-12").len(), 1, "a fresh fix lane: {out}");
     let (out, steps) = drive(&at(&c, 900), &r);
     assert!(kinds(&c, "fix-no-change").is_empty(), "{out}");
     assert!(!steps.iter().any(|s| s == "merge"), "{out}");

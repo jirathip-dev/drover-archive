@@ -182,6 +182,10 @@ pub const KEPT: &[(&str, &str)] = &[
         "design_sha",
         "a commit on the never-merged design branch, which compact never rewrites",
     ),
+    (
+        "sums_sha",
+        "a release's SHA256SUMS file digest, no commit, which compact never rewrites",
+    ),
 ];
 
 /// A compact run as its `compacted` record names it.

@@ -524,8 +524,8 @@ pub fn planned(r: &dyn Runner, dir: &Path, changed: &[&str]) -> Result<Vec<Plann
 }
 
 pub(crate) fn gate_line(g: &Gate) -> String {
-    let env = if g.ci { format!("{CI_ENV} ") } else { String::new() };
-    format!("{env}{}", id_line(&g.id))
+    let ci = if g.ci { " --ci" } else { "" };
+    format!("{}{ci}", id_line(&g.id))
 }
 
 pub(crate) fn id_line(id: &str) -> String {
@@ -560,14 +560,22 @@ const SCOPE_SKIPS: [&str; 3] = [
     "no affected project matches its projects",
 ];
 
-pub(crate) fn scope_skip<'a>(gate: &str, log: &'a str) -> Option<&'a str> {
+fn skip_reason<'a>(gate: &str, log: &'a str, of: impl Fn(&str) -> bool) -> Option<&'a str> {
     log.lines().find_map(|l| {
         let rest = l.trim_start().strip_prefix("skip")?;
         let rest = rest.strip_prefix(char::is_whitespace)?.trim_start();
         let rest = rest.strip_prefix(gate)?;
         let reason = rest.strip_prefix(char::is_whitespace)?.trim();
-        SCOPE_SKIPS.iter().any(|s| reason.starts_with(s)).then_some(reason)
+        of(reason).then_some(reason)
     })
+}
+
+pub(crate) fn scope_skip<'a>(gate: &str, log: &'a str) -> Option<&'a str> {
+    skip_reason(gate, log, |r| SCOPE_SKIPS.iter().any(|s| r.starts_with(s)))
+}
+
+pub(crate) fn ci_only_skip<'a>(gate: &str, log: &'a str) -> Option<&'a str> {
+    skip_reason(gate, log, |r| r.starts_with("CI only"))
 }
 
 pub(crate) fn ci_id_line(id: &str) -> String {
