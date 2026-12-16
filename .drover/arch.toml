@@ -883,7 +883,7 @@ why = "#2347: read host CPU, load, memory pressure and per-process CPU or memory
 [[ban]]
 pattern = "bombadil"
 paths = ["crates/**/*.rs"]
-except = ["crates/core/src/explore/**"]
+except = ["crates/core/src/explore/**", "crates/serve/tests/explore.rs"]
 reason = "#3015: only the explore adapters name the exploration tools"
 
 [[ban]]

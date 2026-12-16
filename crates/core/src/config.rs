@@ -868,6 +868,8 @@ pub struct Limits {
     pub sweep_hours: u64,
     pub sweep_red_max: u64,
     #[serde(flatten)]
+    pub explore: crate::explore::Limits,
+    #[serde(flatten)]
     pub hosts: crate::pipelines::trust::Hosts,
     pub wait_max_hours: u64,
     pub base_red_hours: u64,
@@ -1057,6 +1059,7 @@ impl Default for Limits {
             result_max_age_days: 14,
             sweep_hours: 24,
             sweep_red_max: 3,
+            explore: crate::explore::Limits::default(),
             hosts: crate::pipelines::trust::Hosts::default(),
             wait_max_hours: 24,
             base_red_hours: 4,

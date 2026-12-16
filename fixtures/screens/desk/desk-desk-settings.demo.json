@@ -529,6 +529,33 @@
               "value": ""
             },
             {
+              "doc": "`drover explore <fleet> run` explores the app with the pinned tool and the property pack this long after replaying the stored traces; each violation's shrink gets as long again",
+              "keyboard": "number",
+              "label": "explore_minutes",
+              "name": "limits.explore_minutes",
+              "placeholder": "default 12",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an explored app's `url` must answer 200 this soon after its `start`, or the run ends as not ready",
+              "keyboard": "number",
+              "label": "explore_ready_secs",
+              "name": "limits.explore_ready_secs",
+              "placeholder": "default 120",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an explore run's recipe `build` and `seed` commands are each cut at this many minutes",
+              "keyboard": "number",
+              "label": "explore_step_minutes",
+              "name": "limits.explore_step_minutes",
+              "placeholder": "default 45",
+              "type": "text",
+              "value": ""
+            },
+            {
               "doc": "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
               "keyboard": "number",
               "label": "runners_wait_minutes",

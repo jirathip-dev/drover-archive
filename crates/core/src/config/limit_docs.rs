@@ -211,6 +211,18 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "red sweeps one open cleanup issue may stay open through before every other queued issue's first start is held `SWEEP_RED` and one alert sent; the hold ends when it merges or closes (0: never held)",
     ),
     (
+        "explore_minutes",
+        "`drover explore <fleet> run` explores the app with the pinned tool and the property pack this long after replaying the stored traces; each violation's shrink gets as long again",
+    ),
+    (
+        "explore_ready_secs",
+        "an explored app's `url` must answer 200 this soon after its `start`, or the run ends as not ready",
+    ),
+    (
+        "explore_step_minutes",
+        "an explore run's recipe `build` and `seed` commands are each cut at this many minutes",
+    ),
+    (
         "runners_wait_minutes",
         "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),
