@@ -285,6 +285,30 @@ impl Checkout {
             && git::tree_of(r, &self.dir, "HEAD").is_ok_and(|t| t.as_str().eq_ignore_ascii_case(&self.tree))
     }
 
+    /// A held slot whose checkout lost or changed a tracked file is checked out again at its run's sha, logged `slot-repaired`. Err: still not its tree.
+    pub fn mended(&self, ctx: &Ctx, r: &dyn Runner, run: &Run) -> Result<(), String> {
+        let Some(slot) = &self.slot else {
+            return Ok(());
+        };
+        if !self.verify(r) || !git::dirty(r, &self.dir) {
+            return Ok(());
+        }
+        let n = slot.dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let why = format!("{n}: tracked files of {:.7} missing or changed", run.sha);
+        let d = json!({"fleet": run.fleet, "slot": n, "repo": self.home, "run": run.id, "why": why});
+        append(
+            &ctx.state,
+            &Event::new(ctx.now, &run.fleet, None, "slot-repaired", d).passive(),
+        )
+        .ok();
+        git::checkout_detached(r, &self.dir, &run.sha).map_err(|e| format!("{why}; checked out again: {e:#}"))?;
+        if self.verify(r) && !git::dirty(r, &self.dir) {
+            Ok(())
+        } else {
+            Err(format!("{why}, still after a checkout"))
+        }
+    }
+
     /// The shell lines that set `run`'s part's environment: `DROVER_BASE_SHA` (its base, else empty) and `DROVER_HEAD_SHA` (the PR head, else its sha); on this host `MISE_TRUSTED_CONFIG_PATHS` led by its checkout's root, the value it had kept; `RUSTC_WRAPPER` empty on a cold start and in a release, else on this host (`here`) the host's `caches`; never a build folder.
     pub fn env(&self, run: &Run, caches: &[(String, String)], here: bool) -> String {
         let q = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));

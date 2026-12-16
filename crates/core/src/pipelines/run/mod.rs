@@ -19,7 +19,7 @@ mod secrets;
 mod step;
 pub(crate) use approve::approve_cmd;
 pub(super) use approve::ask;
-use end::{failed, first_red, last_end, red_since, settled, skip, step_end};
+use end::{failed, first_red, last_end, red_since, settled, skip, step_end, usage_only};
 pub(super) use end::{skipped, End};
 use exec::{exec, low_disk};
 use flaky::{flaky_prefix, flaky_rerun};
@@ -165,6 +165,13 @@ fn report(
             runs::set_cold(ctx, run.id)?;
             End::Infra(place, why)
         }
+        End::Stopped(i, "failure", why) => match usage_only(ctx, run)? {
+            Some(usage) => End::Infra(
+                crate::pipelines::host_for(ctx, cfg, &[]).unwrap_or_else(|| host.to_string()),
+                usage,
+            ),
+            None => End::Stopped(i, "failure", why),
+        },
         end => end,
     };
     let (state, why, at) = match end {

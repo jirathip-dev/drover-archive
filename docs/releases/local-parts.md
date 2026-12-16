@@ -84,7 +84,10 @@ idle one, its sources then made newer than the clone. A step's log says it under
 warm from <line> at <sha>`, `new, cloned from slot <m>`, `new, empty` or `cold (<why>)`. A red part on a warm slot
 whose log has a cache sign (rustc's "can't find crate" family, an internal compiler error, an sccache error) is no
 red: the slot is deleted (`slot-dropped`) and the run queued again cold, an empty new slot with `RUSTC_WRAPPER` empty;
-red there is the tree's own. A timeout in a slot's first run never counts toward "timed out twice". `forge rerun` and
+red there is the tree's own. #3185: before each part, a slot whose checkout lost or changed a tracked file is
+checked out again at the run's sha (`slot-repaired`); one still not its tree is dropped and the run queued again cold.
+A run whose every red part is a gatekeeper gate that exited 2 (its config or usage exit: no gate ran) is an infra try,
+never red, so it never counts toward STUCK. A timeout in a slot's first run never counts toward "timed out twice". `forge rerun` and
 `pipeline rerun` start cold. A run with a `secrets` or `approve` part (a release), with no `heavy` part, or whose parts
 all run away takes no slot: a checkout of its own, made and removed by the run; a release's builds with
 `RUSTC_WRAPPER` empty, from its sources alone. Housekeeping deletes an idle slot made over

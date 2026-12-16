@@ -501,3 +501,34 @@ fn a_slot_checkout_resolves_origin_of_each_forge_branch_at_that_branch() {
         assert!(text.contains(&sha), "origin/{b} is {sha}: {text}");
     }
 }
+
+#[test]
+fn a_tracked_file_gone_from_a_warm_slot_before_a_part_is_checked_out_again_and_the_part_runs_green() {
+    let w = world("sl-mend");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("a.txt", "kept\n")]);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"one\"\nrun = 'rm a.txt'\n\
+        [[step]]\nname = \"two\"\nrun = 'cat a.txt'\n";
+    pipeline(&w, "build", toml);
+    let (first, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(log(&w, first, 1).contains("kept"), "{}", log(&w, first, 1));
+
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        log(&w, id, 0).contains("# drover slot 0: warm from"),
+        "{}",
+        log(&w, id, 0)
+    );
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "success", "{out}");
+    assert!(log(&w, id, 1).contains("kept"), "{}", log(&w, id, 1));
+    let ev = kinds(&w, "slot-repaired");
+    assert_eq!(ev.len(), 2, "one before each run's second part: {ev:?}");
+    assert_eq!(
+        (&ev[1].data["slot"], &ev[1].data["run"]),
+        (&serde_json::json!("slot-0"), &serde_json::json!(id))
+    );
+    assert!(kinds(&w, "pipeline-failed").is_empty());
+}

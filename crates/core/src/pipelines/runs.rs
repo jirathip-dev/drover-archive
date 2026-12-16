@@ -601,6 +601,13 @@ pub fn rerun(ctx: &Ctx, id: u64) -> Result<bool> {
     })
 }
 
+pub(crate) fn requeue_red(ctx: &Ctx, run: &Run) -> Result<()> {
+    let q = "UPDATE pipeline_steps SET state = 'queued', exit_code = NULL, started_at = NULL, finished_at = NULL \
+        WHERE run_id = ?1 AND state IN ('failure', 'skipped') \
+        AND EXISTS (SELECT 1 FROM pipeline_runs WHERE id = ?1 AND attempt = ?2)";
+    db(ctx, |c| Ok(c.execute(q, params![run.id, run.attempt]).map(drop)?))
+}
+
 /// Run `id`'s infra try `why` (pid `pid` on `host`): queued again, or `held` once it spent `tries`; its step goes back to queued. Some(held) when it was this run's.
 pub fn infra(ctx: &Ctx, run: &Run, (host, pid): (&str, u32), why: &str, tries: u64) -> Result<Option<bool>> {
     let q = "UPDATE pipeline_runs SET infra = infra + 1, why = ?6, pid = 0, started_at = NULL, \

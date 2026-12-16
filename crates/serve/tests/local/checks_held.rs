@@ -10,6 +10,9 @@ use drover::pipelines::runs;
 use drover::pipelines::spec::CHECK;
 use serde_json::json;
 
+#[path = "checks_infra.rs"]
+mod infra;
+
 #[test]
 fn three_infra_tries_hold_a_run_and_ten_held_runs_of_one_place_send_one_checks_down() {
     let w = world("checks-held", "");

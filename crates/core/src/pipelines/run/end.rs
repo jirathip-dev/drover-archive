@@ -130,6 +130,21 @@ pub(super) fn failed(steps: &[StepRun]) -> Reds {
     (red, whys)
 }
 
+const USAGE: i32 = 2;
+
+pub(super) fn usage_only(ctx: &Ctx, run: &Run) -> Result<Option<String>> {
+    let red: Vec<StepRun> = runs::steps(ctx, run.id)?
+        .into_iter()
+        .filter(|s| s.state == "failure")
+        .collect();
+    if red.is_empty() || !red.iter().all(|s| s.spec.scoped && s.exit_code == Some(USAGE)) {
+        return Ok(None);
+    }
+    runs::requeue_red(ctx, run)?;
+    let names: Vec<&str> = red.iter().map(|s| s.name.as_str()).collect();
+    Ok(Some(format!("exit {USAGE} before any gate ran: {}", names.join(", "))))
+}
+
 fn red_list(whys: &[(String, String)]) -> String {
     let names: Vec<&str> = whys.iter().map(|(n, _)| n.as_str()).collect();
     format!("red: {}", names.join(", "))

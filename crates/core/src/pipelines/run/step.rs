@@ -81,6 +81,9 @@ pub(super) fn step(
     if !runs::step(ctx, run, s.idx, "running", None)? {
         return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
     }
+    if let Err(why) = co.mended(ctx, r, run) {
+        return infra(ctx, cfg, (run, s), (name, co), &Infra::Slot(why)).map(Some);
+    }
     let at = (co, name.as_str());
     let part =
         |p: &StepRun, timed: bool, cfg: &Config| place::run(r, co, timed, || exec(ctx, cfg, r, f, (run, p, meta), at));
