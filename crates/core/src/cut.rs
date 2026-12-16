@@ -1345,6 +1345,11 @@ fn already_merged(ctx: &Ctx, r: &dyn Runner, f: &Fleet, rel: &Release) -> bool {
             .is_ok_and(|v| v.at("state") == "MERGED")
 }
 
+fn tagged(r: &dyn Runner, fleet: &str, f: &Fleet, rel: &Release) -> bool {
+    promote::repo_dir(r, fleet, f)
+        .is_ok_and(|(dir, _, _)| git::commit_at(r, &dir, &format!("refs/tags/{}", rel.tag)).is_ok())
+}
+
 fn record_abort(ctx: &Ctx, cfg: &Config, fleet: &str, rel: &Release, (why, by): (&str, &str)) -> Result<()> {
     emit(
         &ctx.state,
@@ -1384,7 +1389,17 @@ fn abort(
     let Some(rel) = state::active(&events, fleet) else {
         return gate::refused("BAD_VALUE", format!("{fleet} has no active release to abort"));
     };
-    if already_merged(ctx, r, f, &rel) {
+    if rel.pr == 0 {
+        if tagged(r, fleet, f, &rel) {
+            return gate::refused(
+                "TAG_EXISTS",
+                format!(
+                    "{fleet}: tag `{}` already exists, so the cut cannot be aborted; finish with `drover release {fleet} resume`",
+                    rel.tag
+                ),
+            );
+        }
+    } else if already_merged(ctx, r, f, &rel) {
         return gate::refused(
             "ALREADY_MERGED",
             format!(

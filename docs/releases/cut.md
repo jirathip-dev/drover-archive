@@ -18,7 +18,8 @@ Subcommands:
   its failing step: re-triggers gates after a red check/verdict or manual fix, auto-merges `staging` on pure bump-only
   conflicts (refusing `MANUAL_CONFLICT` if manual commits were pushed), or retries guarded promotion and tagging.
 - `drover release <fleet> abort [--reason "<why>"]` — close the bump PR and delete `release/vX.Y.Z` before merge
-  (refused `ALREADY_MERGED` once merged).
+  (refused `ALREADY_MERGED` once merged). A cut with no bump commit (PR #0) aborts until its tag exists (then refused
+  `TAG_EXISTS`), so a fresh cut can start from the current integration head.
 
 Permissions (`[fleet.<name>] release_by`):
 

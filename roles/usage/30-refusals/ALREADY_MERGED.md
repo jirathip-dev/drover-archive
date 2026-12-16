@@ -1,1 +1,1 @@
-- ALREADY_MERGED: release (#2897): the bump PR is already merged on the integration branch and cannot be aborted; finish with `drover release <fleet> resume`
+- ALREADY_MERGED: release (#2897): the bump PR is already merged on the integration branch and cannot be aborted; finish with `drover release <fleet> resume`; a cut with no bump commit (PR #0) is not refused this, as it changed nothing on integration

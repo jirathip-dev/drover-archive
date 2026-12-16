@@ -1196,6 +1196,58 @@ fn minor_with_manifests_already_at_the_next_version_skips_the_bump_and_promotes_
     assert_eq!(v["pr"], 0);
 }
 
+fn no_bump_cut_halted_at_promote(name: &str) -> (Repo, Ctx, u64) {
+    let repo = blocks_shaped_repo(name, &["v3.2"]);
+    install_pre_receive_recorder(&repo.forge, &repo.dir.join("guard.log"), true);
+    let c = ctx(&repo.dir, &local_config(&repo.forge, &repo.work, "", ""));
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "minor"]);
+    assert_ne!(code, 0, "out={out}");
+    assert_eq!(events_of(&c, "cut-bump-skipped").len(), 1);
+    assert_eq!(events_of(&c, "cut-failed")[0].str("step"), Some("promote"));
+    assert_eq!(g(&repo.forge, &["tag", "-l", "v3.3.0"]), "");
+    let issue = events_of(&c, "cut-started")[0].issue.unwrap();
+    (repo, c, issue)
+}
+
+#[test]
+fn a_no_bump_cut_halted_at_promote_aborts_and_a_fresh_cut_pins_the_new_head() {
+    let _g = env_lock();
+    clear_lane();
+    let (repo, c, issue) = no_bump_cut_halted_at_promote("rel-nobump-abort");
+
+    let (code, out) = run(&c, &Real, &["release", "sendmeter", "abort", "--reason", "stale head"]);
+    assert_eq!(code, 0, "out={out}");
+    assert_eq!(events_of(&c, "cut-aborted").len(), 1);
+    let closed = events_of(&c, "closed");
+    assert!(closed.iter().any(|e| e.issue == Some(issue)), "{closed:?}");
+    let (code, status) = run(&c, &Real, &["release", "sendmeter", "status", "--json"]);
+    assert_eq!(code, 0, "out={status}");
+    let v: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(v["phase"], "aborted", "{status}");
+
+    commit_push(&repo.work, "staging", ("next.txt", "more\n"), "feat: more");
+    let head = g(&repo.forge, &["rev-parse", "refs/heads/staging"]);
+    let (_, out) = run(&c, &Real, &["release", "sendmeter", "minor"]);
+    assert!(!out.contains("RELEASE_IN_PROGRESS"), "out={out}");
+    assert_eq!(events_of(&c, "cut-started").len(), 2, "out={out}");
+    let (_, status) = run(&c, &Real, &["release", "sendmeter", "status", "--json"]);
+    let v: Value = serde_json::from_str(&status).unwrap();
+    assert_ne!(v["issue"], issue);
+    assert_eq!(v["merge_sha"].as_str(), Some(head.as_str()), "{status}");
+}
+
+#[test]
+fn a_no_bump_cut_whose_tag_exists_is_refused_on_abort() {
+    let _g = env_lock();
+    clear_lane();
+    let (repo, c, _) = no_bump_cut_halted_at_promote("rel-nobump-tagged");
+    g(&repo.work, &["tag", "-a", "v3.3.0", "-m", "v3.3.0", "staging"]);
+    g(&repo.work, &["push", "-q", "origin", "refs/tags/v3.3.0"]);
+
+    refused(&c, &["release", "sendmeter", "abort"], "TAG_EXISTS");
+    assert!(events_of(&c, "cut-aborted").is_empty());
+}
+
 pub(crate) fn refuse_release_branches(forge: &Path) {
     let hook = forge.join("hooks/pre-receive");
     std::fs::write(

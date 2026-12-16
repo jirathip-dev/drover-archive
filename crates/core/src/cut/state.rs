@@ -234,7 +234,7 @@ pub fn halt(events: &[Event], fleet: &str, issue: u64) -> Option<Halt> {
             code: Some(code.clone()),
             why: format!("{code}: {reason}"),
             force: matches!(code.as_str(), "PROMOTE_BLOCKED" | "PROMOTE_GUARD"),
-            abort: *step == FailStep::BumpPr,
+            abort: *step == FailStep::BumpPr || rel.pr == 0,
         },
         p => Halt {
             code: None,
