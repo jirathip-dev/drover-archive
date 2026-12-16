@@ -303,7 +303,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "events_keep_days",
-        "a merged or closed issue quiet this many days has its events archived, but its ask rows and its ending",
+        "a merged or closed issue quiet this many days has its events archived, but its ask rows, its ending and its mirror watch reds",
     ),
     (
         "runs_keep_days",

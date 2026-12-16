@@ -84,7 +84,7 @@ pub fn view_sql(scope: &Scope) -> String {
         UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
         UNION SELECT seq FROM events INDEXED BY events_type WHERE type IN ({held}) \
         UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
-        held = view::sql_list(&view::OWNER_HELD),
+        held = view::sql_list(&[&view::OWNER_HELD[..], &view::HANDLED[..]].concat()),
     )
 }
 

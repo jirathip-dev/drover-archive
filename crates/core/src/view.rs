@@ -134,6 +134,9 @@ pub(crate) const OWNER_HELD: [&str; 5] = [
     "config-settled",
 ];
 
+/// The kinds every view reads and the archive keeps whatever their issue: the red runs a mirror watch handled.
+pub const HANDLED: [&str; 1] = ["watch-red"];
+
 pub(crate) use facts::FACTS;
 
 pub(crate) const CHAT: [&str; 2] = ["thread-msg", "thread-read"];

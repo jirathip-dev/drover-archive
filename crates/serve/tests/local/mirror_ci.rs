@@ -974,6 +974,63 @@ fn closing_a_red_jobs_issue_never_makes_its_old_red_run_new_again() {
     }
 }
 
+fn past_the_tail(c: &drover::Ctx) {
+    let db = rusqlite::Connection::open(drover::db::file(&c.state)).unwrap();
+    let q = "INSERT INTO events (seq, ts, fleet, type, json) \
+        SELECT MAX(seq) + ?1, ?2, 'sendmeter', 'drive-pass', ?3 FROM events";
+    let pass = Event::new(c.now, "sendmeter", None, "drive-pass", json!({}));
+    let row = rusqlite::params![drover::view::TAIL + 1, c.now, serde_json::to_string(&pass).unwrap()];
+    db.execute(q, row).unwrap();
+    let stamp = "INSERT OR REPLACE INTO snapshot (key, ts, json) VALUES ('archived', ?1, '{}')";
+    db.execute(stamp, [c.now + 1]).unwrap();
+}
+
+fn handled(c: &drover::Ctx, h: Host) -> Option<(u64, u32)> {
+    let log = drover::events::working(&c.state).unwrap();
+    let key = drover::ci::episode::Key {
+        fleet: "sendmeter",
+        watch: "release",
+        mirror: "ci",
+    };
+    drover::ci::episode::Episode::read(&log, key)[h.job()].last
+}
+
+#[test]
+fn a_closed_issue_whose_red_run_left_the_working_set_never_refiles_that_run() {
+    for h in HOSTS {
+        let c = world("refile", h);
+        assert_eq!(filed(&file_one(&c, h)).len(), 1);
+        close_issue(&c);
+        past_the_tail(&c);
+        let st = drover::events::states(&c.state).unwrap();
+        assert!(
+            st[&("sendmeter".to_string(), ISSUE)].settled(),
+            "the closed issue is settled"
+        );
+        assert_eq!(handled(&c, h), Some((101, 2)), "last survives the close");
+
+        let f = watch(&c, h, &poll(&[(101, St::Red)], &[(101, 2, St::Red)]));
+        assert!(!f.called(h.rerun_line()), "{:?}", f.calls.borrow());
+        assert_eq!(filed(&f), Vec::<String>::new(), "the same red run is never filed twice");
+
+        let f = watch(&c, h, &poll(&[(102, St::Red)], &[(102, 1, St::Red)]));
+        assert_eq!(f.count(h.rerun_line()), 1, "{:?}", f.calls.borrow());
+        let f = watch(&c, h, &poll(&[(102, St::Red)], &[(102, 2, St::Red)]));
+        assert_eq!(filed(&f).len(), 1, "a newer red run files one new issue");
+
+        let red = kinds(&c, "watch-red");
+        let at: Vec<_> = red
+            .iter()
+            .map(|e| (e.val("run").as_u64(), e.val("attempt").as_u64()))
+            .collect();
+        assert_eq!(at, vec![(Some(101), Some(2)), (Some(102), Some(2))]);
+
+        let later = c.now + 91 * 86_400;
+        drover::db::compact(&c.state, later, &drover::db::Tuning::default()).unwrap();
+        assert_eq!(handled(&c, h), Some((102, 2)), "the archive keeps the handled run");
+    }
+}
+
 #[test]
 fn an_azure_build_queued_by_hand_of_a_scheduled_pipeline_is_the_nightly_watchs_alone() {
     let h = Host::Azure;

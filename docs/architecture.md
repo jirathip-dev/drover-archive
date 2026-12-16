@@ -26,7 +26,7 @@ import or a device change is all or nothing) and **leases** (a lock can no longe
 **Hot database and archive (#978, #2705):** the housekeeping `compact` chore runs retention once a day: heartbeat
 rows (`drive-pass`, `driven`, `kick`, …) over `pulse_days` are deleted; a merged or closed issue quiet for
 `events_keep_days` (90) has its events appended to `archive/events-YYYY-MM.jsonl.zst` (by their month) and deleted, but
-its ask rows and its ending; finished pipeline runs over `runs_keep_days` (30) go, but each pipeline's newest, and ad-hoc
+its ask rows, its ending and its mirror watch reds (`watch-red`, every view reads them so a closed issue never refiles its red run, #3260); finished pipeline runs over `runs_keep_days` (30) go, but each pipeline's newest, and ad-hoc
 `run-*` runs over `adhoc_keep_days` (7). Each batch is its own short write, never a full `VACUUM`; one `retention`
 event logs the counts. Every connection sets `journal_size_limit` to `wal_max_mb`, and each housekeeping run truncates a
 WAL past it (`wal_checkpoint(TRUNCATE)`); Litestream (`[backup]`) holds a read transaction to own checkpoints, so its

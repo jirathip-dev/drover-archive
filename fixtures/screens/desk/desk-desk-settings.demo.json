@@ -781,7 +781,7 @@
               "value": ""
             },
             {
-              "doc": "a merged or closed issue quiet this many days has its events archived, but its ask rows and its ending",
+              "doc": "a merged or closed issue quiet this many days has its events archived, but its ask rows, its ending and its mirror watch reds",
               "keyboard": "number",
               "label": "events_keep_days",
               "name": "limits.events_keep_days",

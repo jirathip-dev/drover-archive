@@ -17,7 +17,7 @@ fn batches(state: &Path, seqs: &[u64]) -> Result<()> {
     Ok(())
 }
 
-/// Drops the heartbeats older than `pulse_days` (lane states to the archive, the rest deleted) and archives the events of each done issue quiet for `events_keep_days`, but its ask rows and its ending; each batch its own short write, never a `VACUUM`.
+/// Drops the heartbeats older than `pulse_days` (lane states to the archive, the rest deleted) and archives the events of each done issue quiet for `events_keep_days`, but its ask rows, its ending and its mirror watch reds; each batch its own short write, never a `VACUUM`.
 pub fn compact(state: &Path, now: u64, t: &Tuning) -> Result<(usize, usize)> {
     let dir = state.with_file_name("archive");
     std::fs::create_dir_all(&dir)?;
@@ -39,7 +39,10 @@ pub fn compact(state: &Path, now: u64, t: &Tuning) -> Result<(usize, usize)> {
         OR (type = 'lane-state' AND ts < {old_pulse})"
     );
     let old = with(state, true, vec![], |c| rows(c, &done, cut))?;
-    let old: Vec<Event> = old.into_iter().filter(|e| !events::ends_asks(&e.kind)).collect();
+    let old: Vec<Event> = old
+        .into_iter()
+        .filter(|e| !events::ends_asks(&e.kind) && !view::HANDLED.contains(&e.kind.as_str()))
+        .collect();
     let mut months = std::collections::BTreeMap::<String, String>::new();
     for e in &old {
         let m = crate::lesson::ymd(e.ts / 86_400)[..7].to_string();

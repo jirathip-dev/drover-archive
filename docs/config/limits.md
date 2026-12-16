@@ -91,7 +91,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `db_busy_secs` | `60` | the SQLite busy timeout on state.db, in seconds |
 | `db_retry_millis` | `10` | the pause between a new state.db's WAL switch retries, in milliseconds |
 | `wal_max_mb` | `100` | state.db-wal's bound: its journal_size_limit, Litestream's truncate threshold, and housekeeping truncates a bigger one (doctor warns past it) |
-| `events_keep_days` | `90` | a merged or closed issue quiet this many days has its events archived, but its ask rows and its ending |
+| `events_keep_days` | `90` | a merged or closed issue quiet this many days has its events archived, but its ask rows, its ending and its mirror watch reds |
 | `runs_keep_days` | `30` | finished pipeline runs older than this many days are deleted, but each pipeline's newest |
 | `adhoc_keep_days` | `7` | ad-hoc `run-*` pipeline runs (`drover forge run`) older than this many days are deleted |
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
