@@ -152,6 +152,7 @@ fn soak(name: &str, mode: &str, config: &str) -> Result<Vec<u64>, String> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(60);
+    let drover = crate::common::drover_bin();
     let c = ctx(&tmpdir(name), config);
     fixture(&c);
     let fake = Fake::default();
@@ -209,7 +210,7 @@ fn soak(name: &str, mode: &str, config: &str) -> Result<Vec<u64>, String> {
         let d = json!({"step": "review", "code": "EXIT", "result": "exit 1: boom"});
         append(&c.state, &Event::new(drover::now(), "sendmeter", Some(1), "driven", d)).unwrap();
         if tick >= next_drive {
-            let mut drive = Command::new(crate::common::drover_bin());
+            let mut drive = Command::new(drover);
             envs(drive.arg("drive").stdout(Stdio::null()).stderr(Stdio::null()), &c);
             drive.status().unwrap();
             next_drive = tick + Duration::from_secs(10);
@@ -228,6 +229,12 @@ fn soak(name: &str, mode: &str, config: &str) -> Result<Vec<u64>, String> {
         "a stream client heard nothing: {streamed:?}"
     );
     let q = samples.len() / 4;
+    if q == 0 {
+        return Err(format!(
+            "no RSS samples: {} in {secs} s, too few to judge, a tick outran the soak: {samples:?}",
+            samples.len()
+        ));
+    }
     let (mid, end) = (median(&samples[q..2 * q]), median(&samples[3 * q..]));
     eprintln!(
         "soak {mode}: RSS start {} MB, second quarter {mid} MB, last quarter {end} MB: {samples:?}",
