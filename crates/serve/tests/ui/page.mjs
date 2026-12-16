@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const [chrome, url, cookie] = process.argv.slice(2);
-const p = spawn(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', '--no-first-run',
+const p = spawn(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', '--no-first-run', '--use-mock-keychain',
   `--user-data-dir=${mkdtempSync(join(tmpdir(), 'page-'))}`, '--window-size=390,844', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let id = 0, buf = '', session = null;
@@ -70,8 +70,10 @@ try {
 
   await tap('button[data-id="pause-sendmeter"]', 'pause');
   out.steps.pause = await toast('pause');
-  await tap('[data-id="fleet-sendmeter"] .fold button.main', 'resume');
+  await tap('main .chips button', 'paused');
+  await tap('#sheet button[data-id="resume-sendmeter"]', 'resume');
   out.steps.resume = await toast('resume');
+  await tap('#sheet .sh button', 'done');
 
   await tap('nav a', 'lanes');
   await tap('.row[data-id="l-sendmeter-impl-12"]');
