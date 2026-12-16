@@ -1,1 +1,1 @@
-- AGENTS_MD_EXISTS: skill propose (#2915): `--kind agents-md` while `AGENTS.md` is on the integration branch; fix its drift in the weekly `skills` PR instead of proposing a new one
+- AGENTS_MD_EXISTS: skill propose (#2915): `--kind agents-md` while `.agents/instructions.md` is on the integration branch; fix its drift in the weekly `skills` PR instead of proposing a new one

@@ -136,7 +136,8 @@ fn brief_weight_fails_a_role_without_a_baseline_or_over_110_percent_of_it() {
     std::fs::write(d.join(".drover/rules.md"), "x".repeat(400)).unwrap();
     let (code, out) = weight(&d, &[]);
     assert!(code == 0 && out.contains("rules 100 +"), "{out}");
-    std::fs::write(d.join("AGENTS.md"), "x".repeat(12_000)).unwrap();
+    std::fs::create_dir_all(d.join(".agents")).unwrap();
+    std::fs::write(d.join(".agents/instructions.md"), "x".repeat(12_000)).unwrap();
     let (code, out) = weight(&d, &[]);
     assert!(
         code == 1 && out.contains(&format!("FAIL: over 110% of its baseline {impl_}")),
@@ -147,7 +148,37 @@ fn brief_weight_fails_a_role_without_a_baseline_or_over_110_percent_of_it() {
         base.replace(&format!("impl = {impl_}"), "impl = 99999"),
     )
     .unwrap();
-    std::fs::remove_file(d.join("AGENTS.md")).unwrap();
+    std::fs::remove_file(d.join(".agents/instructions.md")).unwrap();
     let (code, out) = weight(&d, &[]);
     assert!(code == 0 && out.contains("(baseline 99999: lower it"), "{out}");
+}
+
+fn texts(p: &Path, out: &mut Vec<(String, String)>) {
+    if p.is_dir() {
+        for e in std::fs::read_dir(p).unwrap() {
+            texts(&e.unwrap().path(), out);
+        }
+    } else if let Ok(t) = std::fs::read_to_string(p) {
+        out.push((p.display().to_string(), t));
+    }
+}
+
+#[test]
+fn no_role_prompt_usage_part_or_skill_check_names_a_legacy_agent_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut all = Vec::new();
+    texts(&root.join("roles"), &mut all);
+    for src in ["curator.rs", "skills.rs"] {
+        texts(&root.join("crates/core/src").join(src), &mut all);
+    }
+    let bad: Vec<String> = (all.iter())
+        .flat_map(|(f, t)| t.lines().enumerate().map(move |(i, l)| (f, i + 1, l)))
+        .filter(|(_, _, l)| l.contains("CLAUDE.md") || l.contains("AGENTS.md"))
+        .map(|(f, n, l)| format!("{f}:{n}: {l}"))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "the repo's agent file is .agents/instructions.md:\n{}",
+        bad.join("\n")
+    );
 }

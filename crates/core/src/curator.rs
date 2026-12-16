@@ -2,6 +2,7 @@ use crate::config::{Config, Fleet};
 use crate::events::{append, working, Event, IssueState, Json};
 use crate::gate::refused;
 use crate::runner::{ok, Runner};
+use crate::spawn::repo::INSTRUCTIONS;
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -9,7 +10,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const BASELINE: &str = ".drover/skill-baseline.toml";
-const AGENTS_MD: &str = "AGENTS.md";
 const WEEK: u64 = 7 * 86_400;
 
 /// `drover skill`: the orchestrator's skills (`ls`, `read`) and the weekly skills curator's (`due`, `propose`).
@@ -18,7 +18,7 @@ pub enum Cmd {
     #[command(flatten)]
     Orchestrator(crate::orchestrator::SkillCmd),
     #[command(
-        about = "#2915: the `skills` job's check, in a checkout of the integration head: exit 1 with why when skills drift, AGENTS.md is missing or 2+ review FAILs landed in 7 days"
+        about = "#2915: the `skills` job's check, in a checkout of the integration head: exit 1 with why when skills drift, .agents/instructions.md is missing or 2+ review FAILs landed in 7 days"
     )]
     Due {
         fleet: String,
@@ -26,7 +26,7 @@ pub enum Cmd {
         root: PathBuf,
     },
     #[command(
-        about = "#2915: file a new skill or AGENTS.md proposal as an unqueued issue for the owner (skills lanes, orchestrators, the owner)"
+        about = "#2915: file a new skill or .agents/instructions.md proposal as an unqueued issue for the owner (skills lanes, orchestrators, the owner)"
     )]
     Propose {
         fleet: String,
@@ -134,11 +134,11 @@ pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: 
             ));
         }
     }
-    if !root.join(AGENTS_MD).exists() {
+    if !root.join(INSTRUCTIONS).exists() {
         match open_proposal(ctx, r, f, fleet, (Kind::AgentsMd, None)) {
-            Some(n) => writeln!(out, "{AGENTS_MD} missing; its proposal #{n} is open")?,
+            Some(n) => writeln!(out, "{INSTRUCTIONS} missing; its proposal #{n} is open")?,
             None => why.push(format!(
-                "{AGENTS_MD} is missing at the repo root and no proposal is open"
+                "{INSTRUCTIONS} is missing at the repo root and no proposal is open"
             )),
         }
     }
@@ -157,7 +157,7 @@ pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: 
     Ok(i32::from(!why.is_empty()))
 }
 
-/// `drover skill propose` (the hook lets only skills lanes, orchestrators and the owner): file one unqueued proposal issue, logged on the open `skills` run; at most one new skill a run and one open AGENTS.md proposal.
+/// `drover skill propose` (the hook lets only skills lanes, orchestrators and the owner): file one unqueued proposal issue, logged on the open `skills` run; at most one new skill a run and one open .agents/instructions.md proposal.
 pub fn propose(
     ctx: &Ctx,
     cfg: &Config,
@@ -184,13 +184,13 @@ pub fn propose(
         );
     }
     if kind == Kind::AgentsMd {
-        let at = format!("origin/{}:{AGENTS_MD}", f.integration);
+        let at = format!("origin/{}:{INSTRUCTIONS}", f.integration);
         let local = f.local_path().to_string_lossy().into_owned();
         if ok(r, "git", &["-C", &local, "cat-file", "-e", &at]).is_ok() {
             return refused(
                 "AGENTS_MD_EXISTS",
                 format!(
-                    "{AGENTS_MD} is on {}: fix its drift in the weekly PR instead",
+                    "{INSTRUCTIONS} is on {}: fix its drift in the weekly PR instead",
                     f.integration
                 ),
             );
@@ -198,7 +198,7 @@ pub fn propose(
     }
     let title = match kind {
         Kind::Skill => format!("proposal: skill: {}", title.trim()),
-        Kind::AgentsMd => format!("proposal: {AGENTS_MD}: {}", title.trim()),
+        Kind::AgentsMd => format!("proposal: {INSTRUCTIONS}: {}", title.trim()),
     };
     let same = (kind == Kind::Skill).then_some(title.as_str());
     if let Some(n) = open_proposal(ctx, r, f, fleet, (kind, same)) {
@@ -254,7 +254,7 @@ fn outside(path: &str, added: bool) -> Option<&'static str> {
     let Some(rest) = path.strip_prefix(".agents/skills/") else {
         return match path {
             BASELINE => None,
-            AGENTS_MD => Some("AGENTS.md is propose-only: `drover skill propose --kind agents-md`"),
+            INSTRUCTIONS => Some(".agents/instructions.md is propose-only: `drover skill propose --kind agents-md`"),
             ".drover/rules.md" => Some("rules are the lesson job's"),
             _ => Some("product code or docs: outside .agents/skills/<existing skill>/"),
         };
@@ -274,7 +274,7 @@ pub fn scope_finding(diff: &str) -> Option<String> {
     Some(format!(
         "- blocking [skills] {first}:1: this skills PR changes files outside its scope: {}\n  Proof: spec\n  > A \
          `skills` PR may only modify/delete files under existing `.agents/skills/<existing-skill>/**` and \
-         `.drover/skill-baseline.toml`.\n  roles/skills.md:3 says new skills and AGENTS.md are propose-only",
+         `.drover/skill-baseline.toml`.\n  roles/skills.md:3 says new skills and .agents/instructions.md are propose-only",
         list.join(", ")
     ))
 }
@@ -305,7 +305,7 @@ mod tests {
                 diff(".agents/skills/new/SKILL.md", "new file mode 100644\n"),
                 "propose-only",
             ),
-            (diff(AGENTS_MD, ""), "AGENTS.md is propose-only"),
+            (diff(INSTRUCTIONS, ""), ".agents/instructions.md is propose-only"),
             (diff(".drover/rules.md", ""), "lesson job"),
             (diff("crates/core/src/x.rs", ""), "product code"),
             (diff(".agents/skills/README.md", ""), "not inside a skill folder"),
@@ -315,7 +315,8 @@ mod tests {
             assert!(f.starts_with("- blocking [skills] ") && f.contains(why), "{f}");
             assert!(crate::gate::no_proof(&f).is_none(), "{f}");
         }
-        let body = diff(".agents/skills/a/SKILL.md", "") + "+diff --git a/AGENTS.md b/AGENTS.md\n";
+        let body =
+            diff(".agents/skills/a/SKILL.md", "") + "+diff --git a/.agents/instructions.md b/.agents/instructions.md\n";
         assert_eq!(scope_finding(&body), None, "a content line is no header");
     }
 }

@@ -40,14 +40,14 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
      bug tag; drover refuses others `NOT_A_BUG` and a third that day `PROMOTE_CAP`). Docs, tests, cleanup and style
      lines stay in the digest.
 8. **Docs pass**, every run: read the repo's agent-read text (README, `docs/`, the `roles/` prompts,
-   `.drover/rules.md`, any `CLAUDE.md` / `AGENTS.md`) against the code and the owner's decisions. Write each stale,
+   `.drover/rules.md`, `.agents/instructions.md`) against the code and the owner's decisions. Write each stale,
    contradicting or bloated passage (too long, duplicated, obsolete, a retired name in prose included) as one line,
    `file:line: what is wrong: the code or decision that proves it`, then
    `drover triage docs <fleet> --findings <file>`: it files the run's **one** `docs:` issue (no finding, no issue).
    The README's top section (what it is, principles, non-goals) is the owner's intent: flag any doc that contradicts
    it, never propose a change to it; drover puts a missing intent section first. Never edit docs yourself.
-   `.agents/skills/` curation and a missing `AGENTS.md` are the weekly `skills` job's (#2915): file no line for them;
-   an oversized or drifted `AGENTS.md` or other doc is still yours to flag.
+   `.agents/skills/` curation and a missing `.agents/instructions.md` are the weekly `skills` job's (#2915): file no line for them;
+   an oversized or drifted `.agents/instructions.md` or other doc is still yours to flag.
    Check the code against the README's `## Scope` and `## Non-goals` too: code doing another repo's job (shed's,
    cooee's, …) is one line, `file:line: move to <repo>: the Non-goals line it breaks`.
 9. **Bundle**, only when the fleet sets `auto_bundle = true` (drover refuses it otherwise): 2 to 5 unstarted,

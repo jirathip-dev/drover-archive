@@ -169,7 +169,7 @@ ends with when its sessions are sandboxed (`from <date>`, `with no repo text` on
 is filed) and `(remove-by: 2027-01-31)`; the sandbox itself is in docs/runtimes.md.
 
 `drover skill weight` (#3017, the nightly `local/brief-weight` gate) reports, per lane role, the tokens (bytes
-/ 4) of the brief it sees: its role prompt, the usage doc, `.drover/rules.md`, `AGENTS.md`, and the repo instructions
+/ 4) of the brief it sees: its role prompt, the usage doc, `.drover/rules.md` and the repo instructions
 with its skills index (skill bodies, read on demand, are not counted). It exits 1 when a role has no entry in
 `.drover/brief-baseline.toml` (`<role> = <tokens>`) or is over 110% of it; a smaller brief is reported, and
 `--write-baseline` lowers the entries to today's sizes.

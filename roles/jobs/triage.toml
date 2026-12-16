@@ -12,7 +12,7 @@ This week's triage for `{fleet}`, worked by a `triage` lane (#1100).
    (`drover triage age`), then promote at most 2 bug lines a user could hit (`drover triage promote`); docs, tests,
    cleanup and style lines stay.
 4. Docs pass: list each stale, contradicting or bloated passage in the README, `docs/`, `roles/`, `.drover/rules.md`
-   and any `CLAUDE.md` / `AGENTS.md` (file:line, what is wrong, the proof), and file them as one `docs:` issue
+   and `.agents/instructions.md` (file:line, what is wrong, the proof), and file them as one `docs:` issue
    (`drover triage docs`); no finding, no issue. Never edit docs, never propose a change to the README's intent.
 5. Bundle, only with `auto_bundle = true` in the fleet's config: 2 to 5 unstarted issues on the same crate,
    subsystem or serial group, none `--design` or `--architect`, into one wave issue

@@ -154,12 +154,11 @@ fn tokens(text: &str) -> usize {
     text.len().div_ceil(4)
 }
 
-/// `drover skill weight` (#3017): per lane role, the tokens (bytes / 4) of its role prompt, the usage doc, `.drover/rules.md`, `AGENTS.md` and the repo instructions with the skills index; exit 1 when one is over 110% of its `.drover/brief-baseline.toml` entry or has none.
+/// `drover skill weight` (#3017): per lane role, the tokens (bytes / 4) of its role prompt, the usage doc, `.drover/rules.md` and the repo instructions with the skills index; exit 1 when one is over 110% of its `.drover/brief-baseline.toml` entry or has none.
 pub fn weight(root: &Path, write: bool, out: &mut dyn Write) -> Result<i32> {
     let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
     let usage = tokens(&crate::cli::usage_doc());
     let rules = tokens(&read(".drover/rules.md"));
-    let agents_md = tokens(&read("AGENTS.md"));
     let own = crate::spawn::repo::INSTRUCTIONS;
     let base: BTreeMap<String, usize> =
         toml::from_str(&read(BRIEF_BASELINE)).with_context(|| format!("reading {BRIEF_BASELINE}"))?;
@@ -173,7 +172,7 @@ pub fn weight(root: &Path, write: bool, out: &mut dyn Write) -> Result<i32> {
             (role, family),
             &Vec::new,
         ));
-        let n = prompt + usage + rules + agents_md + index;
+        let n = prompt + usage + rules + index;
         let verdict = match base.get(role) {
             _ if write => String::new(),
             None => {
@@ -191,7 +190,7 @@ pub fn weight(root: &Path, write: bool, out: &mut dyn Write) -> Result<i32> {
         };
         writeln!(
             out,
-            "{role}: {n} tokens = role {prompt} + usage {usage} + rules {rules} + AGENTS.md {agents_md} + instructions and skills {index}{verdict}"
+            "{role}: {n} tokens = role {prompt} + usage {usage} + rules {rules} + instructions and skills {index}{verdict}"
         )?;
         now.insert(role.to_string(), n);
     }

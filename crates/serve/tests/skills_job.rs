@@ -101,13 +101,20 @@ fn skill_due_is_quiet_on_a_settled_repo_and_names_each_trigger() {
     let (code, out) = due(&c, &Fake::default(), &root);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("AGENTS.md is missing at the repo root and no proposal is open"),
+        out.contains(".agents/instructions.md is missing at the repo root and no proposal is open"),
         "{out}"
     );
-
     std::fs::write(root.join("AGENTS.md"), "# repo\n").unwrap();
     let (code, out) = due(&c, &Fake::default(), &root);
-    assert_eq!(code, 0, "no skills, AGENTS.md, no FAILs: {out}");
+    assert!(
+        code == 1 && out.contains(".agents/instructions.md is missing"),
+        "a root AGENTS.md is no repo agent file: {out}"
+    );
+
+    std::fs::create_dir_all(root.join(".agents")).unwrap();
+    std::fs::write(root.join(".agents/instructions.md"), "# repo\n").unwrap();
+    let (code, out) = due(&c, &Fake::default(), &root);
+    assert_eq!(code, 0, "no skills, .agents/instructions.md, no FAILs: {out}");
     assert!(out.contains("skills: nothing due"), "{out}");
 
     skill(&root, "release", 10);
@@ -123,7 +130,7 @@ fn skill_due_is_quiet_on_a_settled_repo_and_names_each_trigger() {
     let (code, out) = due(&c, &old, &root);
     assert!(code == 1 && out.contains("`drover skill-check` fails"), "{out}");
     assert!(out.contains("over 150"), "{out}");
-    std::fs::remove_dir_all(root.join(".agents")).unwrap();
+    std::fs::remove_dir_all(root.join(".agents/skills")).unwrap();
 
     for n in [7, 8] {
         ev(&c, n, "verdict", json!({"verdict": "FAIL", "body": "FAIL\n"}));
@@ -133,7 +140,7 @@ fn skill_due_is_quiet_on_a_settled_repo_and_names_each_trigger() {
 }
 
 #[test]
-fn a_missing_agents_md_with_an_open_proposal_is_not_due() {
+fn a_missing_instructions_md_with_an_open_proposal_is_not_due() {
     let d = tmpdir("skills-due-open");
     let c = ctx(&d, CONFIG);
     let root = d.join("checkout");
@@ -142,7 +149,7 @@ fn a_missing_agents_md_with_an_open_proposal_is_not_due() {
     let open = Fake::default().reply("gh issue view 102", r#"{"state":"OPEN"}"#);
     let (code, out) = due(&c, &open, &root);
     assert!(
-        code == 0 && out.contains("AGENTS.md missing; its proposal #102 is open"),
+        code == 0 && out.contains(".agents/instructions.md missing; its proposal #102 is open"),
         "{out}"
     );
     let closed = Fake::default().reply("gh issue view 102", r#"{"state":"CLOSED"}"#);
@@ -202,7 +209,7 @@ fn a_skills_pr_outside_existing_skills_is_a_fail_and_lesson_prose_rule_never_app
             change(".agents/skills/brand-new/SKILL.md", new),
             ".agents/skills/brand-new/SKILL.md",
         ),
-        (change("AGENTS.md", new), "AGENTS.md"),
+        (change(".agents/instructions.md", ""), ".agents/instructions.md"),
         (change(".drover/rules.md", ""), ".drover/rules.md"),
         (change("crates/core/src/x.rs", ""), "crates/core/src/x.rs"),
     ];
@@ -260,7 +267,7 @@ fn skill_propose_caps_dedupes_never_queues_and_lists_proposals_when_the_run_clos
     let c = ctx(&tmpdir("skills-propose"), CONFIG);
     ev(&c, 90, "job-filed", json!({"job": "skills", "role": "skills"}));
     let issue = |n: u64| format!("https://github.com/jirathip-dev/sendmeter/issues/{n}\n");
-    let has = "git -C /tmp/does-not-matter/sendmeter cat-file -e origin/staging:AGENTS.md";
+    let has = "git -C /tmp/does-not-matter/sendmeter cat-file -e origin/staging:.agents/instructions.md";
     let r = Fake::default()
         .once("gh issue create", 0, &issue(101))
         .once("gh issue create", 0, &issue(102))
@@ -282,7 +289,7 @@ fn skill_propose_caps_dedupes_never_queues_and_lists_proposals_when_the_run_clos
     assert!(code == 3 && out.contains("REFUSED AGENTS_MD_EXISTS"), "{out}");
     let (code, out) = propose(&c, &r, "agents-md", "a repo guide");
     assert!(
-        code == 0 && out.contains("filed sendmeter#102: proposal: AGENTS.md: a repo guide"),
+        code == 0 && out.contains("filed sendmeter#102: proposal: .agents/instructions.md: a repo guide"),
         "{out}"
     );
     let (code, out) = propose(&c, &r, "agents-md", "another guide");
@@ -316,7 +323,7 @@ fn skill_propose_caps_dedupes_never_queues_and_lists_proposals_when_the_run_clos
     assert!(
         close.contains("2 proposals")
             && close.contains("filed #101 proposal: skill: release-notes")
-            && close.contains("filed #102 proposal: AGENTS.md"),
+            && close.contains("filed #102 proposal: .agents/instructions.md"),
         "{close}"
     );
 
@@ -336,7 +343,7 @@ fn skill_propose_files_an_unqueued_labeled_issue_on_a_local_tracker() {
     let r = Fake::default();
     let (code, out) = propose(&c, &r, "agents-md", "a repo guide");
     assert!(
-        code == 0 && out.contains("filed sendmeter#2300: proposal: AGENTS.md"),
+        code == 0 && out.contains("filed sendmeter#2300: proposal: .agents/instructions.md"),
         "{out}"
     );
     let t = drover::tracker::local::LocalTracker::new(&c, "sendmeter", 2300);
