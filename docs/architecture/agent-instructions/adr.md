@@ -53,7 +53,7 @@ memory; a lane there is asked to list any canary it sees (none), names its role 
 Options: (a) the issue's `.agent/`; (b) `.agents/`; (c) fold everything into `.drover/`.
 
 **Chosen: `.agents/`** (the owner's q6678 kept it). It already holds `tools.toml` (#2852) and `skills/` (shed-skills'
-cross-agent `REPO` path), so one folder, no move for those. The `.agent/` folders in sendmeter and dotfiles are
+cross-agent `REPO` path), so one folder, no move for those. The `.agent/` folders in the product app and dotfiles are
 agent-ops' config: drover never reads, moves or deletes them. `.drover/` stays what drover itself acts on and checks.
 
 What drover reads from `.agents/`, nothing else:
@@ -85,7 +85,7 @@ Instead a per-repo switch with a deadline:
    `AGENTS.md` paste for non-Claude agents goes, as no such agent may start after slice 4), and the owner-file list
    gains it.
 2. Slice 2: the slice-1 impl files one move issue per repo with `drover issue new`, queued normally: the apps monorepo,
-   sendmeter, sendmeter-legacy, the company website, dotfiles (the table in the README), plus any other fleet
+   the product app, its legacy app, the company website, dotfiles (the table in the README), plus any other fleet
    repo whose integration head is `Legacy` then. Its PR writes `.agents/instructions.md` (≤ 40 lines) from the
    repo's `AGENTS.md` and `CLAUDE.md`, sends the rest to skills or `.drover/rules.md`, and may leave `CLAUDE.md` as
    `@.agents/instructions.md` for humans' own sessions; `.claude/skills/` copies of `.agents/skills/` are deleted.

@@ -154,7 +154,7 @@ fn parity_42_pause_button_matches_cli_and_blocks_next_and_spawn() {
             Some("web".into())
         )
     );
-    assert!(get(&s, "/screens/queue").contains("\"label\":\"Resume\""));
+    assert!(get(&s, "/screens/queue?repo=sendmeter").contains("\"label\":\"Resume\""));
     for c in [&cli, &web] {
         assert_eq!(
             run(c, &Fake::default(), &["next", "sendmeter"]),

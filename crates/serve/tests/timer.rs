@@ -34,6 +34,8 @@ fn idle(r: Fake) -> Fake {
     }
 }
 
+const RELOAD: &str = if MAC { "" } else { "systemctl --user daemon-reload && " };
+
 const UP: &str = if MAC {
     ""
 } else {
@@ -109,7 +111,7 @@ fn install_loads_and_prints_the_command() {
     };
     assert_eq!(code, 1, "the fake has no {cmd}: {out}");
     assert!(
-        out.starts_with("✗ dev.drover.tick: ") && out.contains(&format!("→ {cmd}")),
+        out.starts_with("✗ dev.drover.tick: ") && out.contains(&format!("→ {RELOAD}{cmd}")),
         "{out}"
     );
     let unit = |job: &str| {
@@ -126,10 +128,10 @@ fn install_loads_and_prints_the_command() {
             .fold(host(Fake::default()).reply(cmd, ""), |r, j| r.reply(&unit(j), "")),
     );
     let (code, out) = run(&c, &r, &["timer", "install"]);
-    assert_eq!((code, out.starts_with(&format!("✓ {cmd}"))), (0, true), "{out}");
+    assert_eq!((code, out.starts_with(&format!("✓ {RELOAD}{cmd}"))), (0, true), "{out}");
     for (i, j) in jobs.iter().enumerate() {
         let line = out.lines().nth(i + 1).unwrap_or_default();
-        assert!(line.starts_with(&format!("✓ {}", unit(j))), "{out}");
+        assert!(line.starts_with(&format!("✓ {RELOAD}{}", unit(j))), "{out}");
         assert!(line.contains(&format!("dev.drover.{j}")), "{out}");
     }
     let (_, out) = run(&c, &r, &["timer", "status"]);

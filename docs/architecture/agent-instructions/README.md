@@ -79,7 +79,7 @@ gains the fleet's `RepoAgents` at the integration head (an `all` thread: none; `
 `REFUSED OWNER_APPROVE: the PR changes .agents/instructions.md; asked the owner (q7012)`. The ask quotes the PR
 body's `## Dropped` section.
 
-**doctor**: `drover: sendmeter is legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md): sandboxed when #N merges or on 2026-12-24`.
+**doctor**: `drover: app is legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md): sandboxed when #N merges or on 2026-12-24`.
 
 **clean** (`drover clean --yes`, its host-wide part): `removed 112 old instruction copies under <state>/conductor`.
 
@@ -115,8 +115,8 @@ A session itself has no new states: a start is sandboxed, legacy, or refused bef
 | Repo | Today | Its move PR | Left as it is |
 |---|---|---|---|
 | the apps monorepo | root `AGENTS.md`, `CLAUDE.md`; `.claude/skills/` copies; `.agents/tools.toml`, `.agents/skills/` | writes `.agents/instructions.md` (≤ 40); the rest to skills or `.drover/rules.md`; deletes the `.claude/skills/` copies | `.agents/tools.toml`, `.agents/skills/` |
-| sendmeter | root `AGENTS.md`, `CLAUDE.md` | same | `.agent/` (agent-ops config) |
-| sendmeter-legacy | root `AGENTS.md` / `CLAUDE.md` | same | |
+| the product app | root `AGENTS.md`, `CLAUDE.md` | same | `.agent/` (agent-ops config) |
+| its legacy app | root `AGENTS.md` / `CLAUDE.md` | same | |
 | the company website | root `AGENTS.md` / `CLAUDE.md` | same | |
 | dotfiles | root `AGENTS.md` / `CLAUDE.md` | same | `.agent/` (agent-ops config) |
 

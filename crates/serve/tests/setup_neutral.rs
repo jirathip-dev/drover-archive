@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 const WORDS: [&str; 4] = ["jirathip", "sendmeter", "claude-accounts", "tail8c3301"];
 
-const EXCEPTIONS: [(&str, &str, &str); 10] = [
+const EXCEPTIONS: [(&str, &str, &str); 8] = [
     (
         "assets/packs/farm/sprites.svg",
         "(c) 2026 jirathip-dev, MIT",
@@ -22,16 +22,6 @@ const EXCEPTIONS: [(&str, &str, &str); 10] = [
         "docs/serve/export.md",
         "https://jirathip-dev.github.io/drover/",
         "the project's own public demo",
-    ),
-    (
-        "docs/setup.md",
-        "https://github.com/jirathip-dev/drover/issues/",
-        "the project's own issue links",
-    ),
-    (
-        "README.md",
-        "https://github.com/jirathip-dev/drover/issues/",
-        "the project's own issue links",
     ),
     (
         "roles/design.md",
