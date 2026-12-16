@@ -199,9 +199,12 @@ validated like fleet.toml itself, and its diff shows in the thread as a card wit
 owner applies it: a tap on a paired device, or `drover config apply|discard <id>` outside a lane (the lane hook
 refuses both inside one, `OWNER_ONLY`). Applying keeps the old file as `fleet.toml.bak-<time>`, writes the
 new one and runs `doctor`. A failing `doctor` does not roll back: the line says `doctor ✗` and the backup is there
-to restore. If fleet.toml changed since the proposal (any writer: pause, resume, `set`, an edit), it refuses `CONFIG_MOVED`
-with the diff since (the base is kept as `proposals/<id>.base.toml`) and the proposal must be redone; the card shows `stale: fleet.toml
-changed since` instead of its buttons (#460). #1028: the proposed file is kept whole beside the event log
+to restore. #3165: if fleet.toml changed since the proposal (any writer: another card's apply, pause, resume, `set`, an
+edit), apply three-way merges the proposal's change (against its base, kept as `proposals/<id>.base.toml`) onto the live
+file and writes that when the merge is clean and the result validates; the card shows that rebased diff. It refuses
+`CONFIG_MOVED` only when the change overlaps lines that moved since (naming them) or the merged file is invalid, with the
+diff since, and the proposal must be redone; such a card shows `stale: <card or edit> changed the lines <id> changes …`
+instead of [apply] (#460). Policy cards rebase the same way. #1028: the proposed file is kept whole beside the event log
 (`proposals/<id>.toml`, its sha256 in the event); a proposal not stored whole refuses `PROPOSAL_TRUNCATED`: propose it again. Settled, the card folds to the thread's system line, e.g. `config c1
 applied by owner, backup kept, doctor ✓` (the orchestrator gets it too). #460: while a card waits, the thread's bar and
 its row in the list say `config c1 waiting` (a tap on the bar's scrolls to the card), and the thread's first page

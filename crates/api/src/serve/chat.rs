@@ -928,7 +928,11 @@ fn owner_card(ctx: &Ctx, events: &[Event], e: &Event) -> Option<Msg> {
     match e.kind.as_str() {
         "config-propose" => match crate::propose::settled(events, &s("id")) {
             None if e.str("reason").is_some() => Some(m("config", s("id"), format!("✗ {}", s("reason")), false)),
-            None => Some(m("config", s("id"), s("diff"), !crate::propose::stale(ctx, e))),
+            None => Some(match crate::propose::rebased(ctx, events, e) {
+                Ok(Ok((live, text))) => m("config", s("id"), crate::propose::diff(&live, &text), true),
+                Ok(Err(why)) => m("config", s("id"), format!("{why}\n{}", s("diff")), false),
+                Err(_) => m("config", s("id"), s("diff"), true),
+            }),
             Some(d) if d.val("applied") == true => Some(Msg {
                 answer: Some(Answered {
                     n: None,
@@ -1206,20 +1210,23 @@ fn config_body(now: u64, key: &str, id: &str, m: &Msg, age: k::Time) -> k::Card 
             buttons.insert(0, button("apply", "primary", "config-card", v("apply")).block());
         }
         let (sub, body) = match m.text.strip_prefix("✗ ") {
-            Some(_) => ("drover could not build this rollout: nothing to apply", m.text.clone()),
-            None => (
-                or(
-                    m.open,
-                    "a fleet.toml change for you to apply",
-                    "stale: fleet.toml changed since, it can no longer apply",
-                ),
+            Some(_) => (
+                "drover could not build this rollout: nothing to apply".into(),
+                m.text.clone(),
+            ),
+            None if m.open => (
+                "a fleet.toml change for you to apply".into(),
                 format!("```diff\n{}\n```", m.text.trim_end()),
             ),
+            None => {
+                let (why, d) = m.text.split_once('\n').unwrap_or((&m.text, ""));
+                (format!("stale: {why}"), format!("```diff\n{}\n```", d.trim_end()))
+            }
         };
         card("config")
             .tone(if m.open { k::Tone::Warn } else { k::Tone::Bad })
             .title(format!("config proposal {}", m.from))
-            .subtitle(sub)
+            .subtitle(plain(sub))
             .meta(age)
             .blocks(vec![text("d", &body)])
             .buttons(buttons)

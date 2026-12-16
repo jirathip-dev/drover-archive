@@ -100,7 +100,8 @@ fn a_waiting_card_stays_on_the_first_page_and_a_stale_one_cannot_apply() {
     );
 
     let cur = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(&c.config, cur + "\n# hand edit\n").unwrap();
+    let edited = cur.replacen("model = \"opus\"", "model = \"haiku\"", 1);
+    std::fs::write(&c.config, &edited).unwrap();
     let all = chat(&s, &cookie);
     let t = thread(&all);
     assert!(
@@ -117,7 +118,7 @@ fn a_waiting_card_stays_on_the_first_page_and_a_stale_one_cannot_apply() {
     );
     let (code, out) = run(&c, &Fake::default(), &["config", "apply", "c1"]);
     assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
-    assert!(std::fs::read_to_string(&c.config).unwrap().ends_with("# hand edit\n"));
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), edited);
 }
 
 fn drain(s: &mut TcpStream, ms: u64) -> String {
@@ -374,7 +375,7 @@ fn a_proposal_whose_fleet_toml_changed_another_way_shows_stale_with_discard() {
     let c = setup("cfg-stale-card");
     propose(&c);
     let cur = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(&c.config, cur + "\n# hand edit\n").unwrap();
+    std::fs::write(&c.config, cur.replacen("model = \"opus\"", "model = \"haiku\"", 1)).unwrap();
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T + 500);
@@ -389,7 +390,7 @@ fn a_proposal_whose_fleet_toml_changed_another_way_shows_stale_with_discard() {
 }
 
 #[test]
-fn a_proposal_applied_after_a_resume_is_refused_with_what_changed_and_the_file_kept() {
+fn a_proposal_applied_after_a_resume_rebases_onto_it() {
     let c = setup("cfg-moved-apply");
     let r = Fake::default();
     assert_eq!(run(&c, &r, &["pause", "sendmeter"]).0, 0);
@@ -397,12 +398,12 @@ fn a_proposal_applied_after_a_resume_is_refused_with_what_changed_and_the_file_k
     assert_eq!(run(&c, &r, &["resume", "sendmeter"]).0, 0);
     let live = std::fs::read_to_string(&c.config).unwrap();
     let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
-    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
-    assert!(
-        out.contains("- paused = true") && out.contains("+ paused = false") && out.contains("propose"),
-        "{out}"
+    assert_eq!(code, 0, "{out}");
+    let after = std::fs::read_to_string(&c.config).unwrap();
+    assert_eq!(
+        drover::propose::diff(&live, &after),
+        "  [fleet.sendmeter.role.impl]\n- model = \"opus\"\n+ model = \"sonnet\"\n"
     );
-    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), live);
 }
 
 #[test]
@@ -425,4 +426,136 @@ fn a_proposal_made_from_a_copy_taken_before_a_resume_is_refused() {
     let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
     assert!(code == 3 && out.contains("NO_SUCH_PROPOSAL"), "{code} {out}");
     assert_eq!(std::fs::read_to_string(&c.config).unwrap(), live);
+}
+
+fn propose_over(c: &drover::Ctx, base: &str, new: &str, policy: bool) -> String {
+    let file = c.config.with_file_name(format!("proposed-{}.txt", new.len()));
+    std::fs::write(&file, new).unwrap();
+    let sha = drover::devices::sha256(base.as_bytes());
+    let mut args = vec!["config", "propose", "t1", file.to_str().unwrap(), "--base", &sha];
+    if policy {
+        args.push("--policy");
+    }
+    let (code, out) = run(c, &Fake::default(), &args);
+    assert_eq!(code, 0, "{out}");
+    out.trim().to_string()
+}
+
+fn baks(c: &drover::Ctx) -> Vec<(String, String)> {
+    let dir = std::fs::read_dir(c.config.parent().unwrap()).unwrap();
+    let mut all: Vec<(String, String)> = dir
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().contains(".bak-"))
+        .map(|p| (p.display().to_string(), std::fs::read_to_string(&p).unwrap()))
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn two_cards_from_one_base_on_unrelated_tables_both_apply_in_either_order() {
+    for (n, order) in [["c1", "c2"], ["c2", "c1"]].iter().enumerate() {
+        let c = setup(&format!("cfg-rebase-{n}"));
+        let base = std::fs::read_to_string(&c.config).unwrap();
+        let model = base.replacen("model = \"opus\"", "model = \"sonnet\"", 1);
+        let stall = base.replacen("stall_minutes = 30", "stall_minutes = 45", 1);
+        assert_eq!(propose_over(&c, &base, &model, false), "c1");
+        assert_eq!(propose_over(&c, &base, &stall, false), "c2");
+        let r = Fake::default();
+        let (code, out) = run(&c, &r, &["config", "apply", order[0]]);
+        assert_eq!(code, 0, "{out}");
+        let s = Server::new(&c, &r, Some(ADDR.into()));
+        let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T + 500);
+        let cards = config_cards(&screen(&s, &cookie, "/screens/cards"));
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(labels(&cards[0]), ["apply", "discard", "later"], "{}", cards[0]);
+        let shown = cards[0].to_string();
+        let mine = if order[1] == "c1" {
+            "sonnet"
+        } else {
+            "stall_minutes = 45"
+        };
+        let theirs = if order[1] == "c1" { "stall_minutes" } else { "model" };
+        assert!(
+            shown.contains(mine) && !shown.contains(theirs),
+            "the rebased diff: {shown}"
+        );
+        let (code, out) = run(&c, &r, &["config", "apply", order[1]]);
+        assert_eq!(code, 0, "{out}");
+        let after = std::fs::read_to_string(&c.config).unwrap();
+        let both = model.replacen("stall_minutes = 30", "stall_minutes = 45", 1);
+        assert_eq!(after, both, "{order:?}");
+    }
+}
+
+#[test]
+fn two_cards_editing_one_line_refuse_the_second_naming_the_line() {
+    let c = setup("cfg-rebase-clash");
+    let base = std::fs::read_to_string(&c.config).unwrap();
+    let line = base.lines().position(|l| l == "model = \"opus\"").unwrap() + 1;
+    let sonnet = base.replacen("model = \"opus\"", "model = \"sonnet\"", 1);
+    propose_over(&c, &base, &sonnet, false);
+    propose_over(
+        &c,
+        &base,
+        &base.replacen("model = \"opus\"", "model = \"haiku\"", 1),
+        false,
+    );
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["config", "apply", "c1"]).0, 0);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T + 500);
+    let cards = config_cards(&screen(&s, &cookie, "/screens/cards"));
+    let sub = cards[0]["subtitle"].as_str().unwrap().to_string();
+    assert!(sub.starts_with("stale: c1 changed the lines c2 changes"), "{sub}");
+    assert_eq!(labels(&cards[0]), ["discard", "later"]);
+    let (code, out) = run(&c, &r, &["config", "apply", "c2"]);
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
+    assert!(out.contains(&format!("line {line} `model = \"opus\"`")), "{out}");
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), sonnet);
+}
+
+#[test]
+fn a_clean_rebase_that_fails_validation_is_refused_and_writes_nothing() {
+    let c = setup("cfg-rebase-invalid");
+    let base = std::fs::read_to_string(&c.config).unwrap();
+    let one = base.replacen("merge_label = \"off\"\n", "merge_label = \"off\"\nmax_impl = 2\n", 1);
+    let two = base.replacen(
+        "[fleet.sendmeter.role.impl]\n",
+        "max_impl = 3\n\n[fleet.sendmeter.role.impl]\n",
+        1,
+    );
+    propose_over(&c, &base, &one, false);
+    propose_over(&c, &base, &two, false);
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["config", "apply", "c1"]).0, 0);
+    let kept = baks(&c);
+    let (code, out) = run(&c, &r, &["config", "apply", "c2"]);
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
+    assert!(
+        out.contains("c2 over c1 makes fleet.toml invalid") && out.contains("duplicate key"),
+        "{out}"
+    );
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), one);
+    assert_eq!(baks(&c), kept, "no backup written");
+}
+
+#[test]
+fn policy_cards_rebase_too() {
+    let c = setup("cfg-rebase-policy");
+    let at = c.config.with_file_name("policy.md");
+    let base = "## Replies\n\n- Short.\n\n## Merges\n\n- Ask first.\n";
+    std::fs::write(&at, base).unwrap();
+    let short = base.replace("- Short.", "- Very short.");
+    let merges = base.replace("- Ask first.", "- Never ask.");
+    propose_over(&c, base, &short, true);
+    propose_over(&c, base, &merges, true);
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["config", "apply", "c2"]).0, 0);
+    let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&at).unwrap(),
+        "## Replies\n\n- Very short.\n\n## Merges\n\n- Never ask.\n"
+    );
 }

@@ -430,3 +430,24 @@ fn a_rollout_with_no_fleet_toml_lines_posts_no_card_and_closes() {
         assert!(!text.contains("rollout"), "{text}");
     }
 }
+
+#[test]
+fn a_rollout_card_applied_through_a_rebase_still_closes_its_rollout() {
+    let b = FakeShed::new();
+    let c = setup("rollout-rebase", &b);
+    filed_in(&c, "t1");
+    merge(&c, &b, BODY);
+    let moved = std::fs::read_to_string(&c.config)
+        .unwrap()
+        .replacen("stall_minutes = 30", "stall_minutes = 31", 1);
+    std::fs::write(&c.config, &moved).unwrap();
+    let (code, out) = run(&c, &b.cli(&shed()), &["config", "apply", "c1"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.trim_end().ends_with(", rollout #12 done"), "{out}");
+    assert_eq!(kinds(&c, "rollout-done")[0].issue, Some(12));
+    let after = std::fs::read_to_string(&c.config).unwrap();
+    assert_eq!(
+        drover::propose::diff(&moved, &after),
+        "  [fleet.sendmeter]\n+ max_rev = 2\n"
+    );
+}

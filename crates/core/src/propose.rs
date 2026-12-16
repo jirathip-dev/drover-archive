@@ -194,9 +194,14 @@ fn stored(ctx: &Ctx, id: &str, sha: Option<&str>) -> Result<String> {
     Ok(text)
 }
 
-/// The changed lines of `a` → `b` (`- ` / `+ `, by longest common subsequence), each run under its `[section]`.
-pub fn diff(a: &str, b: &str) -> String {
-    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+#[derive(Clone, Copy)]
+enum Step {
+    Keep(usize),
+    Drop(usize),
+    Add(usize),
+}
+
+fn steps(a: &[&str], b: &[&str]) -> Vec<Step> {
     let mut l = vec![vec![0u32; b.len() + 1]; a.len() + 1];
     let at = |l: &[Vec<u32>], i: usize, j: usize| l.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0);
     for i in (0..a.len()).rev() {
@@ -211,18 +216,35 @@ pub fn diff(a: &str, b: &str) -> String {
             }
         }
     }
-    let (mut i, mut j, mut out, mut sec, mut shown) = (0, 0, String::new(), "", "");
+    let (mut i, mut j, mut out) = (0, 0, vec![]);
     while i < a.len() || j < b.len() {
-        let line = if let Some(&x) = a.get(i).filter(|x| b.get(j) == Some(*x)) {
+        if i < a.len() && a.get(i) == b.get(j) {
+            out.push(Step::Keep(i));
             (i, j) = (i + 1, j + 1);
-            sec = if x.starts_with('[') { x } else { sec };
-            continue;
         } else if i < a.len() && (j == b.len() || at(&l, i + 1, j) >= at(&l, i, j + 1)) {
+            out.push(Step::Drop(i));
             i += 1;
-            format!("- {}\n", a.get(i - 1).copied().unwrap_or_default())
         } else {
+            out.push(Step::Add(j));
             j += 1;
-            format!("+ {}\n", b.get(j - 1).copied().unwrap_or_default())
+        }
+    }
+    out
+}
+
+/// The changed lines of `a` → `b` (`- ` / `+ `, by longest common subsequence), each run under its `[section]`.
+pub fn diff(a: &str, b: &str) -> String {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    let (mut out, mut sec, mut shown) = (String::new(), "", "");
+    for s in steps(&a, &b) {
+        let line = match s {
+            Step::Keep(i) => {
+                let x = a.get(i).copied().unwrap_or_default();
+                sec = if x.starts_with('[') { x } else { sec };
+                continue;
+            }
+            Step::Drop(i) => format!("- {}\n", a.get(i).copied().unwrap_or_default()),
+            Step::Add(j) => format!("+ {}\n", b.get(j).copied().unwrap_or_default()),
         };
         if sec != shown {
             (out, shown) = (out + &format!("  {sec}\n"), sec);
@@ -232,22 +254,132 @@ pub fn diff(a: &str, b: &str) -> String {
     out
 }
 
+#[derive(PartialEq)]
+struct Hunk<'a> {
+    from: usize,
+    to: usize,
+    lines: Vec<&'a str>,
+}
+
+fn hunks<'a>(a: &[&str], b: &[&'a str]) -> Vec<Hunk<'a>> {
+    let (mut out, mut at, mut open): (Vec<Hunk>, usize, bool) = (vec![], 0, false);
+    for s in steps(a, b) {
+        if let Step::Keep(_) = s {
+            (at, open) = (at + 1, false);
+            continue;
+        }
+        if !open {
+            out.push(Hunk {
+                from: at,
+                to: at,
+                lines: vec![],
+            });
+            open = true;
+        }
+        let Some(h) = out.last_mut() else { continue };
+        match s {
+            Step::Drop(_) => (h.to, at) = (h.to + 1, at + 1),
+            Step::Add(j) => h.lines.extend(b.get(j)),
+            Step::Keep(_) => {}
+        }
+    }
+    out
+}
+
+fn clash(a: &Hunk, b: &Hunk) -> bool {
+    a != b
+        && match (a.from == a.to, b.from == b.to) {
+            (true, true) => false,
+            (true, false) => b.from < a.from && a.from < b.to,
+            (false, true) => a.from < b.from && b.from < a.to,
+            (false, false) => a.from < b.to && b.from < a.to,
+        }
+}
+
+fn merge3(base: &str, live: &str, mine: &str) -> std::result::Result<String, String> {
+    let (b, l, m): (Vec<&str>, Vec<&str>, Vec<&str>) =
+        (base.lines().collect(), live.lines().collect(), mine.lines().collect());
+    let (theirs, ours) = (hunks(&b, &l), hunks(&b, &m));
+    let hit: std::collections::BTreeSet<usize> = (ours.iter())
+        .flat_map(|o| {
+            theirs
+                .iter()
+                .filter(|t| clash(o, t))
+                .flat_map(|t| o.from.min(t.from)..o.to.max(t.to))
+        })
+        .collect();
+    if !hit.is_empty() {
+        let named = |n: &usize| format!("line {} `{}`", n + 1, b.get(*n).copied().unwrap_or_default());
+        return Err(hit.iter().map(named).collect::<Vec<_>>().join(", "));
+    }
+    let mut all: Vec<&Hunk> = theirs.iter().chain(&ours).collect();
+    all.sort_by_key(|h| (h.from, h.to));
+    all.dedup();
+    let (mut out, mut at): (Vec<&str>, usize) = (vec![], 0);
+    for h in all {
+        out.extend(b.get(at..h.from).unwrap_or_default());
+        out.extend(&h.lines);
+        at = h.to;
+    }
+    out.extend(b.get(at..).unwrap_or_default());
+    let end = if live.ends_with('\n') { "\n" } else { "" };
+    Ok(out.join("\n") + end)
+}
+
 /// Proposal `id`'s `config-settled`, if any.
 pub fn settled<'a>(events: &'a [Event], id: &str) -> Option<&'a Event> {
     let settled = crate::events::of_kind(events, &["config-settled"]);
     settled.into_iter().find(|e| e.str("id") == Some(id))
 }
 
-/// Proposal `p` was made over a fleet.toml (or policy.md) that has changed since, to other than `p` itself: it can no longer apply.
-pub fn stale(ctx: &Ctx, p: &Event) -> bool {
-    let cur = sha256(&std::fs::read(Target::of(p).path(ctx)).unwrap_or_default());
-    p.str("base") != Some(&cur) && p.str("sha") != Some(&cur)
+/// Proposal `p` over the live fleet.toml (or policy.md): the live text and what its apply writes, the proposal rebased onto any change since its base; else why it no longer applies, naming the card that moved it.
+pub fn rebased(ctx: &Ctx, events: &[Event], p: &Event) -> Result<std::result::Result<(String, String), String>> {
+    let (target, id) = (Target::of(p), p.str("id").unwrap_or_default());
+    let name = target.name();
+    let live = target.live(ctx)?;
+    let now = sha256(live.as_bytes());
+    let fresh = p.str("base") == Some(&now) || p.str("sha") == Some(&now);
+    let after = |s: &&Event| s.seq > p.seq && s.kind == "config-settled" && s.val("applied") == true;
+    let same = |s: &&Event| {
+        let q = events
+            .iter()
+            .find(|e| e.kind == "config-propose" && e.str("id") == s.str("id"));
+        q.is_some_and(|q| Target::of(q) == target)
+    };
+    let by = (events.iter().rev().filter(after).find(same)).and_then(|s| s.str("id"));
+    let by = by.map_or_else(|| format!("an edit to {name}"), String::from);
+    if p.str("reason").is_some() {
+        return Ok(if fresh {
+            Ok((live.clone(), live))
+        } else {
+            Err(format!("{by} changed {name} since {id} was proposed"))
+        });
+    }
+    let text = stored(ctx, id, p.str("sha"))?;
+    if fresh {
+        return Ok(Ok((live, text)));
+    }
+    let base = std::fs::read_to_string(stored_at(ctx, &format!("{id}.base")))?;
+    let merged = match merge3(&base, &live, &text) {
+        Ok(m) => m,
+        Err(lines) => return Ok(Err(format!("{by} changed the lines {id} changes: {lines}"))),
+    };
+    let bad = match target {
+        Target::Fleet => Config::parse(&merged).err().map(|e| format!("{e:#}")),
+        Target::Policy => crate::policy::invalid(&merged),
+    };
+    Ok(match bad {
+        Some(e) => Err(format!("{id} over {by} makes {name} invalid: {e}")),
+        None => Ok((live, merged)),
+    })
 }
 
 /// Thread `thread`'s proposals that wait for the owner (neither settled nor stale), oldest first.
 pub fn waiting<'a>(ctx: &'a Ctx, events: &'a [Event], thread: &'a str) -> impl Iterator<Item = &'a Event> {
     crate::orchestrator::of(events, thread).filter(move |e| {
-        e.kind == "config-propose" && settled(events, e.str("id").unwrap_or_default()).is_none() && !stale(ctx, e)
+        e.kind == "config-propose"
+            && settled(events, e.str("id").unwrap_or_default()).is_none()
+            && !matches!(rebased(ctx, events, e), Ok(Err(_)))
     })
 }
 
@@ -289,17 +421,19 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, apply: bool) ->
         if let Some(why) = p.str("reason") {
             return refused("BAD_VALUE", format!("{id} has no diff to apply ({why}); discard it"));
         }
-        if stale(ctx, p) {
-            let base = std::fs::read_to_string(stored_at(ctx, &format!("{id}.base")));
-            return refused(
-                "CONFIG_MOVED",
-                format!(
-                    "{name} changed since {id} was proposed:\n{}redo the proposal over the live {name}",
-                    diff(&base.unwrap_or_else(|_| cur.clone()), &cur)
-                ),
-            );
-        }
-        let text = stored(ctx, id, p.str("sha"))?;
+        let text = match rebased(ctx, &events, p)? {
+            Ok((_, text)) => text,
+            Err(why) => {
+                let base = std::fs::read_to_string(stored_at(ctx, &format!("{id}.base")));
+                return refused(
+                    "CONFIG_MOVED",
+                    format!(
+                        "{why}; {name} changed since {id} was proposed:\n{}redo the proposal over the live {name}",
+                        diff(&base.unwrap_or_else(|_| cur.clone()), &cur)
+                    ),
+                );
+            }
+        };
         if target == Target::Policy {
             let at = target.path(ctx);
             let backup = format!("{}.bak-{}", at.display(), ctx.now);
