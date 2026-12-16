@@ -648,6 +648,11 @@ enum Cmd {
     },
     #[command(
         hide = true,
+        about = "#3088: count the integration head's lines by language into state (each merge and tick start it detached)"
+    )]
+    CodeCount { fleet: String },
+    #[command(
+        hide = true,
         about = "Archive old events of done issues, drop heartbeats past [limits] pulse_days (daily by tick)"
     )]
     ArchiveEvents {
@@ -1898,6 +1903,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     json,
                 } => return crate::forge::cmd::pr_show(ctx, &cfg, r, out, (&fleet, issue), json),
                 Cmd::Hotspots { fleet } => return crate::hotspots::cli(ctx, &cfg, r, out, fleet),
+                Cmd::CodeCount { fleet } => crate::code::count(ctx, &cfg, r, out, &fleet)?,
                 Cmd::Wait {
                     fleet,
                     issue,

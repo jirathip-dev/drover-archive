@@ -455,6 +455,7 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
         let res = drive::start(ctx, cfg, &pass, out);
         pass.step("mirrors");
         crate::forge::mirror::tick(ctx, cfg, &pass, out);
+        crate::code::tick(ctx, cfg, &pass, out);
         pass.step("mirror-ci");
         crate::ci::tick(ctx, cfg, &pass, out);
         res

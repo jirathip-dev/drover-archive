@@ -635,6 +635,15 @@ pub struct Fleet {
     pub repo: String,
     pub color: String,
     pub paused: bool,
+    /// Its code size at the integration head, counted after each merge; null before the first count.
+    pub code: Option<Code>,
+}
+
+/// Lines of tracked text at `sha`, in all and by language (no generated, lock, vendored, build-output or binary file).
+pub struct Code {
+    pub sha: String,
+    pub total_lines: u64,
+    pub by_language: BTreeMap<String, u64>,
 }
 
 pub struct Queued {

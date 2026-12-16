@@ -57,7 +57,7 @@ fn has_folder(path: &str, folder: &str) -> bool {
             .any(|(i, _)| i > 0 && path.as_bytes().get(i - 1) == Some(&b'/'))
 }
 
-fn matched_pattern(path: &str) -> Option<&'static str> {
+pub(crate) fn matched_pattern(path: &str) -> Option<&'static str> {
     for folder in FOLDERS {
         if has_folder(path, folder) {
             return Some(folder);

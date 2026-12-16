@@ -81,6 +81,8 @@ mod ci_templates;
 mod clean_settled;
 #[path = "clone_heal.rs"]
 mod clone_heal;
+#[path = "code_size.rs"]
+mod code_size;
 #[path = "commit_status.rs"]
 mod commit_status;
 #[path = "compact.rs"]

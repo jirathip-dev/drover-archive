@@ -341,7 +341,16 @@ sources: { [key in string]: number }, };
 
 export type LaneCounts = { busy: number, waiting_approval: number, waiting_owner: number, rate_limited: number, };
 
-export type Fleet = { name: string, repo: string, color: string, paused: boolean, };
+export type Fleet = { name: string, repo: string, color: string, paused: boolean, 
+/**
+ * Its code size at the integration head, counted after each merge; null before the first count.
+ */
+code?: Code | null, };
+
+/**
+ * Lines of tracked text at `sha`, in all and by language (no generated, lock, vendored, build-output or binary file).
+ */
+export type Code = { sha: string, total_lines: number, by_language: { [key in string]: number }, };
 
 export type Queued = { fleet: string, issue: number, title?: string | null, state: string, blocked_by?: number | null, 
 /**

@@ -1,7 +1,7 @@
 use super::{act, board, busy, coat, gh, moment, words, Auth, BTreeMap, Event, States, HTML, JSON, PAIRED_OPS};
 use super::{form, lanes, lock, refused, shown, view, working, Config, Ctx, Refusal, Result, Server};
 use crate::api::{
-    ApprovalChoice, Ask, Block, Chat, ChatDefaults, Digest, Ev, Events, Fleet, Harness, Health, IssueView, Lane,
+    ApprovalChoice, Ask, Block, Chat, ChatDefaults, Code, Digest, Ev, Events, Fleet, Harness, Health, IssueView, Lane,
     LaneChat, LaneCounts, LessonFleet, LessonRun, ServeHealth,
 };
 use crate::api::{Edit, Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
@@ -488,6 +488,11 @@ impl Server<'_> {
             repo: fc.repo.clone(),
             color: fc.color(f).into(),
             paused: fc.paused,
+            code: crate::code::cached(ctx, f).map(|c| Code {
+                sha: c.sha,
+                total_lines: c.total_lines,
+                by_language: c.by_language,
+            }),
         };
         let snap = self.snapshot().1.ts;
         let queue = cfg

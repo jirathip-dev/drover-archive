@@ -78,6 +78,7 @@ macro_rules! each {
             State,
             LaneCounts,
             Fleet,
+            Code,
             Queued,
             PendingStart,
             Lane,

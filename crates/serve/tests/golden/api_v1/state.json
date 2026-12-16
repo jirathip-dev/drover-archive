@@ -18,6 +18,7 @@
     },
     "fleets": [
       {
+        "code": null,
         "color": "g",
         "name": "sendmeter",
         "paused": false,

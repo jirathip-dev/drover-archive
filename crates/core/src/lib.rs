@@ -29,6 +29,7 @@ pub mod clean;
 mod cli;
 pub mod clock;
 pub mod clone;
+pub mod code;
 pub mod config;
 pub mod curator;
 pub mod cut;

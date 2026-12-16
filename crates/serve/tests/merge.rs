@@ -244,6 +244,20 @@ fn merges_with_exact_head_pass_and_green_ci() {
 }
 
 #[test]
+fn a_merge_finishes_without_counting_code_and_the_next_tick_starts_the_count() {
+    let (_d, c) = setup("code-count", CONFIG, &[("PASS", HEAD)]);
+    let r = pr("staging", &green()).reply("sh -c nohup", "4242\n");
+    let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    let count = "sh -c nohup '/opt/drover/bin/drover' code-count sendmeter ";
+    assert!(!r.called(count), "{:#?}", r.calls.borrow());
+    assert_eq!(drover::code::cached(&c, "sendmeter"), None);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    drover::code::tick(&c, &cfg, &r, &mut Vec::new());
+    assert!(r.index("gh pr merge 34") < r.index(count), "{:#?}", r.calls.borrow());
+}
+
+#[test]
 fn an_old_logs_why_events_load_and_the_closing_comment_carries_no_why_line() {
     let (_d, c) = setup("why-owner", CONFIG, &[("PASS", HEAD)]);
     for (ts, owner) in [(30, "first round"), (31, "retries no longer double the meter")] {
