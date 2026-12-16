@@ -1,0 +1,17 @@
+{
+  "fleets": [
+    {
+      "base_red": {
+        "parts": [
+          "test"
+        ],
+        "since": 999100
+      },
+      "code": null,
+      "color": "g",
+      "name": "sendmeter",
+      "paused": false,
+      "repo": "jirathip-dev/sendmeter"
+    }
+  ]
+}

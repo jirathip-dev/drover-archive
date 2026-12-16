@@ -551,6 +551,7 @@ pub struct RepoThread {
     pub awake: bool,
     pub archived: bool,
     pub newest: bool,
+    pub desk: bool,
 }
 
 pub struct LastLine {
@@ -635,8 +636,15 @@ pub struct Fleet {
     pub repo: String,
     pub color: String,
     pub paused: bool,
+    pub base_red: Option<BaseRed>,
     /// Its code size at the integration head, counted after each merge; null before the first count.
     pub code: Option<Code>,
+}
+
+/// The integration head's open red episode: `since` its first red head, the `parts` red there.
+pub struct BaseRed {
+    pub since: u64,
+    pub parts: Vec<String>,
 }
 
 /// Lines of tracked text at `sha`, in all and by language (no generated, lock, vendored, build-output or binary file).

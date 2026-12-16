@@ -20,6 +20,11 @@ fn episode<'a>(events: &'a [Event], fleet: &str) -> Option<&'a Event> {
         .filter(|e| e.kind == START)
 }
 
+/// The fleet's open staging-red episode: its first red head's time and red parts.
+pub fn open_episode(events: &[Event], fleet: &str) -> Option<(u64, Vec<String>)> {
+    episode(events, fleet).map(|e| (e.ts, strs(e.val("parts"))))
+}
+
 pub(crate) fn note(now: u64, events: &[Event], w: &Waiting) -> String {
     match episode(events, &w.fleet) {
         Some(e) if w.what.starts_with(crate::waiting::BASE_RED) => staged(now, e),

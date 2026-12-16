@@ -5,6 +5,7 @@
       {
         "archived": false,
         "awake": true,
+        "desk": false,
         "id": "t1",
         "last": {
           "line": "you: Let's talk about #30",
@@ -17,6 +18,7 @@
       {
         "archived": false,
         "awake": true,
+        "desk": true,
         "id": "t2",
         "last": {
           "line": "conductor: handoff to Desk · t2: add facets",

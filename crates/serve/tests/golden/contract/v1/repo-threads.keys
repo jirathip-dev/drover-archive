@@ -1,0 +1,10 @@
+repo: string
+threads[].archived: boolean
+threads[].awake: boolean
+threads[].desk: boolean
+threads[].id: string
+threads[].last.line: string
+threads[].last.ts: number
+threads[].newest: boolean
+threads[].title: string
+threads[].unread: boolean

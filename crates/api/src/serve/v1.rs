@@ -4,7 +4,7 @@ use crate::api::{
     ApprovalChoice, Ask, Block, Chat, ChatDefaults, Code, Digest, Ev, Events, Fleet, Harness, Health, IssueView, Lane,
     LaneChat, LaneCounts, LessonFleet, LessonRun, ServeHealth,
 };
-use crate::api::{Edit, Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
+use crate::api::{BaseRed, Edit, Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
 use crate::api::{
     Lessons, Marks, NeedsTab, PendingStart, QueueTab, Queued, Reply, Repro, Roles, Row, State, Verdict, WhyNote,
 };
@@ -488,6 +488,7 @@ impl Server<'_> {
             repo: fc.repo.clone(),
             color: fc.color(f).into(),
             paused: fc.paused,
+            base_red: crate::drive::red::open_episode(&events, f).map(|(since, parts)| BaseRed { since, parts }),
             code: crate::code::cached(ctx, f).map(|c| Code {
                 sha: c.sha,
                 total_lines: c.total_lines,
@@ -1465,6 +1466,8 @@ fn repo(events: &[Event], fleet: &str) -> RepoThreads {
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1.ts));
     let mut ongoing = true;
+    let desk = crate::thread::Registry::read(events);
+    let desk = desk.desk(fleet);
     let threads = rows.into_iter().map(|(id, last)| {
         let archived = archived(events, id);
         let lane = of(events, id).rfind(|e| e.kind.starts_with("orchestrator-"));
@@ -1478,6 +1481,7 @@ fn repo(events: &[Event], fleet: &str) -> RepoThreads {
             awake: lane.is_some_and(|l| l.kind != "orchestrator-sleep"),
             archived,
             newest,
+            desk: desk == Some(id),
         }
     });
     RepoThreads {

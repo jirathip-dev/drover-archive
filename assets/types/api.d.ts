@@ -297,7 +297,7 @@ export type RepoThreads = { repo: string, threads: Array<RepoThread>, };
 /**
  * A conductor thread: its `last` line and time, `awake` (its conductor not asleep), `newest` on the ongoing one (the first not archived).
  */
-export type RepoThread = { id: string, title: string, last: LastLine, unread: boolean, awake: boolean, archived: boolean, newest: boolean, };
+export type RepoThread = { id: string, title: string, last: LastLine, unread: boolean, awake: boolean, archived: boolean, newest: boolean, desk: boolean, };
 
 export type LastLine = { line: string, ts: number, };
 
@@ -341,11 +341,16 @@ sources: { [key in string]: number }, };
 
 export type LaneCounts = { busy: number, waiting_approval: number, waiting_owner: number, rate_limited: number, };
 
-export type Fleet = { name: string, repo: string, color: string, paused: boolean, 
+export type Fleet = { name: string, repo: string, color: string, paused: boolean, base_red?: BaseRed | null, 
 /**
  * Its code size at the integration head, counted after each merge; null before the first count.
  */
 code?: Code | null, };
+
+/**
+ * The integration head's open red episode: `since` its first red head, the `parts` red there.
+ */
+export type BaseRed = { since: number, parts: Array<string>, };
 
 /**
  * Lines of tracked text at `sha`, in all and by language (no generated, lock, vendored, build-output or binary file).

@@ -306,3 +306,43 @@ fn the_page_servers_routes_keep_contract_v1() {
     check("pair-claim", &claim, &mut fails);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+#[test]
+fn state_carries_a_fleets_base_red_episode_and_threads_their_desk() {
+    let c = board("contract-base-red");
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let add = |ts: u64, kind: &str, d: Value| {
+        drover::events::append(&c.state, &drover::events::Event::new(ts, "sendmeter", None, kind, d)).unwrap();
+    };
+    let base_red = || get(&s, "/api/v1/state", &ck).1["fleets"][0]["base_red"].clone();
+    assert_eq!(base_red(), Value::Null, "green");
+    add(999_100, "base-red-start", json!({"sha": "b1", "parts": ["test"]}));
+    add(
+        999_200,
+        "base-red-long",
+        json!({"first": "b1", "since": 999_100, "parts": ["build"]}),
+    );
+    assert_eq!(base_red(), json!({"since": 999_100, "parts": ["test"]}));
+    add(
+        999_300,
+        "thread-facts",
+        json!({"thread": "t2", "profile": "sendmeter", "desk": true}),
+    );
+    let (_, state) = get(&s, "/api/v1/state", &ck);
+    let (_, threads) = get(&s, "/api/v1/repo/sendmeter/threads", &ck);
+    let desk: Vec<(Value, Value)> = threads["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["id"].clone(), t["desk"].clone()))
+        .collect();
+    assert_eq!(desk, [(json!("t1"), json!(false)), (json!("t2"), json!(true))]);
+    let mut fails = vec![];
+    check("state-fleets", &json!({"fleets": state["fleets"]}), &mut fails);
+    check("repo-threads", &threads, &mut fails);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+    add(999_400, "base-red-recovered", json!({"sha": "b3", "since": 999_100}));
+    assert_eq!(base_red(), Value::Null, "a green head ends the episode");
+}

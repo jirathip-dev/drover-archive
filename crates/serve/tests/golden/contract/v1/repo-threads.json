@@ -1,0 +1,31 @@
+{
+  "repo": "sendmeter",
+  "threads": [
+    {
+      "archived": false,
+      "awake": false,
+      "desk": false,
+      "id": "t1",
+      "last": {
+        "line": "you: go ahead",
+        "ts": 999012
+      },
+      "newest": true,
+      "title": "gate flakes",
+      "unread": false
+    },
+    {
+      "archived": false,
+      "awake": false,
+      "desk": true,
+      "id": "t2",
+      "last": {
+        "line": "",
+        "ts": 999001
+      },
+      "newest": false,
+      "title": "facets",
+      "unread": false
+    }
+  ]
+}

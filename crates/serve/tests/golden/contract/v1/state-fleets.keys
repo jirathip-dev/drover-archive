@@ -1,0 +1,7 @@
+fleets[].base_red.parts[]: string
+fleets[].base_red.since: number
+fleets[].code: null
+fleets[].color: string
+fleets[].name: string
+fleets[].paused: boolean
+fleets[].repo: string

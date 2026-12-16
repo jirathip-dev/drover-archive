@@ -21,7 +21,7 @@ mod kicks;
 mod pass;
 pub use pass::Pass;
 mod pickup;
-pub(crate) mod red;
+pub mod red;
 mod remote;
 pub(crate) mod retry;
 mod slot;
