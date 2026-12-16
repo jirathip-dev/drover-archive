@@ -127,6 +127,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     ("transcript_days", "a lane's agent keeps its transcripts this many days"),
     (
+        "sandbox_wait_days",
+        "a `Legacy` repo's sessions (a root agent file, no `.agents/instructions.md`) load the harness's own files until its move PR lands or this many days pass since its move issue was filed; then they start sandboxed (remove-by: 2027-01-31)",
+    ),
+    (
         "pulse_days",
         "housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive",
     ),

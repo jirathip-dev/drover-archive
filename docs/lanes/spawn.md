@@ -164,7 +164,9 @@ entry is dropped once the file is within 150 lines (a stale entry fails too).
 
 `drover doctor` prints `! instructions <fleet> — legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md on <branch>)`
 for each fleet whose integration head (the forge's branch, or `origin/<branch>` in its clone) still has a root
-`AGENTS.md` or `CLAUDE.md` and no `.agents/instructions.md` (#3247), until that repo's move PR lands.
+`AGENTS.md` or `CLAUDE.md` and no `.agents/instructions.md` (#3247), until that repo's move PR lands. #3248: the row
+ends with when its sessions are sandboxed (`from <date>`, `with no repo text` once past, or not until its move issue
+is filed) and `(remove-by: 2027-01-31)`; the sandbox itself is in docs/runtimes.md.
 
 `drover skill weight` (#3017, the nightly `local/brief-weight` gate) reports, per lane role, the tokens (bytes
 / 4) of the brief it sees: its role prompt, the usage doc, `.drover/rules.md`, `AGENTS.md`, and the repo instructions

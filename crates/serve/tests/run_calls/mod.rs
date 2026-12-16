@@ -61,7 +61,7 @@ pub fn first_say_starts_one_run(c: &drover::Ctx, b: &FakeShed, calls: &[String])
         ),
         "{start}"
     );
-    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
+    super::sandboxed(&start["meta"], "ROLE: ORCHESTRATOR");
     assert!(!dir.join(".mcp.lane.json").exists(), "no MCP file");
     let herdr = |c: &&String| c.starts_with("herdr") && *c != "herdr agent list";
     assert!(!calls.iter().any(|c| herdr(&c)), "no herdr pane: {calls:?}");

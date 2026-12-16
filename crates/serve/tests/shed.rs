@@ -3,6 +3,8 @@ mod acp_listing;
 use crate::common;
 #[path = "hang/mod.rs"]
 mod hang;
+#[path = "instructions_sandbox/mod.rs"]
+mod instructions_sandbox;
 #[path = "judged/mod.rs"]
 mod judged;
 #[path = "lane_states/mod.rs"]
@@ -23,6 +25,7 @@ use drover::shed::proto::Response;
 use drover::shed::{self, Wire};
 use drover::term;
 use hang::{hang_fake, hung_orchestrator};
+use instructions_sandbox::sandboxed;
 use run_calls::{board_get, dry_run_prints_each_call, first_say_starts_one_run};
 use serde_json::{json, Value};
 use shed_accounts::acct;
@@ -225,14 +228,6 @@ fn acp_config(sock: &std::path::Path, harness: &str) -> String {
 
 const TOKEN_C: &str = concat!("sk", "-ant-oat01-CCCC-secret");
 
-static META: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let global = drover::config::home().join(".claude/CLAUDE.md");
-    format!(
-        r#"{{"claudeCode":{{"options":{{"settingSources":["project","local"],"settings":{{"claudeMdExcludes":["{}"]}},"strictMcpConfig":true}}}}}}"#,
-        global.display()
-    )
-});
-
 fn acp_ctx(name: &str, cfg: &str) -> drover::Ctx {
     let mut c = ctx(&tmpdir(name), cfg);
     c.exe = crate::common::drover_bin().into();
@@ -263,7 +258,10 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
         "{start}"
     );
     assert_eq!((&start["policy"], &start["account"]), (&json!("allow"), &json!("work")));
-    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
+    sandboxed(&start["meta"], "impl lane");
+    for f in ["CLAUDE.local.md", ".claude"] {
+        assert!(!wt.join(f).exists(), "no harness file in the worktree: {f}");
+    }
     assert!(
         start.get("tools").is_none() && start.get("mcp_servers").is_none(),
         "a role with no mcp sends none: {start}"
@@ -400,13 +398,9 @@ fn a_guarded_command_is_refused_inside_an_acp_lane() {
     assert_eq!(env.get("DROVER_LANE"), Some(&"sendmeter:12:impl"));
     assert_eq!(env.get("ANTHROPIC_MODEL"), Some(&"opus"));
     assert!(!env.contains_key("SHED"), "the session reports its state, not the hook");
+    assert_eq!(env.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), Some(&"1"), "{env:?}");
     let wt = c.worktrees.join("sendmeter/issue-12");
-    let local = std::fs::read_to_string(wt.join(".claude/settings.local.json")).unwrap();
-    let s: Value = serde_json::from_str(&local).unwrap();
-    assert_eq!(s["permissions"]["defaultMode"], "bypassPermissions");
-    assert!(std::fs::read_to_string(wt.join("CLAUDE.local.md"))
-        .unwrap()
-        .contains("drover"));
+    let s = sandboxed(&b.started()["meta"], "drover");
     let hook = s["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
     let tool = |cmd: &str| {
         let mut ch = std::process::Command::new("sh")
@@ -509,10 +503,7 @@ fn an_acp_lane_with_no_account_starts_guarded_on_auto_and_keeps_sheds_token() {
         "{run}"
     );
     let start = run["cmd"].to_string();
-    assert!(
-        start.contains("settings.local.json"),
-        "its profile, so the hook guards it: {start}"
-    );
+    sandboxed(&run["meta"], "impl lane");
     assert!(!start.contains("CLAUDE_CONFIG_DIR="), "no account env: {start}");
     assert!(
         !start.contains("unset CLAUDE_CODE_OAUTH_TOKEN"),
@@ -1125,8 +1116,10 @@ fn an_acp_orchestrator_runs_under_the_orchestrator_guard() {
     assert!(!env.contains_key("CLAUDE_CODE_OAUTH_TOKEN"), "{env:?}");
     assert!(!env.contains_key("CLAUDE_CONFIG_DIR"), "the host's own login: {env:?}");
     let cwd = c.state.with_file_name("orchestrator").join("t1");
-    let local = std::fs::read_to_string(cwd.join(".claude/settings.local.json")).unwrap();
-    let s: Value = serde_json::from_str(&local).unwrap();
+    for f in ["CLAUDE.local.md", ".claude"] {
+        assert!(!cwd.join(f).exists(), "no harness file in the thread folder: {f}");
+    }
+    let s = sandboxed(&b.started()["meta"], "ROLE: ORCHESTRATOR");
     let hook = s["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
     let tool = |cmd: &str| {
         let mut ch = std::process::Command::new("sh")

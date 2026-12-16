@@ -70,9 +70,9 @@ fn a_fleet_without_a_orchestrator_role_starts_one_on_its_impl_role_from_the_boar
     assert_eq!(new_thread(&s, "Grill #12", &cookie), "t1 started");
     let st = &starts(&c)[0];
     assert_eq!((st.str("harness"), st.str("model")), (Some("claude"), Some("opus")));
-    let lane = profile.join("settings.json");
-    let started = b.started().to_string();
-    assert!(started.contains(&*lane.to_string_lossy()), "{started}");
+    let role = std::fs::read_to_string(profile.join("role.md")).unwrap();
+    let started = b.started();
+    assert_eq!(started["meta"]["systemPrompt"]["append"], role.as_str(), "{started}");
     let (code, out) = run(&c, &Fake::default(), &["thread", "reply", "t1", "Scope first."]);
     assert_eq!(code, 0, "{out}");
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);

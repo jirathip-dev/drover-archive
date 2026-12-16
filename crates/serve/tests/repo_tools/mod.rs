@@ -227,7 +227,7 @@ fn an_acp_lane_gets_only_its_roles_mcp_servers_as_its_tools() {
         "no MCP file: the servers ride the run call"
     );
     let start = b.started();
-    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
+    super::sandboxed(&start["meta"], "impl lane");
     assert_eq!(
         start["tools"]["servers"],
         json!([

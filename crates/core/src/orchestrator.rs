@@ -1347,7 +1347,8 @@ fn start(
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
     let offer = (guard == crate::acp::Guard::Judge).then(|| offered(cfg, &crate::models::Seen::read(r), fleet, &role));
-    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, guard, &catalog, offer.as_ref())) {
+    let sandboxed = || t.fleet == "all" || crate::spawn::repo::sandboxed(ctx, r, f);
+    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, guard, &catalog, offer.as_ref()), sandboxed) {
         Ok((cmd, _)) => cmd,
         Err(e) => {
             if e.downcast_ref::<crate::gate::Refusal>().is_some() {

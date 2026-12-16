@@ -52,16 +52,49 @@ pub(crate) fn clear_locks(
 
 pub(crate) const INSTRUCTIONS: &str = ".agents/instructions.md";
 
-pub(crate) fn legacy_row(r: &dyn Runner, (name, f): (&str, &Fleet)) -> Option<String> {
+fn legacy(r: &dyn Runner, f: &Fleet) -> Vec<&'static str> {
     let (dir, prefix) = f
         .forge_dir()
         .map_or_else(|| (f.local_path(), "refs/remotes/origin/"), |d| (d, "refs/heads/"));
     let at = format!("{prefix}{}", f.integration);
     let has = |path: &str| crate::forge::git::has_path(r, &dir, &at, path);
-    let found: Vec<&str> = crate::providers::LEGACY_FILES.into_iter().filter(|p| has(p)).collect();
-    (!found.is_empty() && !has(INSTRUCTIONS)).then(|| {
+    if has(INSTRUCTIONS) {
+        return vec![];
+    }
+    crate::providers::LEGACY_FILES.into_iter().filter(|p| has(p)).collect()
+}
+
+fn sandbox_from(ctx: &Ctx, r: &dyn Runner, f: &Fleet, legacy: &[&str]) -> Option<u64> {
+    if legacy.is_empty() {
+        return Some(0);
+    }
+    let found = f
+        .tracker(ctx, r)
+        .find_by_title(crate::providers::MOVE_TITLE, "all", "createdAt", Some("100"))
+        .ok()?;
+    let filed = found
+        .as_array()?
+        .iter()
+        .filter_map(|i| i["createdAt"].as_str().and_then(crate::usage::epoch))
+        .min()?;
+    Some(filed + ctx.limits().sandbox_wait_days * 86_400)
+}
+
+/// Fleet `f`'s sessions start sandboxed (#3248): not `Legacy`, or `sandbox_wait_days` past its move issue (that part remove-by: 2027-01-31).
+pub fn sandboxed(ctx: &Ctx, r: &dyn Runner, f: &Fleet) -> bool {
+    sandbox_from(ctx, r, f, &legacy(r, f)).is_some_and(|t| t <= ctx.now)
+}
+
+pub(crate) fn legacy_row(ctx: &Ctx, r: &dyn Runner, (name, f): (&str, &Fleet)) -> Option<String> {
+    let found = legacy(r, f);
+    let when = match sandbox_from(ctx, r, f, &found) {
+        None => "its sessions load its files until its move issue is filed".into(),
+        Some(t) if t <= ctx.now => "its sessions run sandboxed with no repo text".into(),
+        Some(t) => format!("its sessions run sandboxed from {}", &super::iso(t)[..10]),
+    };
+    (!found.is_empty()).then(|| {
         format!(
-            "! instructions {name} — legacy ({}; no {INSTRUCTIONS} on {}) → its move issue's PR writes {INSTRUCTIONS}",
+            "! instructions {name} — legacy ({}; no {INSTRUCTIONS} on {}) → its move issue's PR writes {INSTRUCTIONS}; {when} (remove-by: 2027-01-31)",
             found.join(", "),
             f.integration
         )

@@ -39,6 +39,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `done_close_minutes` | `5` | a done lane handed off this long closes its session |
 | `idle_merged_minutes` | `15` | a merged or closed issue's idle lane has its pane closed after this long |
 | `transcript_days` | `30` | a lane's agent keeps its transcripts this many days |
+| `sandbox_wait_days` | `7` | a `Legacy` repo's sessions (a root agent file, no `.agents/instructions.md`) load the harness's own files until its move PR lands or this many days pass since its move issue was filed; then they start sandboxed (remove-by: 2027-01-31) |
 | `pulse_days` | `7` | housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive |
 | `deny_commands` | `assets/deny_commands.toml` | commands the lane hook refuses (default: containers) |
 | `fast_secs` | `60` | the fast job (`drive`) starts every fleet's pass every this many seconds |

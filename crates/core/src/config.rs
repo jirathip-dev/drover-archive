@@ -842,6 +842,7 @@ pub struct Limits {
     pub done_close_minutes: u64,
     pub idle_merged_minutes: u64,
     pub transcript_days: u64,
+    pub sandbox_wait_days: u64,
     pub deny_commands: Vec<Deny>,
     pub fast_secs: u64,
     pub slow_secs: u64,
@@ -1034,6 +1035,7 @@ impl Default for Limits {
             done_close_minutes: 5,
             idle_merged_minutes: 15,
             transcript_days: 30,
+            sandbox_wait_days: 7,
             deny_commands: default_deny(),
             fast_secs: 60,
             slow_secs: 300,
@@ -1882,10 +1884,8 @@ pub fn glob(g: &[u8], s: &[u8]) -> bool {
 }
 
 pub fn expand(p: &str) -> PathBuf {
-    match p.strip_prefix("~/") {
-        Some(rest) => home().join(rest),
-        None => PathBuf::from(p),
-    }
+    p.strip_prefix("~/")
+        .map_or_else(|| PathBuf::from(p), |rest| home().join(rest))
 }
 
 /// The environment variable `k`; `None` when unset or not UTF-8.

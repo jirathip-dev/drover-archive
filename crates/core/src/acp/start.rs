@@ -24,7 +24,8 @@ pub fn of(
     let catalog = crate::agents::Catalog::read(r)?;
     let offer =
         (guard == Guard::Judge).then(|| crate::models::Seen::read(r).offer(cfg, Some(id), &cfg.account(fleet, role)));
-    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog, offer.as_ref()))?;
+    let sandboxed = || cfg.fleet(fleet).is_ok_and(|f| crate::spawn::repo::sandboxed(ctx, r, f));
+    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog, offer.as_ref()), sandboxed)?;
     let (own, h) = (guard == Guard::Judge, providers::get(&p.harness));
     p.model = p.model.take().filter(|m| match &offer {
         Some(o) => crate::agents::fits(Some(&agent), o, Some(m), None).is_ok(),
@@ -60,11 +61,12 @@ pub fn of(
     Ok((acp, agent, guard))
 }
 
-/// An ACP lane's start for plan `p` on agent `id` (a judged one runs a model it fits with `offer`), refused `ACP_UNGUARDED` when its guard cannot run here.
+/// An ACP lane's start for plan `p` on agent `id` (a judged one runs a model it fits with `offer`), refused `ACP_UNGUARDED` when its guard cannot run here; `sandboxed`, with no harness file loading where its provider has a sandbox (#3248).
 pub fn acp_cmd(
     ctx: &Ctx,
     p: &Plan,
     (id, guard, catalog, offer): (&str, Guard, &crate::agents::Catalog, Option<&crate::models::Offer>),
+    sandboxed: impl FnOnce() -> bool,
 ) -> Result<(term::Acp, crate::agents::Agent)> {
     let dir = providers::profiles_root(ctx).join(&p.profile);
     let why = match guard {
@@ -79,15 +81,22 @@ pub fn acp_cmd(
     let mut words = p.lane_cmd();
     let at = words.iter().position(|w| w.starts_with("&&")).unwrap_or(words.len());
     let q = |v: &str| format!("'{}'", v.replace('\'', r"'\''"));
-    let env = providers::get(&p.harness).acp_env(p.model.as_deref(), p.effort.as_deref());
+    let h = providers::get(&p.harness);
+    let sandbox = h.sandboxed(&dir).filter(|_| sandboxed());
+    let mut env = h.acp_env(p.model.as_deref(), p.effort.as_deref());
+    env.extend(sandbox.iter().flat_map(|s| s.1.clone()));
     let own: Vec<String> = env.iter().map(|(k, v)| format!("{k}={}", q(v))).collect();
     words.splice(at..at, own);
     let (set, role) = (dir.join("settings.json"), dir.join("role.md"));
     let (set, role) = (q(&set.to_string_lossy()), q(&role.to_string_lossy()));
-    let profile = providers::get(&p.harness).acp_profile(&set, &role);
+    let profile = if sandbox.is_some() {
+        String::new()
+    } else {
+        h.acp_profile(&set, &role)
+    };
     let run = p.qos().map_or("exec \"$@\"", |_| UTILITY_EXEC);
     let line = words.join(" ") + &profile + " && unset SHED BERTH && " + run;
-    let meta = providers::get(&p.harness).acp_meta();
+    let meta = sandbox.map_or_else(|| h.acp_meta(), |s| Some(s.0));
     let own = guard == Guard::Judge;
     let judge = (guard != Guard::Hooked).then(|| term::Judged {
         cmd: crate::acp::command(ctx, &agent.keys),

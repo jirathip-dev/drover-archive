@@ -48,11 +48,16 @@ fn low() -> Vec<String> {
 
 fn claude(model: &[&str]) -> Vec<String> {
     let env = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1"];
-    [&env[..], model].concat().into_iter().map(String::from).collect()
+    let sandbox = ["CLAUDE_CODE_DISABLE_AUTO_MEMORY='1'"];
+    [&env[..], model, &sandbox]
+        .concat()
+        .into_iter()
+        .map(String::from)
+        .collect()
 }
 
 fn exports(p: &Value) -> String {
-    line(p).split(" && mkdir ").next().unwrap().to_string()
+    line(p).split(" && unset SHED BERTH ").next().unwrap().to_string()
 }
 
 fn raw_export(p: &Value) -> Vec<String> {
@@ -87,14 +92,20 @@ fn claude_role_dry_run_uses_synced_profile() {
         ]
         .concat()
     );
-    let prof = c.config.parent().unwrap().join("claude/fleet-impl");
-    let (settings, role) = (prof.join("settings.json"), prof.join("role.md"));
-    let profile = format!(
-        " && mkdir -p .claude && cp '{}' .claude/settings.local.json && cp '{}' CLAUDE.local.md && unset SHED BERTH && ",
-        settings.display(),
-        role.display()
+    assert!(
+        !line(&p).contains("CLAUDE.local.md"),
+        "sandboxed: no profile copy {}",
+        line(&p)
     );
-    assert!(line(&p).contains(&profile), "{}", line(&p));
+    let prof = c.config.parent().unwrap().join("claude/fleet-impl");
+    let role = std::fs::read_to_string(prof.join("role.md")).unwrap();
+    assert_eq!(run["meta"]["systemPrompt"]["append"], json!(role), "{run}");
+    let o = &run["meta"]["claudeCode"]["options"];
+    assert_eq!(
+        (&o["settingSources"], &o["settings"]["autoMemoryEnabled"]),
+        (&json!([]), &json!(false)),
+        "{run}"
+    );
     assert_eq!(s.last().unwrap(), "claude-acp", "{s:?}");
     assert_eq!(p["branch"], "issue-12");
     assert_eq!(p["base"], "origin/staging");
@@ -103,8 +114,11 @@ fn claude_role_dry_run_uses_synced_profile() {
         json!({"name": "sendmeter-impl-12", "text": "<the brief>"})
     );
     assert!(
-        r.calls.borrow().is_empty(),
-        "no shed command line: {:?}",
+        r.calls
+            .borrow()
+            .iter()
+            .all(|c| c.contains(" cat-file -e refs/remotes/origin/staging:")),
+        "no shed command line, only the head's agent files read: {:?}",
         r.calls.borrow()
     );
     assert_eq!(sh.methods(), ["agents"], "a dry run only reads");

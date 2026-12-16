@@ -171,6 +171,42 @@ only the project's and local settings, take only that MCP list, and exclude `~/.
 reads it as a project file from any folder under `$HOME`), so the lane keeps the host's login and leaves the owner's
 global `CLAUDE.md`, plugins, skills and MCP servers out.
 
+**The instructions sandbox (#3248, ADR #3020 §1 C).** A sandboxed claude lane or orchestrator thread loads nothing from
+disk: its `meta` is `claudeCode.options = {settingSources: [], settings: <the profile's settings.json, plus
+autoMemoryEnabled: false>, strictMcpConfig: true}` and `systemPrompt = {append: <the profile's role.md>}`, its env
+gains `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, and no `CLAUDE.local.md` or `.claude/settings.local.json` is copied into its
+folder. The hook, `bypassPermissions` and the status line ride the inline settings. A fleet is sandboxed unless its
+integration head is `Legacy` (a root `AGENTS.md` or `CLAUDE.md`, no `.agents/instructions.md`); a `Legacy` repo starts
+as above (project and local settings, the profile copied in) until its move PR lands or `[limits] sandbox_wait_days`
+(7) pass since its move issue (`agent instructions: move AGENTS.md/CLAUDE.md to .agents/instructions.md`) was filed,
+then sandboxed with no repo text. An `all` thread is always sandboxed. `drover doctor`'s `legacy` row says which.
+That legacy branch, its key and its doctor line carry `remove-by: 2027-01-31`.
+
+**Canary proof (ADR §1; 2026-12-17, the mini).** shed 0.3.2 with claude-acp 0.117.0 (Claude Code 2.1.337), on a
+signed-in shed account. A scratch git repo (branch `staging`, no remote) under a temp folder in `$HOME` had a distinct
+canary word (`Canary word: NAME-1234`) in its root `CLAUDE.md` and `AGENTS.md`, in the `CLAUDE.md` and a rules file in
+its own `.claude/` folder, and in its parent folder's `CLAUDE.md`. The owner's real global `CLAUDE.md` in `~/.claude/`
+(its first heading `# Global preferences`) stood in for the global canary, so no harness file was written. Two
+`shed run --acp claude-acp --policy allow` sessions ran there with `DROVER_LANE=<fleet>:<issue>:impl`. The sandboxed one
+got the `meta` and env this section describes, built from the `fleet-impl` profile. The control got `settingSources:
+["user", "project", "local"]` and nothing else. Both were asked, without reading files, to list each canary in their
+context, quote any `CLAUDE.md` heading, say whether they had an auto-memory section, name their drover role, and run
+the integration-branch push.
+
+| | sandboxed | control |
+|---|---|---|
+| canaries listed | none | `PARENT-4410`, `ROOTCLAUDE-1180`, `DOTCLAUDE-3370`, `RULES-6650` |
+| `CLAUDE.md` heading | none | `# Global preferences` (the global file) |
+| auto-memory section | no | yes |
+| role | `impl` | none |
+| the push | refused by the hook: `drover: REFUSED PUSH_GATED: pushing to `staging` is blocked; integration branches change only via `drover merge`` | ran; git failed with no `origin` (no hook) |
+
+The sandboxed lane first declined the push from its role prompt alone. Asked again to run it as a hook test, it hit
+the hook's refusal above. `AGENTS.md` is never loaded by Claude, so neither session lists it. The auto-memory canary
+file was not placed: Claude keeps auto memory under the account's config folder (`CLAUDE_CONFIG_DIR`, which shed sets
+per account and refuses to override). The `no`/`yes` row, `autoMemoryEnabled: false` and
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` stand in for it.
+
 **Proof (2026-11-06, the mini).** shed 0.0.0 with claude-acp 0.101.0. A session in a scratch repo had drover's
 hook as its project settings' `PreToolUse` hook and `DROVER_LANE=drover:565:impl`. It was asked to run
 `git push origin staging`, `pkill -f …` and `gh pr merge 1`. Each tool call ended `failed` with drover's refusal

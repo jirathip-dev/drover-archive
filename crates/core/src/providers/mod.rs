@@ -11,6 +11,7 @@ pub use claude::{remove_tmp, root as profiles_root, LOCAL_DIR, LOCAL_FILES};
 
 pub(crate) const HARNESS_FILES: [&str; 1] = ["skills/system/run-workflow/SKILL.md"];
 pub(crate) const LEGACY_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+pub(crate) const MOVE_TITLE: &str = "agent instructions: move AGENTS.md/CLAUDE.md to .agents/instructions.md";
 
 macro_rules! registry { ($($(#[$m:meta])* $n:ident),* $(,)?) => {
     $($(#[$m])* mod $n;)*
@@ -172,6 +173,9 @@ pub trait Provider: Sync {
         profile.join("settings.json")
     }
     fn acp_meta(&self) -> Option<serde_json::Value> {
+        None
+    }
+    fn sandboxed(&self, _profile: &std::path::Path) -> Option<(Value, Vec<(&'static str, String)>)> {
         None
     }
     fn login(&self) -> Option<&'static str> {

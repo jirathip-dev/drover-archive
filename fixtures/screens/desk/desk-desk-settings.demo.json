@@ -318,6 +318,15 @@
               "value": ""
             },
             {
+              "doc": "a `Legacy` repo's sessions (a root agent file, no `.agents/instructions.md`) load the harness's own files until its move PR lands or this many days pass since its move issue was filed; then they start sandboxed (remove-by: 2027-01-31)",
+              "keyboard": "number",
+              "label": "sandbox_wait_days",
+              "name": "limits.sandbox_wait_days",
+              "placeholder": "default 7",
+              "type": "text",
+              "value": ""
+            },
+            {
               "doc": "housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive",
               "keyboard": "number",
               "label": "pulse_days",

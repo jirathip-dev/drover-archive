@@ -121,6 +121,15 @@ impl Provider for Claude {
         let options = json!({"settingSources": ["project", "local"], "settings": settings, "strictMcpConfig": true});
         Some(json!({"claudeCode": {"options": options}}))
     }
+    fn sandboxed(&self, profile: &std::path::Path) -> Option<(serde_json::Value, Vec<(&'static str, String)>)> {
+        let read = |f: &str| std::fs::read_to_string(profile.join(f)).unwrap_or_default();
+        let mut settings: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&read("settings.json")).unwrap_or_default();
+        settings.insert("autoMemoryEnabled".into(), json!(false));
+        let options = json!({"settingSources": [], "settings": settings, "strictMcpConfig": true});
+        let meta = json!({"claudeCode": {"options": options}, "systemPrompt": {"append": read("role.md")}});
+        Some((meta, vec![("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".into())]))
+    }
     fn login(&self) -> Option<&'static str> {
         Some("claude /login")
     }

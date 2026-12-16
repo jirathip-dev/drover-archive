@@ -141,6 +141,7 @@ flowchart TD
     other -.- k_pipeline_cache_max_age_days(["pipeline_cache_max_age_days = 14"])
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
+    other -.- k_sandbox_wait_days(["sandbox_wait_days = 7"])
     other -.- k_result_max_age_days(["result_max_age_days = 14"])
     other -.- k_sweep_hours(["sweep_hours = 24"])
     other -.- k_explore_hours(["explore_hours = 24"])

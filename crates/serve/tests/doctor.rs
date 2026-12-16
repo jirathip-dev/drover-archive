@@ -1031,7 +1031,7 @@ fn doctor_lists_a_fleet_still_legacy_until_its_integration_head_has_agents_instr
     let (repo, c, legacy) = row(&[("AGENTS.md", "a\n"), ("CLAUDE.md", "c\n")], "instr-legacy");
     assert_eq!(
         legacy.as_deref(),
-        Some("! instructions sendmeter — legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md on staging) → its move issue's PR writes .agents/instructions.md")
+        Some("! instructions sendmeter — legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md on staging) → its move issue's PR writes .agents/instructions.md; its sessions load its files until its move issue is filed (remove-by: 2027-01-31)")
     );
     let g = |a: &[&str]| {
         assert!(Command::new("git")
