@@ -82,19 +82,25 @@ jobs:
       - name: run perf leg
         if: matrix.leg == 'perf'
         run: |
-          ./.gatekeeper/run check --ci --nightly --leg perf-pr
-          ./.gatekeeper/run check --ci --nightly --gate local/perf
+          rc=0
+          ./.gatekeeper/run check --ci --nightly --leg perf-pr || rc=1
+          ./.gatekeeper/run check --ci --nightly --gate local/perf || rc=1
+          exit "$rc"
       - name: run soak leg
         if: matrix.leg == 'soak'
         run: |
-          ./.gatekeeper/run check --ci --nightly --leg release-hub
-          ./.gatekeeper/run check --ci --nightly --gate local/handover-soak
-          ./.gatekeeper/run check --ci --nightly --gate local/live-soak
+          rc=0
+          ./.gatekeeper/run check --ci --nightly --leg release-hub || rc=1
+          ./.gatekeeper/run check --ci --nightly --gate local/handover-soak || rc=1
+          ./.gatekeeper/run check --ci --nightly --gate local/live-soak || rc=1
+          exit "$rc"
       - name: run browser leg
         if: matrix.leg == 'browser'
         run: |
-          ./.gatekeeper/run check --ci --nightly --leg ui
-          ./.gatekeeper/run check --ci --nightly --leg ui-webkit
+          rc=0
+          ./.gatekeeper/run check --ci --nightly --leg ui || rc=1
+          ./.gatekeeper/run check --ci --nightly --leg ui-webkit || rc=1
+          exit "$rc"
       - name: upload artifacts
         if: always()
         uses: actions/upload-artifact@v4

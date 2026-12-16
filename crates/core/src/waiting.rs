@@ -1222,9 +1222,9 @@ pub fn guarded(events: &[Event], cfg: &Config) -> Vec<IssueState> {
 }
 
 pub fn held(events: &[Event], (f, n): (&str, u64), cmd: Option<&str>) -> Option<String> {
-    let mine = |e: &&Event| e.fleet == f && e.issue == Some(n) && matches!(e.kind.as_str(), "driven" | "spawn");
-    let slot = |e: &&Event| e.str("code") == Some("SPAWN_PENDING");
-    let e = events.iter().filter(mine).rfind(|e| !slot(e))?;
+    let all = crate::events::issue_events(events, f, n);
+    let mine = |e: &&&Event| matches!(e.kind.as_str(), "driven" | "spawn") && e.str("code") != Some("SPAWN_PENDING");
+    let e = *all.iter().rfind(mine)?;
     let wait = ["EXIT", "ERROR", "SPAWN_PENDING", "SPAWN_BACKOFF"];
     let code = e.str("code").filter(|c| !wait.contains(c))?;
     let c = e.str("cmd").filter(|c| c.starts_with("drover spawn "))?;
