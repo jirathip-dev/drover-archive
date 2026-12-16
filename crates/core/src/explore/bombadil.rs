@@ -1,3 +1,4 @@
+use super::pins::Tools;
 use super::run::{Action, Target, Violation};
 use super::sandbox::Sandbox;
 use crate::runner::{argv, Runner};
@@ -13,9 +14,10 @@ pub const VERSION: &str = "0.8.1";
 const PACK: &str = include_str!("../../../../assets/explore/pack.ts");
 const RESOLVER: &str = "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
 
-/// The pinned `bombadil` driving chrome-headless-shell at one origin, with drover's pack and the repo's own properties.
+/// The installed, pinned `bombadil` driving chrome-headless-shell at one origin, with drover's pack and the repo's own properties.
 pub struct Bombadil<'a> {
     r: &'a dyn Runner,
+    bin: String,
     sb: &'a Sandbox,
     origin: String,
     spec: PathBuf,
@@ -54,19 +56,17 @@ struct Broken {
 }
 
 impl<'a> Bombadil<'a> {
-    /// The adapter for the app at `url` in `sb`: refuses a `bombadil` that is not `VERSION`, then writes the pack, the entry and the browser wrapper into the sandbox.
-    pub fn new(r: &'a dyn Runner, sb: &'a Sandbox, repo: &Path, url: &str, skip: &[String]) -> Result<Bombadil<'a>> {
-        let v = r.run("bombadil", &argv(&["--version"]))?;
-        if v.code != 0
-            || !v
-                .stdout
-                .split_whitespace()
-                .any(|w| w.trim_start_matches('v') == VERSION)
-        {
-            bail!(
-                "bombadil {VERSION} is not installed (`bombadil --version`: {})",
-                v.stdout.trim()
-            );
+    /// The adapter for the app at `url` in `sb`, run with the installed `tools`: writes the pack, the entry and the browser wrapper into the sandbox.
+    pub fn new(
+        (r, tools): (&'a dyn Runner, &Tools),
+        sb: &'a Sandbox,
+        repo: &Path,
+        url: &str,
+        skip: &[String],
+    ) -> Result<Bombadil<'a>> {
+        let shell = tools.chrome.display().to_string();
+        if shell.contains('\'') {
+            bail!("chrome-headless-shell's path {shell} has a quote");
         }
         let dir = sb.root.join("spec");
         std::fs::create_dir_all(&dir)?;
@@ -82,11 +82,12 @@ impl<'a> Bombadil<'a> {
         }
         std::fs::write(dir.join("entry.ts"), entry)?;
         let chrome = dir.join("chrome");
-        let sh = format!("#!/bin/sh\nexec chrome-headless-shell '--host-resolver-rules={RESOLVER}' \"$@\"\n");
+        let sh = format!("#!/bin/sh\nexec '{shell}' '--host-resolver-rules={RESOLVER}' \"$@\"\n");
         std::fs::write(&chrome, sh)?;
         std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755))?;
         Ok(Bombadil {
             r,
+            bin: tools.bombadil.display().to_string(),
             sb,
             origin: format!("http://127.0.0.1:{}{url}", sb.port),
             spec: dir.join("entry.ts"),
@@ -95,7 +96,7 @@ impl<'a> Bombadil<'a> {
     }
 
     fn browser(&self, verb: &str, flags: &[String], limit: Duration) -> Result<i32> {
-        let mut a = argv(&["bombadil", "browser", verb, "--chrome-variant", "headless-shell"]);
+        let mut a = argv(&[&self.bin, "browser", verb, "--chrome-variant", "headless-shell"]);
         a.extend(flags.iter().cloned());
         a.extend([self.origin.clone(), self.spec.display().to_string()]);
         let o = self
@@ -138,7 +139,7 @@ impl<'a> Bombadil<'a> {
     pub fn read(&self, path: &Path) -> Result<Trace> {
         let o = self
             .r
-            .run("bombadil", &argv(&["trace", "--json", &path.display().to_string()]))?;
+            .run(&self.bin, &argv(&["trace", "--json", &path.display().to_string()]))?;
         if o.code != 0 {
             bail!("bombadil trace {}: {}", path.display(), o.stderr.trim());
         }

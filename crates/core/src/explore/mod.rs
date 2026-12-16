@@ -13,12 +13,15 @@ use std::path::{Path, PathBuf};
 
 pub mod bombadil;
 pub mod fp;
+pub mod pins;
 pub mod read;
 pub mod recipe;
 pub mod run;
 pub mod sandbox;
 pub mod store;
 pub mod turn;
+
+pub use pins::Pins;
 
 /// `[limits]`' explore keys: the night's pace, how long a run explores, waits for its app and runs, and how many traces it files and keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -81,6 +84,10 @@ enum Verb {
     Replay { fp: String },
     #[command(about = "#3015: a stored trace: its property, route, actions and the run it was first seen in")]
     Show { fp: String },
+    #[command(
+        about = "#3015: install the [explore]-pinned bombadil and chrome-headless-shell: posts the owner's run card, and installs only as that approved card"
+    )]
+    Install,
 }
 
 fn recipe_in(repo: &Path, out: &mut dyn Write) -> Result<Option<recipe::Recipe>> {
@@ -122,7 +129,10 @@ pub(crate) fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, 
         Verb::Check => check(ctx, cfg, r, out, fleet),
         Verb::Run { out: dir } => {
             let Some(rc) = recipe_in(&repo, out)? else { return Ok(2) };
-            let res = run::run(ctx, cfg, r, (fleet, &repo), &rc, &dir)?;
+            let Some(tools) = pins::ready(ctx, cfg, r, fleet, out)? else {
+                return Ok(2);
+            };
+            let res = run::run(ctx, cfg, r, (fleet, &repo), (&rc, &tools), &dir)?;
             let red = res.replayed.iter().filter(|t| t.red).count();
             let (n, found) = (res.replayed.len(), res.found.len());
             writeln!(
@@ -135,7 +145,10 @@ pub(crate) fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, 
         Verb::Replay { fp } => {
             let t = store.get(&fp)?;
             let Some(rc) = recipe_in(&repo, out)? else { return Ok(2) };
-            let red = run::replay(ctx, cfg, r, (fleet, &repo), &rc, &t.fp)?;
+            let Some(tools) = pins::ready(ctx, cfg, r, fleet, out)? else {
+                return Ok(2);
+            };
+            let red = run::replay(ctx, cfg, r, (fleet, &repo), (&rc, &tools), &t.fp)?;
             let word = if red { "still red" } else { "green" };
             writeln!(
                 out,
@@ -146,6 +159,7 @@ pub(crate) fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, 
             )?;
             Ok(i32::from(red))
         }
+        Verb::Install => pins::install(ctx, cfg, r, fleet, out),
     }
 }
 
@@ -275,6 +289,9 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     }
     if let Some(why) = crate::sweep::busy(ctx, cfg, r, &events, (f, &home, &head))? {
         writeln!(out, "{why}: explore waits for the sweep")?;
+        return Ok(0);
+    }
+    if pins::ready(ctx, cfg, r, fleet, out)?.is_none() {
         return Ok(0);
     }
     ask(ctx, cfg, (r, out), (f, &home, &head))

@@ -224,7 +224,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "explore_step_minutes",
-        "an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each",
+        "an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each; so are `drover explore <fleet> install`'s run card and each of its downloads",
     ),
     (
         "explore_items_max",

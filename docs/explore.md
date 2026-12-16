@@ -14,6 +14,10 @@ A fleet turns the built-in `explore` job on, and its repo's `.drover/verify.md` 
 every = "1h"   # how often the check looks; the night's pace is [limits] explore_hours
 ```
 
+The tools are pinned in fleet.toml's `[explore]` ([explore pins](config/explore.md)). Only the owner installs them:
+`drover explore <fleet> install` posts a run card, and that card, once approved, downloads them, checks each sha256 and
+unpacks them. Until then the check logs `explore-tool-missing` and posts that card once per set of pins, and nothing runs.
+
 ## A night
 
 1. **Check.** Each hour every enabled fleet's check runs: `drover explore <fleet> check`. It asks for a run only
@@ -48,4 +52,5 @@ prints the trace.
 - Each run's kept files: the run's `explore/result.json` and `explore/traces/`.
 - Limits: `explore_hours`, `explore_minutes`, `explore_ready_secs`, `explore_step_minutes`, `explore_items_max`,
   `explore_traces_max` ([limits](config/limits.md)).
-- Events: `explore-asked`, `explore-read`, `explore-red-closed`, all passive.
+- Tools: `<state dir>/explore-tools/<tool>-<version>/`, installed only by the owner's run card.
+- Events: `explore-tool-missing`, `explore-asked`, `explore-read`, `explore-red-closed`, all passive.

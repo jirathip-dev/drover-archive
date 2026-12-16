@@ -1,4 +1,5 @@
 use crate::common;
+use crate::explore::{install, pinned};
 use common::*;
 use drover::events::{append, read, Event};
 use drover::explore::fp::fingerprint;
@@ -75,7 +76,8 @@ fn setup(name: &str) -> Night {
         .replace("[fleet.sendmeter.role", "[fleet.old.role")
         + &fleet("sendmeter", &send, &local)
         + &fleet("acme", &acme, &d.join("acme"));
-    let c = ctx_lite(&d, &cfg);
+    let c = ctx_lite(&d, &pinned(&cfg));
+    assert!(install(&c).is_ok(), "the pinned tools install");
     let acme = Event::new(c.now - HOUR, "acme", None, "explore-read", json!({"run": 0}));
     append(&c.state, &acme.passive()).unwrap();
     Night {
@@ -437,4 +439,36 @@ fn a_night_asks_in_turn_after_the_sweep_files_at_most_items_max_and_reopens_or_r
     assert_eq!(code, 0, "{out}");
     assert!(store.get(&owner).is_err(), "green 30 days, its issue closed: retired");
     assert!(store.get(&closed).is_ok());
+}
+
+#[test]
+fn a_missing_tool_asks_for_no_run_and_logs_explore_tool_missing_once() {
+    let n = setup("explore-job-tools");
+    let (c, r) = (&n.c, &n.r);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    std::fs::remove_file(drover::explore::pins::installed(c, &cfg).unwrap().chrome).unwrap();
+    for _ in 0..2 {
+        let (code, out) = check(c, r, "sendmeter");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.starts_with("explore tools missing: chrome-headless-shell 159.0.8154.107 is not installed\n"),
+            "{out}"
+        );
+        assert_eq!(runs::list(c, "sendmeter", Some("explore")).unwrap().len(), 0);
+    }
+    let missing: Vec<Event> = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "explore-tool-missing")
+        .cloned()
+        .collect();
+    assert_eq!(missing.len(), 1, "once per pinned version");
+    let card = missing[0].str("card").unwrap();
+    let cards = read(&c.state).unwrap().iter().filter(|e| e.kind == "run-card").count();
+    assert_eq!(
+        (card, cards),
+        ("r2", 2),
+        "the install card is posted again for the missing tool"
+    );
+    assert!(read(&c.state).unwrap().iter().all(|e| e.kind != "explore-asked"));
 }

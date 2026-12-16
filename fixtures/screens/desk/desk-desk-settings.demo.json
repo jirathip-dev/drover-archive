@@ -556,7 +556,7 @@
               "value": ""
             },
             {
-              "doc": "an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each",
+              "doc": "an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each; so are `drover explore <fleet> install`'s run card and each of its downloads",
               "keyboard": "number",
               "label": "explore_step_minutes",
               "name": "limits.explore_step_minutes",

@@ -1,13 +1,18 @@
 use crate::common;
 use common::*;
+use drover::config::Config;
+use drover::devices::sha256;
+use drover::events::{append, read, Event};
 use drover::explore::bombadil::parse as parse_trace;
 use drover::explore::fp::fingerprint;
+use drover::explore::pins::{installed, Tools};
 use drover::explore::recipe::{check, parse, Live, Recipe};
 use drover::explore::run::{Action, Replayed, RunResult, Target, Violation};
 use drover::explore::sandbox::Sandbox;
 use drover::explore::store::{Filing, Store, TraceRecord};
 use drover::gate::Refusal;
-use drover::runner::{Real, Runner};
+use drover::runner::{Out, Real, Runner};
+use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -232,10 +237,7 @@ fn checkout(d: &Path, verify: &str) -> PathBuf {
 }
 
 fn tools() -> Fake {
-    Fake::default()
-        .reply("bombadil --version", "bombadil 0.8.1\n")
-        .reply("curl ", "")
-        .reply("env -i", "")
+    Fake::default().reply("curl ", "").reply("env -i", "")
 }
 
 fn stored(c: &drover::Ctx, v: &Violation) -> TraceRecord {
@@ -260,7 +262,7 @@ fn tool_lines(f: &Fake) -> Vec<String> {
     f.calls
         .borrow()
         .iter()
-        .filter(|l| l.starts_with("env -i") && l.contains(" bombadil "))
+        .filter(|l| l.starts_with("env -i") && l.contains("/bombadil "))
         .cloned()
         .collect()
 }
@@ -340,7 +342,8 @@ fn routes_lose_their_ids_and_fingerprints_ignore_the_path_taken() {
 #[test]
 fn explore_run_replays_the_store_explores_shrinks_and_writes_the_result() {
     let d = tmpdir("explore-run");
-    let c = ctx_lite(&d, CONFIG);
+    let c = ctx_lite(&d, &pinned(CONFIG));
+    let bin = install(&c).unwrap().bombadil.display().to_string();
     let repo = checkout(&d, &format!("# Verify\n\n{BLOCK}"));
     std::fs::write(repo.join(".drover/explore.ts"), "export {};\n").unwrap();
     let golden = parse_trace(&trace_golden()).unwrap();
@@ -356,11 +359,11 @@ fn explore_run_replays_the_store_explores_shrinks_and_writes_the_result() {
     let o = out.display();
     let f = tools()
         .reply(
-            &format!("bombadil trace --json {o}/replay-{}.bin", known.fp),
+            &format!("{bin} trace --json {o}/replay-{}.bin", known.fp),
             &trace_golden(),
         )
-        .reply(&format!("bombadil trace --json {o}/explore.bin"), &trace_golden())
-        .reply(&format!("bombadil trace --json {o}/traces/shrink-{five}.bin"), &shrunk)
+        .reply(&format!("{bin} trace --json {o}/explore.bin"), &trace_golden())
+        .reply(&format!("{bin} trace --json {o}/traces/shrink-{five}.bin"), &shrunk)
         .reply(&format!("git -C {} rev-parse HEAD", repo.display()), "feedc0de\n");
     let at = repo.display().to_string();
     let (code, said) = run(
@@ -413,7 +416,7 @@ fn explore_run_replays_the_store_explores_shrinks_and_writes_the_result() {
     let sandbox = home.parent().unwrap();
     let spec = sandbox.join("spec");
     let origin = format!("http://127.0.0.1:{}/desk/", env_of(&calls[0], "EXPLORE_PORT"));
-    let tail = |l: &str| l[l.find(" bombadil ").unwrap() + 1..].to_string();
+    let tail = |l: &str| l[l.find("/bombadil ").unwrap() + 1..].to_string();
     let store = c.state.parent().unwrap().join("explore/sendmeter");
     let (s, e) = (spec.display(), format!("{origin} {}/entry.ts", spec.display()));
     let fp = &known.fp;
@@ -448,7 +451,12 @@ fn the_pack_entry_and_browser_wrapper_are_what_bombadil_gets() {
     std::fs::write(repo.join(".drover/explore.ts"), "export {};\n").unwrap();
     let rc = parse(BLOCK).unwrap().unwrap();
     let sb = Sandbox::new(&d.join("box"), &rc, &Live::default()).unwrap();
-    drover::explore::bombadil::Bombadil::new(&tools(), &sb, &repo, "/desk/", &["[data-sign-out]".into()]).unwrap();
+    let t = Tools {
+        bombadil: PathBuf::from("/opt/explore/bombadil"),
+        chrome: PathBuf::from("/opt/explore/chrome-headless-shell"),
+    };
+    drover::explore::bombadil::Bombadil::new((&tools(), &t), &sb, &repo, "/desk/", &["[data-sign-out]".into()])
+        .unwrap();
     let spec = d.join("box/spec");
     let entry = std::fs::read_to_string(spec.join("entry.ts")).unwrap();
     assert_eq!(
@@ -477,7 +485,7 @@ fn the_pack_entry_and_browser_wrapper_are_what_bombadil_gets() {
     let wrapper = std::fs::read_to_string(spec.join("chrome")).unwrap();
     assert_eq!(
         wrapper,
-        "#!/bin/sh\nexec chrome-headless-shell '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' \"$@\"\n"
+        "#!/bin/sh\nexec '/opt/explore/chrome-headless-shell' '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' \"$@\"\n"
     );
     assert_eq!(
         std::fs::metadata(spec.join("chrome")).unwrap().permissions().mode() & 0o777,
@@ -488,13 +496,14 @@ fn the_pack_entry_and_browser_wrapper_are_what_bombadil_gets() {
 #[test]
 fn explore_replay_exits_1_while_red_and_0_once_green_and_show_prints_the_trace() {
     let d = tmpdir("explore-replay");
-    let c = ctx_lite(&d, CONFIG);
+    let c = ctx_lite(&d, &pinned(CONFIG));
+    let exe = install(&c).unwrap().bombadil.display().to_string();
     let repo = checkout(&d, BLOCK);
     let at = repo.display().to_string();
     let v = parse_trace(&trace_golden()).unwrap().found.remove(0).1;
     let rec = stored(&c, &v);
     let fp8 = &rec.fp[..8];
-    let red = tools().reply("bombadil trace --json", &trace_golden());
+    let red = tools().reply(&format!("{exe} trace --json"), &trace_golden());
     let (code, said) = run(&c, &red, &["explore", "sendmeter", "replay", fp8, "--at", &at]);
     assert_eq!(
         (code, said.as_str()),
@@ -507,13 +516,13 @@ fn explore_replay_exits_1_while_red_and_0_once_green_and_show_prints_the_trace()
     let bin = Store::of(&c, "sendmeter").trace(&rec.fp);
     assert!(
         tail.contains(&format!(
-            " bombadil browser test --chrome-variant headless-shell --reproduce {} --output-path ",
+            "/bombadil browser test --chrome-variant headless-shell --reproduce {} --output-path ",
             bin.display()
         )),
         "{tail}"
     );
     let first = trace_golden().lines().next().unwrap().to_string();
-    let green = tools().reply("bombadil trace --json", &first);
+    let green = tools().reply(&format!("{exe} trace --json"), &first);
     let (code, said) = run(&c, &green, &["explore", "sendmeter", "replay", fp8, "--at", &at]);
     assert_eq!(
         (code, said.as_str()),
@@ -536,9 +545,10 @@ fn explore_replay_exits_1_while_red_and_0_once_green_and_show_prints_the_trace()
 }
 
 #[test]
-fn an_unsafe_bad_or_missing_recipe_or_an_unpinned_bombadil_explores_nothing() {
+fn an_unsafe_bad_or_missing_recipe_or_a_missing_or_mismatched_tool_explores_nothing() {
     let d = tmpdir("explore-refuse");
-    let c = ctx_lite(&d, CONFIG);
+    let c = ctx_lite(&d, &pinned(CONFIG));
+    let t = install(&c).unwrap();
     let out = d.join("out").display().to_string();
     let live = c.state.parent().unwrap().display().to_string();
     let unsafe_block = BLOCK.replace("sleep 30", &format!("app --state {live}"));
@@ -571,23 +581,253 @@ fn an_unsafe_bad_or_missing_recipe_or_an_unpinned_bombadil_explores_nothing() {
         assert!(f.calls.borrow().is_empty(), "{:?}", f.calls.borrow());
     }
     let repo = checkout(&d, BLOCK);
-    let f = Fake::default()
-        .reply("bombadil --version", "bombadil 0.7.10\n")
-        .reply("curl ", "")
-        .reply("env -i", "");
-    let (code, _) = run(
-        &c,
-        &f,
-        &[
-            "explore",
-            "sendmeter",
-            "run",
-            "--out",
-            &out,
-            "--at",
-            &repo.display().to_string(),
-        ],
+    let explore = |c: &drover::Ctx, f: &Fake| {
+        let at = repo.display().to_string();
+        run(c, f, &["explore", "sendmeter", "run", "--out", &out, "--at", &at])
+    };
+    let missing = |c: &drover::Ctx| {
+        drover::events::read(&c.state)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "explore-tool-missing")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    std::fs::write(&t.bombadil, "a swapped bombadil").unwrap();
+    for _ in 0..2 {
+        let f = tools();
+        let (code, o) = explore(&c, &f);
+        assert_eq!(code, 2, "{o}");
+        assert!(
+            o.starts_with("explore tools missing: bombadil 0.8.1 is not the pinned sha256\n"),
+            "{o}"
+        );
+        assert!(tool_lines(&f).is_empty() && !f.called("curl"), "{:?}", f.calls.borrow());
+    }
+    let logged = missing(&c);
+    assert_eq!(logged.len(), 1, "once per pinned version");
+    assert_eq!(logged[0].str("card"), Some("r2"));
+    assert_eq!(
+        logged[0].val("missing"),
+        &json!(["bombadil 0.8.1 is not the pinned sha256"])
     );
-    assert_eq!(code, 1);
-    assert!(tool_lines(&f).is_empty(), "{:?}", f.calls.borrow());
+
+    let d2 = tmpdir("explore-refuse-unpinned");
+    let c2 = ctx_lite(&d2, CONFIG);
+    let f = tools();
+    let (code, o) = explore(&c2, &f);
+    assert_eq!(code, 2, "{o}");
+    assert_eq!(
+        o,
+        "explore tools missing: bombadil is not pinned in [explore]; chrome-headless-shell is not pinned in [explore]\n"
+    );
+    assert!(f.calls.borrow().is_empty(), "{:?}", f.calls.borrow());
+    let logged = missing(&c2);
+    assert_eq!(logged.len(), 1);
+    assert_eq!(
+        logged[0].val("card"),
+        &serde_json::Value::Null,
+        "nothing pinned, nothing to install"
+    );
+}
+
+const BOMBADIL: &str = "pinned bombadil 0.8.1";
+const CHROME: &str = "pinned chrome-headless-shell zip";
+const BOMBADIL_URL: &str = "https://github.com/antithesishq/bombadil/releases/download/v0.8.1/bombadil-aarch64-darwin";
+const CHROME_URL: &str =
+    "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.107/mac-arm64/chrome-headless-shell-mac-arm64.zip";
+
+pub(crate) fn pinned(config: &str) -> String {
+    format!(
+        "{config}\n[explore.bombadil]\nversion = \"0.8.1\"\nurl = \"{BOMBADIL_URL}\"\nsha256 = \"{}\"\n\n[explore.chrome]\nversion = \"159.0.8154.107\"\nurl = \"{CHROME_URL}\"\nsha256 = \"{}\"\n",
+        sha256(BOMBADIL.as_bytes()),
+        sha256(CHROME.as_bytes())
+    )
+}
+
+struct Net {
+    fake: Fake,
+    chrome: &'static str,
+}
+
+impl Net {
+    fn new() -> Net {
+        Net {
+            fake: Fake::default()
+                .reply("sh -c", "4242\n")
+                .reply("curl ", "")
+                .reply("unzip ", ""),
+            chrome: CHROME,
+        }
+    }
+}
+
+impl Runner for Net {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        let at = |flag: &str| args.iter().skip_while(|a| *a != flag).nth(1).map(PathBuf::from);
+        if let ("curl", Some(o)) = (prog, at("-o")) {
+            let url = args.last().map(String::as_str).unwrap_or_default();
+            std::fs::write(o, if url == BOMBADIL_URL { BOMBADIL } else { self.chrome })?;
+        }
+        if let ("unzip", Some(d)) = (prog, at("-d")) {
+            let into = d.join("chrome-headless-shell-host");
+            std::fs::create_dir_all(&into)?;
+            std::fs::write(into.join("chrome-headless-shell"), "browser")?;
+        }
+        self.fake.run(prog, args)
+    }
+}
+
+fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
+    read(&c.state)
+        .map(|l| l.iter().filter(|e| e.kind == kind).cloned().collect())
+        .unwrap_or_default()
+}
+
+fn as_card(c: &drover::Ctx, id: &str, net: &Net) -> (i32, String) {
+    drover::sim::env(vec![("DROVER_CARD".into(), id.into())]);
+    let said = run(c, net, &["explore", "sendmeter", "install"]);
+    drover::sim::env(vec![]);
+    said
+}
+
+fn approve_and_start(c: &drover::Ctx, id: &str) -> anyhow::Result<()> {
+    let (code, said) = run(c, &Net::new(), &["card", "approve", id]);
+    anyhow::ensure!(code == 0, "card approve {id}: {said}");
+    let started = Event::new(c.now, "sendmeter", None, "run-started", json!({"id": id, "pid": 4242}));
+    append(&c.state, &started)
+}
+
+pub(crate) fn install(c: &drover::Ctx) -> anyhow::Result<Tools> {
+    let (code, said) = run(c, &Net::new(), &["explore", "sendmeter", "install"]);
+    anyhow::ensure!(code == 0, "explore install: {said}");
+    let card = kinds(c, "run-card").pop();
+    let id = card.as_ref().and_then(|e| e.str("id")).unwrap_or_default().to_string();
+    approve_and_start(c, &id)?;
+    let (code, said) = as_card(c, &id, &Net::new());
+    anyhow::ensure!(code == 0, "explore install as card {id}: {said}");
+    installed(c, &Config::load(&c.config)?).map_err(|m| anyhow::anyhow!(m.join("; ")))
+}
+
+#[test]
+fn explore_install_posts_one_owner_card_and_installs_only_as_that_card_approved() {
+    let d = tmpdir("explore-install");
+    let c = ctx_lite(&d, &pinned(CONFIG));
+    let net = Net::new();
+    let (code, said) = run(&c, &net, &["explore", "sendmeter", "install"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("bombadil 0.8.1 is not installed; chrome-headless-shell 159.0.8154.107 is not installed"),
+        "{said}"
+    );
+    assert!(
+        said.contains("posted run card r1: `drover explore sendmeter install` installs them once the owner approves"),
+        "{said}"
+    );
+    let card = kinds(&c, "run-card").pop().unwrap();
+    assert_eq!(card.str("cmd"), Some("drover explore sendmeter install"));
+    let blast = card.str("blast").unwrap();
+    assert!(blast.contains(BOMBADIL_URL) && blast.contains(CHROME_URL), "{blast}");
+    assert!(blast.contains("explore-tools"), "{blast}");
+    let (code, said) = run(&c, &net, &["explore", "sendmeter", "install"]);
+    assert_eq!(
+        (code, said.as_str()),
+        (
+            0,
+            "run card r1 already asks the owner to run `drover explore sendmeter install`\n"
+        )
+    );
+    let (code, said) = as_card(&c, "r1", &net);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(kinds(&c, "run-card").len(), 1);
+    assert!(
+        !net.fake.called("curl"),
+        "an unapproved card installs nothing: {:?}",
+        net.fake.calls.borrow()
+    );
+
+    approve_and_start(&c, "r1").unwrap();
+    let (code, said) = as_card(&c, "r1", &net);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(
+        said,
+        "installed bombadil 0.8.1\ninstalled chrome-headless-shell 159.0.8154.107\n"
+    );
+    let curls: Vec<String> = net
+        .fake
+        .calls
+        .borrow()
+        .iter()
+        .filter(|l| l.starts_with("curl "))
+        .cloned()
+        .collect();
+    let root = d.join("state/explore-tools");
+    assert_eq!(
+        curls,
+        [
+            format!("curl -fsSL --proto =https -o {}/bombadil-0.8.1.part/bombadil {BOMBADIL_URL}", root.display()),
+            format!(
+                "curl -fsSL --proto =https -o {}/chrome-headless-shell-159.0.8154.107.part/chrome-headless-shell.zip {CHROME_URL}",
+                root.display()
+            ),
+        ]
+    );
+    let t = installed(&c, &Config::load(&c.config).unwrap()).unwrap();
+    assert_eq!(t.bombadil, root.join("bombadil-0.8.1/bombadil"));
+    assert_eq!(
+        t.chrome,
+        root.join("chrome-headless-shell-159.0.8154.107/chrome-headless-shell-host/chrome-headless-shell")
+    );
+    assert!(!root.join("chrome-headless-shell-159.0.8154.107.part").exists());
+
+    let (code, said) = as_card(&c, "r1", &net);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.starts_with("explore tools ready: "), "{said}");
+    assert_eq!(net.fake.count("curl "), 2, "a second run downloads nothing");
+}
+
+#[test]
+fn a_download_off_its_pinned_sha256_installs_nothing() {
+    let d = tmpdir("explore-install-sha");
+    let c = ctx_lite(&d, &pinned(CONFIG));
+    let (code, said) = run(&c, &Net::new(), &["explore", "sendmeter", "install"]);
+    assert_eq!(code, 0, "{said}");
+    approve_and_start(&c, "r1").unwrap();
+    let net = Net {
+        chrome: "a swapped zip",
+        ..Net::new()
+    };
+    let (code, said) = as_card(&c, "r1", &net);
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains(&format!("has sha256 {}, not the pinned", sha256(b"a swapped zip"))),
+        "{said}"
+    );
+    assert!(!net.fake.called("unzip"), "a bad download is never unpacked");
+    let missing = installed(&c, &Config::load(&c.config).unwrap()).unwrap_err();
+    assert_eq!(missing, ["chrome-headless-shell 159.0.8154.107 is not installed"]);
+    let root = d.join("state/explore-tools");
+    assert!(
+        !root.join("chrome-headless-shell-159.0.8154.107").exists()
+            && !root.join("chrome-headless-shell-159.0.8154.107.part").exists()
+    );
+}
+
+#[test]
+fn explore_pins_are_checked_where_fleet_toml_is_read() {
+    let bad = format!("{CONFIG}\n[explore.bombadil]\nversion = \"0.8.1\"\nsha256 = \"ABC\"\n");
+    assert!(format!("{:#}", Config::parse(&bad).unwrap_err()).contains("a sha256 is 64 lowercase hex digits"));
+    let url = format!(
+        "{CONFIG}\n[explore.chrome]\nversion = \"1/../x\"\nsha256 = \"{}\"\n",
+        sha256(b"")
+    );
+    assert!(format!("{:#}", Config::parse(&url).unwrap_err()).contains("a version is letters, digits"));
+    let http = pinned(CONFIG).replace("url = \"https://github", "url = \"http://github");
+    assert!(format!("{:#}", Config::parse(&http).unwrap_err()).contains("a url is https://"));
+    let other = pinned(CONFIG).replace("version = \"0.8.1\"", "version = \"0.9.0\"");
+    let d = tmpdir("explore-pin-version");
+    let c = ctx_lite(&d, &other);
+    let missing = installed(&c, &Config::load(&c.config).unwrap()).unwrap_err();
+    assert_eq!(missing[0], "[explore] pins bombadil 0.9.0 but the adapter speaks 0.8.1");
+    assert_eq!(Config::parse(CONFIG).unwrap().explore, drover::explore::Pins::default());
 }

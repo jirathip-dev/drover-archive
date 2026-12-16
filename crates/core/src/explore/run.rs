@@ -1,5 +1,6 @@
 use super::bombadil::Bombadil;
 use super::fp::fingerprint;
+use super::pins::Tools;
 use super::recipe::{Live, Recipe};
 use super::sandbox::Sandbox;
 use super::store::Store;
@@ -161,11 +162,11 @@ pub fn run(
     cfg: &Config,
     r: &dyn Runner,
     (fleet, repo): (&str, &Path),
-    recipe: &Recipe,
+    (recipe, tools): (&Recipe, &Tools),
     out: &Path,
 ) -> Result<RunResult> {
     let app = up(ctx, cfg, r, (fleet, repo), recipe)?;
-    let b = Bombadil::new(r, &app.sb, repo, &app.url, &app.skip)?;
+    let b = Bombadil::new((r, tools), &app.sb, repo, &app.url, &app.skip)?;
     let minutes = ctx.limits().explore.explore_minutes;
     let store = Store::of(ctx, fleet);
     let known = store.list()?;
@@ -223,11 +224,11 @@ pub fn replay(
     cfg: &Config,
     r: &dyn Runner,
     (fleet, repo): (&str, &Path),
-    recipe: &Recipe,
+    (recipe, tools): (&Recipe, &Tools),
     fp: &str,
 ) -> Result<bool> {
     let app = up(ctx, cfg, r, (fleet, repo), recipe)?;
-    let b = Bombadil::new(r, &app.sb, repo, &app.url, &app.skip)?;
+    let b = Bombadil::new((r, tools), &app.sb, repo, &app.url, &app.skip)?;
     let store = Store::of(ctx, fleet);
     let t = b.replay(
         &store.trace(fp),
