@@ -62,7 +62,15 @@ pub(crate) fn classify(log: &str, step: Option<String>) -> Cause {
         return Cause::Infra("the job ended with no log".into());
     }
     let mut first_error = None;
+    let mut script = false;
     for l in &lines {
+        if l.contains("##[group]Run ") {
+            script = true;
+        }
+        if script {
+            script = !l.contains("##[endgroup]");
+            continue;
+        }
         let low = l.to_ascii_lowercase();
         if let Some(p) = INFRA.iter().find(|p| low.contains(*p)) {
             if first_error.is_none() {
@@ -99,6 +107,22 @@ mod tests {
         let c = classify(log, Some("docker build".into()));
         assert_eq!(c.why(), "error: package `newcrate` is not a member of the workspace");
         assert_eq!(c.word(), "code");
+    }
+
+    #[test]
+    fn a_github_steps_echoed_script_is_no_error_and_the_failing_steps_line_is() {
+        let log = "2026-12-03T10:00:00Z ##[group]Run curl https://sh.rustup.rs | sh -s -- -y || echo \"::error::rustup failed\"\n\
+                   2026-12-03T10:00:00Z shell: /usr/bin/bash -e {0}\n\
+                   2026-12-03T10:00:00Z ##[endgroup]\n\
+                   2026-12-03T10:00:09Z info: default toolchain set to 'stable'\n\
+                   2026-12-03T10:00:10Z ##[group]Run cargo llvm-cov --fail-under-lines 80\n\
+                   2026-12-03T10:00:10Z ##[endgroup]\n\
+                   2026-12-03T10:09:00Z error: coverage 71.2% is under the 80% floor\n\
+                   2026-12-03T10:09:00Z ##[error]Process completed with exit code 1.\n";
+        assert_eq!(
+            classify(log, Some("coverage".into())).why(),
+            "2026-12-03T10:09:00Z error: coverage 71.2% is under the 80% floor"
+        );
     }
 
     #[test]

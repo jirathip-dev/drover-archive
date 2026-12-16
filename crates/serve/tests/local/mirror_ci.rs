@@ -1039,3 +1039,63 @@ fn a_job_log_that_cannot_be_read_still_logs_the_run_and_the_nightly_after_it() {
         Ok(())
     );
 }
+
+const CI_YML: &str = "gh api repos/owner/app/contents/.github/workflows/ci.yml?ref=staging";
+
+fn ci_yml_runs(h: Host, id: u64) -> String {
+    let mut runs: Value = serde_json::from_str(&h.runs(&[(id, St::Red)])).unwrap();
+    runs["workflow_runs"][0]["path"] = json!(".github/workflows/ci.yml");
+    runs.to_string()
+}
+
+fn red_twice(c: &drover::Ctx, retired: bool) -> Vec<Fake> {
+    let h = Host::Github;
+    [1, 2]
+        .into_iter()
+        .map(|attempt| {
+            let p = poll(&[(101, St::Red)], &[(101, attempt, St::Red)]);
+            let f = fake_of(h, &p, &ci_yml_runs(h, 101));
+            let f = if retired {
+                f.once_err(CI_YML, 1, "gh: Not Found (HTTP 404)")
+            } else {
+                f.reply(CI_YML, r#"{"name":"ci.yml"}"#)
+            };
+            let (code, out) = run(c, &f, &["mirror", "watch", "sendmeter"]);
+            assert_eq!(code, 0, "{out}");
+            assert!(f.called(CI_YML), "{:?}", f.calls.borrow());
+            f
+        })
+        .collect()
+}
+
+#[test]
+fn a_red_run_of_a_workflow_gone_at_the_branch_head_is_never_filed_nor_shown_red() {
+    let c = world("retired", Host::Github);
+    let polls = red_twice(&c, true);
+    for f in &polls {
+        assert!(
+            !f.called(Host::Github.rerun_line()) && filed(f).is_empty(),
+            "{:?}",
+            f.calls.borrow()
+        );
+    }
+    assert!(kinds(&c, "watch-red").is_empty() && kinds(&c, "watch-run").is_empty());
+    let (code, out) = run(&c, &Fake::default(), &["mirror", "ci", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains(" red "), "{out}");
+}
+
+#[test]
+fn a_red_run_of_a_workflow_still_at_the_branch_head_still_files_its_issue() {
+    let c = world("live-wf", Host::Github);
+    let polls = red_twice(&c, false);
+    assert_eq!(
+        polls[0].count(Host::Github.rerun_line()),
+        1,
+        "{:?}",
+        polls[0].calls.borrow()
+    );
+    assert_eq!(filed(&polls[1]).len(), 1, "{:?}", polls[1].calls.borrow());
+    let (_, out) = run(&c, &Fake::default(), &["mirror", "ci", "sendmeter"]);
+    assert!(out.contains(&format!("{} red #{ISSUE}", Host::Github.job())), "{out}");
+}

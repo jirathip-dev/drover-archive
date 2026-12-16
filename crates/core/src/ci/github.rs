@@ -2,6 +2,13 @@ use super::call::{list, str_at, u64_at, Call};
 use super::{Adapter, Job, JobEnd, Run, RunEnd, Trigger};
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::BTreeSet;
+
+const WORKFLOWS: &str = ".github/workflows/";
+
+fn workflow(run: &Value) -> Option<String> {
+    str_at(run, "/path").strip_prefix(WORKFLOWS).map(String::from)
+}
 
 pub(crate) const NIGHTLY_YML: &str = "nightly.yml";
 
@@ -48,9 +55,20 @@ impl Adapter for Github {
     fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>> {
         let repo = &c.project.path;
         let all = c.get(&format!("repos/{repo}/actions/runs?branch={branch}&per_page={limit}"))?;
-        Ok(list(&all, "/workflow_runs")
+        let runs: Vec<&Value> = list(&all, "/workflow_runs")
             .iter()
             .filter(|r| matches_trigger(&str_at(r, "/event"), t))
+            .collect();
+        let retired: BTreeSet<String> = runs
+            .iter()
+            .filter_map(|r| workflow(r))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|wf| missing(c, wf, branch))
+            .collect();
+        Ok(runs
+            .into_iter()
+            .filter(|r| !workflow(r).is_some_and(|wf| retired.contains(&wf)))
             .map(|r| Run {
                 id: u64_at(r, "/id"),
                 pipeline: str_at(r, "/name"),
@@ -127,10 +145,7 @@ impl Adapter for Github {
 }
 
 pub(crate) fn missing(c: &Call, workflow: &str, branch: &str) -> bool {
-    let path = format!(
-        "repos/{}/contents/.github/workflows/{workflow}?ref={branch}",
-        c.project.path
-    );
+    let path = format!("repos/{}/contents/{WORKFLOWS}{workflow}?ref={branch}", c.project.path);
     matches!(c.get(&path), Err(e) if super::not_found(&e))
 }
 
