@@ -32,6 +32,7 @@ struct ApiMirrorRunner {
     url_map: BTreeMap<String, PathBuf>,
     replies: Mutex<VecDeque<MockReply>>,
     api_calls: Mutex<Vec<Recorded>>,
+    detached: Mutex<Vec<String>>,
 }
 
 impl ApiMirrorRunner {
@@ -40,6 +41,7 @@ impl ApiMirrorRunner {
             url_map,
             replies: Mutex::default(),
             api_calls: Mutex::default(),
+            detached: Mutex::default(),
         }
     }
 
@@ -118,7 +120,8 @@ impl Runner for ApiMirrorRunner {
         self.run_in(prog, args, input)
     }
 
-    fn detach(&self, _exe: &str, _args: &[String], _log: &Path) -> anyhow::Result<u32> {
+    fn detach(&self, _exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
+        self.detached.lock().unwrap().push(args.join(" "));
         Ok(0)
     }
 }
@@ -488,4 +491,102 @@ fn mirror_status_and_release_status_surface_release_target_and_publish_releases(
     assert_eq!(v2["release"], json!("mirror:github"));
     assert_eq!(v2["release_runner"], json!("macos-14"));
     assert_eq!(v2["publish_releases"], json!([]));
+}
+
+#[test]
+fn a_release_staged_after_its_tag_was_mirrored_is_published_by_the_tick_and_step() {
+    let gh_url = "https://github.com/owner/app";
+    let mirrors =
+        format!("\n[[fleet.{FLEET}.mirror]]\nname = \"github\"\nurl = \"{gh_url}\"\npublish_releases = true\n");
+    let (d, c, _forge, local) = setup_local_world("mirror-rel-late", "\nrelease = \"local\"\n", &mirrors);
+    let gh_bare = d.join("gh.git");
+    g(&d, &["init", "-q", "--bare", &gh_bare.to_string_lossy()]);
+    let v_sha = g(&local, &["rev-parse", "staging"]);
+    g(&local, &["tag", "-a", "v0.2.0", "-m", "Release v0.2.0", &v_sha]);
+    g(&local, &["push", "-q", "origin", "v0.2.0"]);
+    let r = ApiMirrorRunner::new(BTreeMap::from([(gh_url.to_string(), gh_bare.clone())]));
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let steps = |r: &ApiMirrorRunner| {
+        r.detached
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.as_str() == format!("mirror step {FLEET}"))
+            .count()
+    };
+    let tick = |r: &ApiMirrorRunner| {
+        let mut out = Vec::new();
+        drover::forge::mirror::tick(&c, &cfg, r, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+
+    let (code, out) = run(&c, &r, &["mirror", "push", FLEET]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        g(&gh_bare, &["rev-parse", "refs/tags/v0.2.0^{commit}"]),
+        v_sha,
+        "the tag is on the mirror"
+    );
+    tick(&r);
+    assert_eq!(steps(&r), 0, "every ref current: no step");
+    let pushed = kinds(&c, "mirror-pushed").len();
+
+    write_local_release(
+        &d,
+        "v0.2.0",
+        &[
+            ("app-aarch64-apple-darwin", "signed-app"),
+            ("SHA256SUMS", "2222  app-aarch64-apple-darwin\n"),
+        ],
+    );
+    let (code, st) = run(&c, &r, &["mirror", "status", FLEET]);
+    assert_eq!(code, 0, "{st}");
+    let line = st.lines().find(|l| l.contains("release v0.2.0")).unwrap_or_default();
+    assert!(
+        line.contains("behind"),
+        "staged release not on the mirror shows behind: {st}"
+    );
+    let (_, js) = run(&c, &r, &["mirror", "status", FLEET, "--json"]);
+    let rows: Value = serde_json::from_str(&js).unwrap();
+    assert!(
+        rows[0]["refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["ref"] == json!("release v0.2.0") && x["state"] == json!("behind")),
+        "{js}"
+    );
+
+    let out = tick(&r);
+    assert_eq!(steps(&r), 1, "a staged, unpublished release starts the step: {out}");
+
+    r.clear_calls();
+    r.queue("release view", 1, "", "release not found");
+    r.queue(
+        "release create",
+        0,
+        "https://github.com/owner/app/releases/tag/v0.2.0\n",
+        "",
+    );
+    let (code, out) = run(&c, &r, &["mirror", "step", FLEET]);
+    assert_eq!(code, 0, "{out}");
+    let calls = r.calls();
+    assert!(
+        calls.iter().any(|x| x.line().contains("release create v0.2.0")),
+        "{out}"
+    );
+    let mirrored = kinds(&c, "release-mirrored");
+    assert_eq!(mirrored.len(), 1, "{out}");
+    assert_eq!(mirrored[0].str("tag"), Some("v0.2.0"));
+    assert_eq!(kinds(&c, "mirror-pushed").len(), pushed, "no ref moved: {out}");
+
+    r.clear_calls();
+    tick(&r);
+    assert_eq!(steps(&r), 1, "published: no further step");
+    let (code, out) = run(&c, &r, &["mirror", "step", FLEET]);
+    assert_eq!(code, 0, "{out}");
+    assert!(r.calls().is_empty(), "already on the mirror: not uploaded again");
+    assert_eq!(kinds(&c, "release-mirrored").len(), 1);
+    let (_, st) = run(&c, &r, &["mirror", "status", FLEET]);
+    assert!(!st.contains("release v0.2.0"), "{st}");
 }

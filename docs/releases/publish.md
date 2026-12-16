@@ -21,6 +21,9 @@ assets while signing certificates never leave the main host:
    - Logs a passive `release-mirrored` event (`mirror`, `tag`, `assets`, `url`) on success, or `release-mirror-failed` on
      failure without blocking or rolling back the local release (retried idempotently on the next mirror step or
      `drover mirror push`).
+3. A release staged after its tag already reached the mirror counts as behind (#3148): the timer's tick starts the
+   mirror step for it with no ref moved, and `drover mirror status <fleet>` lists it as a `release <tag>` row,
+   `behind`, until the mirror logs `release-mirrored` for it. A release held by `PUBLIC_LEAK` does not restart the step.
 
 `drover mirror status <fleet>` and `drover release <fleet> status` show each fleet's configured `release` target (and
 `release_runner` when set) and which mirrors have `publish_releases = true`.

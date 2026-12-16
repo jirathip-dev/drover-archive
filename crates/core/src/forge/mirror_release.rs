@@ -102,6 +102,54 @@ fn dispatch_named_mirror(
     Ok(())
 }
 
+struct Staged {
+    tag: String,
+    files: Vec<(String, PathBuf)>,
+    sums_sha: String,
+}
+
+fn staged(f: &Fleet, m: &Mirror) -> Vec<Staged> {
+    if f.release_mode() != ReleaseKind::Local || !m.publish_releases {
+        return Vec::new();
+    }
+    let Some(Ok(rd)) = f.releases_dir().map(std::fs::read_dir) else {
+        return Vec::new();
+    };
+    let mut all: Vec<Staged> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(name, _)| !name.starts_with('.'))
+        .filter_map(|(tag, dir)| {
+            let sums = std::fs::read(dir.join(SUMS)).ok()?;
+            let files = release_files(&dir);
+            files.iter().any(|(n, _)| n == SUMS).then(|| Staged {
+                tag,
+                files,
+                sums_sha: crate::devices::sha256(&sums),
+            })
+        })
+        .collect();
+    all.sort_by(|a, b| a.tag.cmp(&b.tag));
+    all
+}
+
+pub(super) fn unpublished(ctx: &Ctx, f: &Fleet, m: &Mirror, ours: &BTreeSet<String>) -> Vec<String> {
+    let mut all = staged(f, m);
+    all.retain(|s| ours.contains(&s.tag));
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let events = working(&ctx.state).unwrap_or_default();
+    all.into_iter()
+        .filter(|s| {
+            !already_mirrored(&events, &f.name, &m.name, &s.tag, &s.sums_sha)
+                && !leak_held(&events, &f.name, &m.name, &s.tag)
+        })
+        .map(|s| s.tag)
+        .collect()
+}
+
 fn publish_local_releases(
     ctx: &Ctx,
     cfg: &Config,
@@ -110,25 +158,14 @@ fn publish_local_releases(
     (home, f, m): (&Path, &Fleet, &Mirror),
     synced: &SyncedTags,
 ) -> Result<()> {
-    let Some(root) = f.releases_dir().filter(|p| p.exists()) else {
-        return Ok(());
-    };
-    let Ok(rd) = std::fs::read_dir(&root) else {
-        return Ok(());
-    };
-    let mut dirs: Vec<(String, PathBuf)> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .filter(|(name, _)| !name.starts_with('.') && synced.present.contains(name))
-        .collect();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0));
-    if dirs.is_empty() {
+    let mut all = staged(f, m);
+    all.retain(|s| synced.present.contains(&s.tag));
+    if all.is_empty() {
         return Ok(());
     }
     let events = working(&ctx.state)?;
-    for (tag, dir) in dirs {
-        publish_one_tag(ctx, cfg, r, out, (home, f, m), (&tag, &dir, &events))?;
+    for s in all {
+        publish_one_tag(ctx, cfg, r, out, (home, f, m), (&s, &events))?;
     }
     Ok(())
 }
@@ -139,18 +176,11 @@ fn publish_one_tag(
     r: &dyn Runner,
     out: &mut dyn Write,
     (home, f, m): (&Path, &Fleet, &Mirror),
-    (tag, dir, events): (&str, &Path, &[Event]),
+    (s, events): (&Staged, &[Event]),
 ) -> Result<()> {
-    let files = release_files(dir);
-    if files.is_empty() || !files.iter().any(|(n, _)| n == SUMS) {
-        return Ok(());
-    }
-    let Ok(sums_bytes) = std::fs::read(dir.join(SUMS)) else {
-        return Ok(());
-    };
-    let sums_sha = crate::devices::sha256(&sums_bytes);
+    let (tag, files, sums_sha) = (s.tag.as_str(), &s.files, &s.sums_sha);
     let fleet = f.name.as_str();
-    if already_mirrored(events, fleet, &m.name, tag, &sums_sha) {
+    if already_mirrored(events, fleet, &m.name, tag, sums_sha) {
         return Ok(());
     }
     let asset_names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
@@ -166,7 +196,7 @@ fn publish_one_tag(
             return Ok(());
         }
     }
-    match publish_github(ctx, r, m, (tag, &notes, &files)) {
+    match publish_github(ctx, r, m, (tag, &notes, files)) {
         Ok(url) => {
             let d = json!({
                 "mirror": m.name, "tag": tag, "assets": asset_names, "url": url, "sums_sha": sums_sha,
@@ -216,6 +246,15 @@ fn already_mirrored(events: &[Event], fleet: &str, mirror: &str, tag: &str, sums
             && e.str("mirror") == Some(mirror)
             && e.str("tag") == Some(tag)
             && e.str("sums_sha").is_none_or(|s| s == sums_sha)
+    })
+}
+
+fn leak_held(events: &[Event], fleet: &str, mirror: &str, tag: &str) -> bool {
+    of_kind(events, &["release-mirror-failed"]).into_iter().any(|e| {
+        e.fleet == fleet
+            && e.str("mirror") == Some(mirror)
+            && e.str("tag") == Some(tag)
+            && e.str("code") == Some(crate::hygiene::CODE)
     })
 }
 

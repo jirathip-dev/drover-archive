@@ -1,12 +1,12 @@
 use super::git::{self, GitError, Oid};
-use super::mirror_release::SyncedTags;
+use super::mirror_release::{unpublished, SyncedTags};
 use crate::config::{Config, Fleet, Mirror};
 use crate::events::{emit, working, Event, Json};
 use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -73,15 +73,16 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     }
 }
 
-/// `tick`'s mirrors: each fleet (not paused) with a mirror whose last push is not at our refs gets its step started.
+/// `tick`'s mirrors: each fleet (not paused) with a mirror whose last push is not at our refs, or a staged release it lacks, gets its step started.
 pub fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) {
     for (name, f) in cfg.fleet.iter().filter(|(_, f)| !f.mirror.is_empty() && !f.paused) {
         let Some(home) = Home::local(f) else { continue };
-        let at = stamp(&home.refs(r, f));
+        let ours = home.refs(r, f);
+        let (at, tags) = (stamp(&ours), tag_names(&ours));
         let rec = records(ctx, name);
         let current = |m: &Mirror| {
             let x = rec.at(&m.name);
-            x.at("synced_at") == &at || x.at("held_at") == &at
+            (x.at("synced_at") == &at || x.at("held_at") == &at) && unpublished(ctx, f, m, &tags).is_empty()
         };
         if !f.mirror.iter().all(current) {
             start(ctx, cfg, r, out, name);
@@ -296,6 +297,12 @@ fn stamp(ours: &[(String, Oid)]) -> Value {
         .collect::<Vec<_>>())
 }
 
+fn tag_names(ours: &[(String, Oid)]) -> BTreeSet<String> {
+    ours.iter()
+        .filter_map(|(n, _)| n.strip_prefix("refs/tags/").map(String::from))
+        .collect()
+}
+
 fn pushing(ctx: &Ctx, fleet: &str, mirror: &str) {
     let mut all = records(ctx, fleet);
     let mut m = all.at(mirror).clone();
@@ -390,11 +397,11 @@ fn sync(
         }
     }
     let ours = home.refs(r, f);
-    let at = stamp(&ours);
+    let (at, tags) = (stamp(&ours), tag_names(&ours));
     let events = working(&ctx.state)?;
     for m in f.mirror.iter().filter(|m| only.is_none_or(|o| o == m.name)) {
         let was = records(ctx, fleet).at(&m.name).clone();
-        if !by_hand && was.at("held_at") == &at {
+        if !by_hand && was.at("held_at") == &at && unpublished(ctx, f, m, &tags).is_empty() {
             let why = was.at("error").as_str().unwrap_or_default();
             writeln!(
                 out,
@@ -713,13 +720,14 @@ pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result
         bail!("{fleet}: no home repo yet");
     };
     let ours = home.refs(r, f);
+    let tags = tag_names(&ours);
     let rec = records(ctx, fleet);
     let running = crate::drive::held(ctx, &lock(fleet)).is_some();
     let mut all = vec![];
     for m in &f.mirror {
         let creds = Creds::new(ctx, r, fleet, m);
         let theirs = creds.and_then(|c| heads(r, &home, &c, &m.url));
-        let (rows, reach) = match &theirs {
+        let (mut rows, reach): (Vec<Value>, Value) = match &theirs {
             Ok(t) => (
                 ours.iter()
                     .filter(|(n, _)| n.starts_with("refs/heads/"))
@@ -729,6 +737,9 @@ pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result
             ),
             Err(e) => (vec![], json!(crate::lanes::mask(&format!("{e:#}")))),
         };
+        rows.extend(unpublished(ctx, f, m, &tags).into_iter().map(
+            |t| json!({"ref": format!("release {t}"), "ours": Value::Null, "theirs": Value::Null, "state": "behind"}),
+        ));
         let r = rec.at(&m.name);
         let since = if running {
             r.at("pushing_at").clone()
