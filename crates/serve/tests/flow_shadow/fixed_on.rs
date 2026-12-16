@@ -467,3 +467,50 @@ fn fact_fixed_a_same_head_rereview_ignores_the_prior_rounds_fail_until_it_record
     let (ev, s) = log("fixed-same-head-rereview-pass", &events);
     assert_eq!(facts::verdict(&ev, &s, Some(X)).0, Verdict::Pass);
 }
+
+fn same_head_rereview(name: &str, between: &[(&str, serde_json::Value)]) {
+    let r1 = json!({"role": "rev", "agent": "sendmeter-rev-12-r1", "check": true, "sha": X});
+    let r2 = json!({"role": "rev", "agent": "sendmeter-rev-12-r2", "check": true, "sha": X});
+    let mut events = vec![
+        impl_spawn(),
+        ("pushed", json!({"sha": X})),
+        ("spawn", r1),
+        ("verdict", json!({"verdict": "FAIL", "sha": X, "stage": "rev"})),
+    ];
+    events.extend(between.iter().cloned());
+    events.push(("spawn", r2));
+    let (ev, s) = log(name, &events);
+    assert!(s.state.starts_with("review"), "{}", s.state);
+    let (v, why) = facts::verdict(&ev, &s, Some(X));
+    assert_eq!(v, Verdict::None, "{why}");
+    let working = Cond {
+        lane: Lane::Running,
+        verdict: v,
+        ..BASE
+    };
+    let st = step(&s.state, working, &Episode::default(), NOW);
+    assert_eq!(st.row, "issue/review/reviewing");
+    assert_eq!(st.now.due(), None, "no `drover verdict` runs, no ask is filed");
+    events.push(("verdict", json!({"verdict": "PASS", "sha": X, "stage": "rev"})));
+    let (ev, s) = log(&format!("{name}-pass"), &events);
+    assert_eq!(facts::verdict(&ev, &s, Some(X)).0, Verdict::Pass);
+}
+
+#[test]
+fn fact_fixed_a_same_head_rereview_after_a_pushless_turn_done_ignores_the_prior_rounds_fail() {
+    same_head_rereview(
+        "fixed-rereview-turn-done",
+        &[
+            ("lane-hung", json!({"agent": "sendmeter-impl-12"})),
+            (
+                "turn-end",
+                json!({"role": "impl", "agent": "sendmeter-impl-12", "state": "done"}),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn fact_fixed_a_rev_respawn_at_the_same_head_ignores_the_prior_rounds_fail() {
+    same_head_rereview("fixed-rereview-respawn", &[]);
+}

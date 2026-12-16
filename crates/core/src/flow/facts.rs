@@ -527,7 +527,9 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
         _ => None,
     };
     let rereview = s.state.starts_with("review");
-    let round = (mine.iter().rposition(|e| rereview && e.kind == "fix-done")).map_or(0, |i| i + 1);
+    let check = s.check_lane().map(String::as_str);
+    let starts = |e: &Event| e.kind == "fix-done" || (e.kind == "spawn" && check.is_some() && e.str("agent") == check);
+    let round = (mine.iter().rposition(|e| rereview && starts(e))).map_or(0, |i| i + 1);
     let words: Vec<(Verdict, &Event)> = (mine.iter().copied().skip(round).rev())
         .filter(|e| at(e))
         .filter_map(|e| Some((word(e)?, e)))

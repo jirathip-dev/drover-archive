@@ -19,9 +19,13 @@ pub fn lane_of(events: &[Event], wt: &str) -> Option<(Event, String)> {
     Some((sp.clone(), lane))
 }
 
-fn seen(events: &[Event], lane: &str, mtime: u64) -> bool {
-    let seen =
-        |e: &Event| e.kind == "verdict-seen" && e.str("lane") == Some(lane) && e.val("mtime").as_u64() == Some(mtime);
+fn seen(events: &[Event], sp: &Event, lane: &str, mtime: u64) -> bool {
+    let seen = |e: &Event| {
+        e.kind == "verdict-seen"
+            && e.seq > sp.seq
+            && e.str("lane") == Some(lane)
+            && e.val("mtime").as_u64() == Some(mtime)
+    };
     events.iter().any(seen)
 }
 
@@ -98,7 +102,7 @@ pub fn apply(ctx: &Ctx, cfg: &Config, host: &str, (got, live): (Result<Frame>, b
         let Some((sp, lane)) = lane_of(&events, &w.path) else {
             continue;
         };
-        if let Some(v) = w.verdict.as_ref().filter(|v| !seen(&events, &lane, v.mtime)) {
+        if let Some(v) = w.verdict.as_ref().filter(|v| !seen(&events, &sp, &lane, v.mtime)) {
             let first = v.text.split_whitespace().next().unwrap_or_default();
             let head = crate::waiting::reviewed_head(&v.text).or(w.head.as_ref().map(|h| h.0.as_str()));
             let d = json!({"lane": lane, "head": head, "first": first, "mtime": v.mtime});
