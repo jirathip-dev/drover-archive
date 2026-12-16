@@ -323,21 +323,51 @@ fn write_spans(
     })
 }
 
-fn apply_cargo(root: &Path, rel: &str, next: Version, files: &mut BTreeMap<String, (String, String)>) -> Result<()> {
-    let (raw, parsed) = read_cargo(root, rel)?;
+struct CargoTarget {
+    raw: String,
+    parsed: CargoManifest,
+    members: Vec<(String, String, CargoManifest)>,
+    names: BTreeSet<String>,
+}
 
+fn read_cargo_target(root: &Path, rel: &str) -> Result<CargoTarget> {
+    let (raw, parsed) = read_cargo(root, rel)?;
     let base_dir = Path::new(rel).parent().unwrap_or_else(|| Path::new(""));
     let member_paths: Vec<String> = if let Some(ws) = &parsed.workspace {
         discover_cargo_members(root, base_dir, &ws.members, &ws.exclude)?
     } else {
         Vec::new()
     };
-
-    let mut internal_names: BTreeSet<String> = BTreeSet::new();
+    let mut names: BTreeSet<String> = BTreeSet::new();
     if let Some(name) = parsed.package.as_ref().and_then(|p| p.name.as_ref()) {
-        internal_names.insert(name.clone());
+        names.insert(name.clone());
     }
-    let member_manifests = read_cargo_members(root, rel, &member_paths, &mut internal_names)?;
+    let members = read_cargo_members(root, rel, &member_paths, &mut names)?;
+    Ok(CargoTarget {
+        raw,
+        parsed,
+        members,
+        names,
+    })
+}
+
+pub(crate) fn cargo_crates(root: &Path, targets: &[Target]) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for t in targets {
+        if let Target::Cargo { path } = t {
+            names.append(&mut read_cargo_target(root, path)?.names);
+        }
+    }
+    Ok(names)
+}
+
+fn apply_cargo(root: &Path, rel: &str, next: Version, files: &mut BTreeMap<String, (String, String)>) -> Result<()> {
+    let CargoTarget {
+        raw,
+        parsed,
+        members: member_manifests,
+        names: internal_names,
+    } = read_cargo_target(root, rel)?;
 
     let mut root_spans: Spans = Vec::new();
     if let Some(ver) = parsed

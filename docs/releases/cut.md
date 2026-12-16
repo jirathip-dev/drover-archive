@@ -79,6 +79,10 @@ Defaults when `.drover/release.toml` is absent:
 
 - Root `Cargo.toml` -> `kind = "cargo"`, `path = "Cargo.toml"`, `lockfile = "auto"` (refreshes `Cargo.lock` via
   `cargo update --workspace --offline` when present).
+- #3262: with `lockfile = "auto"` or `"cargo"`, every other tracked `Cargo.lock` whose workspace path-depends,
+  directly or through another path crate, on a bumped crate is refreshed too, with `cargo update -p <crate> …
+  --offline` for just those crates, so nothing else in it moves. `--dry-run` and the bump commit's body list each
+  lockfile (`lockfile <path>`); a refresh that fails halts the cut `LOCKFILE_FAILED` naming its lockfile.
 - Root `package.json` -> `kind = "package-json"`, `path = "package.json"`, `lockfile = "auto"` (refreshes
   `pnpm-lock.yaml` / `package-lock.json` / `yarn.lock` next to bumped targets when present).
 - Both present -> both targets in order; root `CHANGELOG.md` is added automatically only when it contains a

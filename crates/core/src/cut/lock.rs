@@ -1,14 +1,17 @@
-use super::spec::{Lockfile, Target};
+use super::spec::{Lockfile, ReleaseSpec, Target};
+use crate::forge::git;
 use crate::gate::refused;
 use crate::runner::{argv, Runner};
 use anyhow::Result;
+use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Ecosystem lockfile refresher kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Cargo,
+    CargoDependent(Vec<String>),
     Npm,
     Pnpm,
     Yarn,
@@ -25,7 +28,7 @@ impl Plan {
     /// Repo-relative lockfile path refreshed by this plan.
     pub fn file(&self) -> String {
         let name = match self.kind {
-            Kind::Cargo => "Cargo.lock",
+            Kind::Cargo | Kind::CargoDependent(_) => "Cargo.lock",
             Kind::Npm => "package-lock.json",
             Kind::Pnpm => "pnpm-lock.yaml",
             Kind::Yarn => "yarn.lock",
@@ -45,19 +48,19 @@ impl Plan {
             worktree.join(&self.dir)
         };
         let dir = target_dir.to_string_lossy().into_owned();
-        match self.kind {
-            Kind::Cargo => {
-                let manifest = target_dir.join("Cargo.toml").to_string_lossy().into_owned();
-                (
-                    "cargo",
-                    vec![
-                        "update".into(),
-                        "--manifest-path".into(),
-                        manifest,
-                        "--workspace".into(),
-                        "--offline".into(),
-                    ],
-                )
+        let manifest = target_dir.join("Cargo.toml").to_string_lossy().into_owned();
+        match &self.kind {
+            Kind::Cargo => (
+                "cargo",
+                argv(&["update", "--manifest-path", &manifest, "--workspace", "--offline"]),
+            ),
+            Kind::CargoDependent(crates) => {
+                let mut args = argv(&["update"]);
+                for c in crates {
+                    args.extend(argv(&["-p", c]));
+                }
+                args.extend(argv(&["--manifest-path", &manifest, "--offline"]));
+                ("cargo", args)
             }
             Kind::Npm => (
                 "npm",
@@ -98,8 +101,76 @@ fn dirs_for(targets: &[Target], cargo: bool) -> Vec<String> {
     seen.into_iter().collect()
 }
 
-/// Resolve every lockfile refresher that applies under `root` and adjacent to `targets`.
-pub fn resolve(root: &Path, mode: Lockfile, targets: &[Target]) -> Vec<Plan> {
+#[derive(Deserialize)]
+struct CargoLock {
+    #[serde(default)]
+    package: Vec<LockedPackage>,
+}
+
+#[derive(Deserialize)]
+struct LockedPackage {
+    name: String,
+    source: Option<String>,
+}
+
+fn path_locked(root: &Path, file: &str, bumped: &BTreeSet<String>) -> Result<Vec<String>> {
+    let raw = std::fs::read_to_string(root.join(file))
+        .or_else(|e| refused("LOCKFILE_FAILED", format!("{file}: cannot read: {e}")))?;
+    let lock: CargoLock =
+        toml::from_str(&raw).or_else(|e| refused("LOCKFILE_FAILED", format!("{file}: failed to parse: {e}")))?;
+    let found: BTreeSet<String> = lock
+        .package
+        .into_iter()
+        .filter(|p| p.source.is_none() && bumped.contains(&p.name))
+        .map(|p| p.name)
+        .collect();
+    Ok(found.into_iter().collect())
+}
+
+fn dependents(root: &Path, targets: &[Target], tracked: &[String], taken: &[Plan]) -> Result<Vec<Plan>> {
+    let taken: BTreeSet<&str> = taken
+        .iter()
+        .filter(|p| p.kind == Kind::Cargo)
+        .map(|p| p.dir.as_str())
+        .collect();
+    let locks: Vec<&String> = tracked
+        .iter()
+        .filter(|f| Path::new(f).file_name().is_some_and(|n| n == "Cargo.lock"))
+        .filter(|f| !taken.contains(target_dir(f).as_str()))
+        .collect();
+    if locks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bumped = super::bump::cargo_crates(root, targets)?;
+    let mut out = Vec::new();
+    for file in locks {
+        let crates = path_locked(root, file, &bumped)?;
+        if !crates.is_empty() {
+            out.push(Plan {
+                kind: Kind::CargoDependent(crates),
+                dir: target_dir(file),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Every lockfile refresher for `spec` in the checkout at `root`, nested Cargo workspaces included.
+pub fn plan(r: &dyn Runner, root: &Path, spec: &ReleaseSpec) -> Result<Vec<Plan>> {
+    resolve(root, spec.lockfile, &spec.target, &git::tracked(r, root)?)
+}
+
+/// Resolve the refreshers adjacent to `targets`, plus each tracked `Cargo.lock` that path-depends on a bumped crate.
+pub fn resolve(root: &Path, mode: Lockfile, targets: &[Target], tracked: &[String]) -> Result<Vec<Plan>> {
+    let mut out = adjacent(root, mode, targets);
+    if matches!(mode, Lockfile::Cargo | Lockfile::Auto) {
+        let nested = dependents(root, targets, tracked, &out)?;
+        out.extend(nested);
+    }
+    Ok(out)
+}
+
+fn adjacent(root: &Path, mode: Lockfile, targets: &[Target]) -> Vec<Plan> {
     match mode {
         Lockfile::None => Vec::new(),
         Lockfile::Cargo => dirs_for(targets, true)
@@ -162,18 +233,18 @@ pub fn resolve(root: &Path, mode: Lockfile, targets: &[Target]) -> Vec<Plan> {
     }
 }
 
-/// Refresh lockfiles inside `worktree` using fixed argv through `Runner`.
-pub fn refresh(r: &dyn Runner, worktree: &Path, mode: Lockfile, targets: &[Target]) -> Result<Vec<String>> {
-    let plans = resolve(worktree, mode, targets);
+/// Run each of `plans` inside `worktree` through `Runner`, returning the lockfiles it refreshed.
+pub fn refresh(r: &dyn Runner, worktree: &Path, plans: &[Plan]) -> Result<Vec<String>> {
     let mut touched = Vec::new();
     for plan in plans {
+        let file = plan.file();
         let (bin, args) = plan.cmd(worktree);
         let out = match r.run(bin, &args) {
             Ok(o) => o,
             Err(e) => {
                 return refused(
                     "LOCKFILE_FAILED",
-                    format!("`{bin} {}` failed to start: {e}", args.join(" ")),
+                    format!("{file}: `{bin} {}` failed to start: {e}", args.join(" ")),
                 );
             }
         };
@@ -187,10 +258,14 @@ pub fn refresh(r: &dyn Runner, worktree: &Path, mode: Lockfile, targets: &[Targe
             let tail: Vec<&str> = tail.into_iter().rev().collect();
             return refused(
                 "LOCKFILE_FAILED",
-                format!("`{bin} {}` exited {}: {}", args.join(" "), out.code, tail.join(" | ")),
+                format!(
+                    "{file}: `{bin} {}` exited {}: {}",
+                    args.join(" "),
+                    out.code,
+                    tail.join(" | ")
+                ),
             );
         }
-        let file = plan.file();
         if worktree.join(&file).is_file() {
             touched.push(file);
         }
@@ -226,11 +301,11 @@ mod tests {
                 path: "web/package.json".into(),
             },
         ];
-        assert_eq!(resolve(&d, Lockfile::Auto, &targets), Vec::<Plan>::new());
+        assert_eq!(resolve(&d, Lockfile::Auto, &targets, &[]).unwrap(), Vec::<Plan>::new());
         fs::write(d.join("Cargo.lock"), "").unwrap();
         fs::write(d.join("web/pnpm-lock.yaml"), "").unwrap();
         assert_eq!(
-            resolve(&d, Lockfile::Auto, &targets),
+            resolve(&d, Lockfile::Auto, &targets, &[]).unwrap(),
             vec![
                 Plan {
                     kind: Kind::Cargo,
@@ -242,8 +317,9 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(resolve(&d, Lockfile::None, &targets), Vec::<Plan>::new());
-        let err = refresh(&FailStart, &d, Lockfile::Cargo, &targets).unwrap_err();
+        assert_eq!(resolve(&d, Lockfile::None, &targets, &[]).unwrap(), Vec::<Plan>::new());
+        let plans = resolve(&d, Lockfile::Cargo, &targets, &[]).unwrap();
+        let err = refresh(&FailStart, &d, &plans).unwrap_err();
         assert_eq!(err.downcast_ref::<Refusal>().map(|r| r.code), Some("LOCKFILE_FAILED"));
         fs::remove_dir_all(&d).ok();
     }

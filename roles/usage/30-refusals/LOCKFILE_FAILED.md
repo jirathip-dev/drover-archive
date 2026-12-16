@@ -1,1 +1,1 @@
-- LOCKFILE_FAILED: release (#2897): the ecosystem lockfile refresh command (`cargo update --workspace --offline`, `npm`, `pnpm`, or `yarn`) failed or is missing; fix the environment or manifest and rerun
+- LOCKFILE_FAILED: release (#2897): the ecosystem lockfile refresh command (`cargo update --workspace --offline`, `cargo update -p <bumped crate> --offline` for a nested `Cargo.lock` that path-depends on it (#3262), `npm`, `pnpm`, or `yarn`) failed or is missing, named by its lockfile; fix the environment or manifest and rerun

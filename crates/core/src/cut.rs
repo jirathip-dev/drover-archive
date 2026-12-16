@@ -424,7 +424,7 @@ fn plan_cut(
         (prev_tag.as_deref(), staging_sha),
         (next, &next_tag),
     )?;
-    let lock_plans = lock::resolve(worktree, spec.lockfile, &spec.target);
+    let lock_plans = lock::plan(r, worktree, &spec)?;
     Ok(CutPlan {
         spec,
         detected,
@@ -672,7 +672,7 @@ fn commit_and_push_bump(
     if let Some(cl) = &plan.changelog_edit {
         bump::write_edits(worktree, std::slice::from_ref(cl))?;
     }
-    lock::refresh(r, worktree, plan.spec.lockfile, &plan.spec.target)?;
+    let locks = lock::refresh(r, worktree, &plan.lock_plans)?;
     regenerate(r, worktree, &plan.spec, plan.next)?;
     if !git::dirty(r, worktree) {
         return Ok(None);
@@ -681,7 +681,8 @@ fn commit_and_push_bump(
     git::checkout_new_branch(r, worktree, &plan.branch, staging_sha)?;
     git::stage_all(r, worktree)?;
     let subject = format!("chore(release): {}", plan.next_tag);
-    git::commit(r, worktree, Ident::Drover, (&subject, ""))?;
+    let body: Vec<String> = locks.iter().map(|f| format!("lockfile {f}")).collect();
+    git::commit(r, worktree, Ident::Drover, (&subject, &body.join("\n")))?;
     let head_sha = git::rev_parse(r, worktree, "HEAD")?.into_string();
     let changed_paths = git::changed_files(r, worktree, &format!("{staging_sha}..HEAD"))?
         .into_iter()
@@ -1313,7 +1314,7 @@ fn resolve_pure_bump_conflict(
             staging_sha.as_str(),
         )?;
     }
-    let _ = lock::refresh(r, scratch.path(), spec.lockfile, &spec.target)?;
+    lock::refresh(r, scratch.path(), &lock::plan(r, scratch.path(), &spec)?)?;
     regenerate(r, scratch.path(), &spec, rel.next)?;
     let merged = commit_bump_merge(r, scratch.path(), (f, rel), (old_bump.as_str(), staging_sha.as_str()))?;
     git::push_oid(
