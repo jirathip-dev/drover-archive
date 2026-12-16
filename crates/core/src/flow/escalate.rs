@@ -283,7 +283,7 @@ pub fn settle(
     match choice {
         c if retry(c) => {
             log(pass, s, "row-retry", json!({"row": row, "by": by}))?;
-            if s.state == "needs-human" {
+            if s.state == "needs-human" && !crate::cut::state::is_bump_issue(&working(&ctx.state)?, &s.fleet, s.issue) {
                 crate::gate::extend_ask(ctx, cfg, r, out, (&s.fleet, s.issue), (true, by))?;
             }
             Ok(true)

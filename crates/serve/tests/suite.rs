@@ -395,6 +395,8 @@ mod release;
 mod release_card;
 #[path = "release_halt.rs"]
 mod release_halt;
+#[path = "release_resume.rs"]
+mod release_resume;
 #[path = "remote_rules.rs"]
 mod remote_rules;
 #[path = "remote_sheet.rs"]

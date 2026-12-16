@@ -244,6 +244,9 @@ pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<S
 }
 
 pub(crate) fn card(events: &[Event], s: &IssueState) -> String {
+    if let Some(h) = crate::cut::state::halt(events, &s.fleet, s.issue) {
+        return format!("[{}] · {}", h.choices().join("] ["), h.why);
+    }
     let nh = events.iter().rfind(|e| e.is("needs-human", &s.fleet, s.issue));
     let stuck = nh
         .filter(|e| e.str("code") == Some("STUCK"))

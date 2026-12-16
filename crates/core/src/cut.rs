@@ -610,6 +610,8 @@ fn bump_step(
                 "{e:#}; no tag created; fix it then run `drover release {fleet} resume`, or `drover release {fleet} abort`"
             );
             promote::emit_cut_failed(ctx, cfg, fleet, rel, FailStep::BumpPr, code, &reason)?;
+            let d = json!({"code": code, "reason": reason, "sha": staging_sha});
+            crate::thread::route::needs_human(ctx, cfg, r, fleet, rel.issue, d)?;
             Err(e)
         }
     }
@@ -946,23 +948,58 @@ fn resume(
     let Some(rel) = state::active(&events, fleet) else {
         return gate::refused("BAD_VALUE", format!("{fleet} has no active release to resume"));
     };
+    let lock = format!("release-{fleet}.lock");
+    let code = match crate::drive::take(ctx, r, &lock, cfg.limits.release_wait_secs, fleet) {
+        None => {
+            let at = phase_word(&rel.phase);
+            writeln!(
+                out,
+                "{fleet} release {} is already in flight at {at} (PR #{})",
+                rel.tag, rel.pr
+            )?;
+            0
+        }
+        Some(_held) => resume_at(ctx, cfg, r, out, (fleet, f), (&rel, &events), &opts)?,
+    };
+    if opts.wait {
+        return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
+    }
+    Ok(code)
+}
+
+fn resume_at(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, f): (&str, &Fleet),
+    (rel, events): (&Release, &[Event]),
+    opts: &ResumeOpts<'_>,
+) -> Result<i32> {
     let by = &actor_name();
+    let carded = || {
+        fold(events)
+            .get(&(fleet.to_string(), rel.issue))
+            .is_some_and(|s| s.state == "needs-human")
+    };
     match &rel.phase {
-        Phase::Failed {
+        Phase::BumpPr
+        | Phase::Failed {
             step: FailStep::BumpPr, ..
-        } if rel.pr == 0 => resume_bump_step(ctx, cfg, r, out, (fleet, f), (&rel, by), &opts),
+        } if rel.pr == 0 => resume_bump_step(ctx, cfg, r, out, (fleet, f), (rel, by), opts),
         Phase::Failed {
             step: FailStep::BumpPr,
             code,
             ..
-        } => resume_bump_pr(ctx, cfg, r, out, (fleet, f), (&rel, code, by), &opts),
+        } => resume_bump_pr(ctx, cfg, r, out, (fleet, f), (rel, code, by), opts),
+        Phase::BumpPr if carded() => resume_bump_pr(ctx, cfg, r, out, (fleet, f), (rel, "", by), opts),
         Phase::Promote
         | Phase::Failed {
             step: FailStep::Promote,
             ..
         } => {
             let force_reason = opts.force.then(|| opts.reason.unwrap_or_default());
-            resume_promote_step(ctx, cfg, r, out, fleet, (&rel, FailStep::Promote, by), force_reason)
+            resume_promote_step(ctx, cfg, r, out, fleet, (rel, FailStep::Promote, by), force_reason)
         }
         Phase::Tag
         | Phase::Failed {
@@ -971,17 +1008,14 @@ fn resume(
             if opts.force {
                 return refuse_force();
             }
-            resume_promote_step(ctx, cfg, r, out, fleet, (&rel, FailStep::Tag, by), None)
+            resume_promote_step(ctx, cfg, r, out, fleet, (rel, FailStep::Tag, by), None)
         }
         Phase::BumpPr => {
             writeln!(
                 out,
-                "{fleet} release {} is already in flight at bump-pr (PR #{})",
+                "{fleet} release {}: bump PR #{} is open and under way; nothing to resume",
                 rel.tag, rel.pr
             )?;
-            if opts.wait {
-                return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
-            }
             Ok(0)
         }
         Phase::Done { .. } | Phase::Aborted { .. } => {
@@ -1025,9 +1059,6 @@ fn resume_bump_step(
     let bumped = commit_and_push_bump(r, (&dir, scratch.path(), is_local), staging_sha.as_str(), &plan);
     emit_resumed(ctx, cfg, fleet, rel, (FailStep::BumpPr, staging_sha.as_str(), by))?;
     bump_step(ctx, cfg, r, out, (fleet, f, rel), staging_sha.as_str(), bumped)?;
-    if opts.wait {
-        return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
-    }
     Ok(0)
 }
 
@@ -1132,9 +1163,6 @@ fn resume_bump_pr(
     refresh_pr_body(ctx, r, f, rel, pr.at("body").as_str().unwrap_or_default(), &head_sha)?;
     hand_bump_to_review(ctx, cfg, r, out, fleet, (rel, &head_sha, by))?;
     writeln!(out, "resumed release {fleet} {} at bump-pr ({head_sha:.7})", rel.tag)?;
-    if opts.wait {
-        return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
-    }
     Ok(0)
 }
 

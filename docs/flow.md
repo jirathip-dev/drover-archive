@@ -117,7 +117,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `merged-outside` | merged | | | record-merge | drive | `act_minutes` |  |  | merged | bump PR merged outside drover: record it |
 | `pr-closed` | closed | | | raise-card | drive | `act_minutes` |  | owner | needs-human | bump PR closed outside drover: abort or restart release |
 | `reviewed-here` | none, open, pending, red, green, conflicting | written, PASS, refused, verify | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at bump: reconcile |
-| `no-pr` | none | none, FAIL | | raise-card | drive | `act_minutes` |  | owner | needs-human | bump PR missing: check release status |
+| `no-pr` | none | none, FAIL | | wait | drive | `gate_check_minutes` | raise-card | owner | needs-human | bump PR not open yet: the cut's bump step runs; a card once gate_check_minutes pass |
 | `conflicting` | conflicting | none, FAIL | | raise-card | drive | `act_minutes` |  | owner | needs-human | bump PR conflicts with integration: run drover release resume |
 | `ci-red` | red | none, FAIL | | ci-fail | drive | `act_minutes` |  |  | needs-human | bump PR CI red: retry flakes, then halt release without an impl lane |
 | `ci-not-started` | open | none, FAIL | | wait | ci | `ci_start_minutes` | spawn-check |  | review | bump PR has no checks yet: review once ci_start_minutes pass |
@@ -162,7 +162,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | id | ask | do | owner | timeout | then | esc | to | say |
 |---|---|---|---|---|---|---|---|---|
 | `card-open` | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | the card waits on the owner |
-| `decided` | answered | apply-decision | drive | `act_minutes` |  |  | queued, impl, fix, parked | apply the owner's decision |
+| `decided` | answered | apply-decision | drive | `act_minutes` |  |  | queued, impl, fix, parked, bump | apply the owner's decision |
 | `no-card` | none | raise-card | drive | `act_minutes` |  | orch |  | no card: raise one |
 
 ### `parked` (file `parked`) · reads nothing

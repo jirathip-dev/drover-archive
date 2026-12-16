@@ -35,12 +35,13 @@ say = "a verdict at bump: reconcile"
 [[row]]
 id = "no-pr"
 when = { pr = ["none"], verdict = ["none", "FAIL"], fast = "*" }
-do = "raise-card"
+do = "wait"
+then = ["raise-card"]
 owner = "drive"
-timeout = "act_minutes"
+timeout = "gate_check_minutes"
 escalate = "owner"
 to = ["needs-human"]
-say = "bump PR missing: check release status"
+say = "bump PR not open yet: the cut's bump step runs; a card once gate_check_minutes pass"
 
 [[row]]
 id = "conflicting"

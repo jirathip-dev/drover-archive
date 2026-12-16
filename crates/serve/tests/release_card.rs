@@ -10,9 +10,9 @@ use drover::shed::Shed;
 use drover_serve::Server;
 use serde_json::{json, Value};
 
-const ADDR: &str = "127.0.0.1:7777";
+pub(crate) const ADDR: &str = "127.0.0.1:7777";
 
-struct GitReal(OnShed);
+pub(crate) struct GitReal(pub(crate) OnShed);
 
 impl Runner for GitReal {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
@@ -33,19 +33,22 @@ impl Runner for GitReal {
 }
 
 fn card(s: &Server, c: &drover::Ctx, cookie: &str, n: u64) -> Value {
+    by_id(s, c, cookie, &format!("nhc-sendmeter-{n}"))
+}
+
+pub(crate) fn by_id(s: &Server, c: &drover::Ctx, cookie: &str, id: &str) -> Value {
     let res = String::from_utf8_lossy(&s.respond(
         &format!("GET /screens/cards HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
         c.now,
     ))
     .into_owned();
     let all: Value = serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap();
-    let id = format!("nhc-sendmeter-{n}");
     all.as_array()
         .unwrap()
         .iter()
         .find(|k| k["id"] == id)
         .cloned()
-        .expect("no needs-human card")
+        .unwrap_or_else(|| panic!("no card {id}: {all}"))
 }
 
 fn choice(k: &Value) -> &Value {
@@ -57,7 +60,7 @@ fn choice(k: &Value) -> &Value {
         .unwrap()
 }
 
-fn options(k: &Value) -> Vec<&str> {
+pub(crate) fn options(k: &Value) -> Vec<&str> {
     let opts = choice(k)["options"].as_array().unwrap();
     opts.iter().map(|o| o["value"].as_str().unwrap()).collect()
 }

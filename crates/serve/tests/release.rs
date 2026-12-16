@@ -728,14 +728,14 @@ fn permissions_enforce_release_by_owner_orchestrator_and_hooks() {
     assert!(drover::card::forbidden("drover release sendmeter resume --force --reason x").is_some());
 }
 
-fn mark_ci(c: &Ctx, head: &str, state: &str) {
+pub(crate) fn mark_ci(c: &Ctx, head: &str, state: &str) {
     let _ = drover::forge::checks::queue(c, "sendmeter", head).unwrap();
     let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
     let q = "UPDATE pipeline_runs SET state = ?1, started_at = 1, finished_at = 2 WHERE sha = ?2";
     assert!(db.execute(q, rusqlite::params![state, head]).unwrap() >= 1);
 }
 
-fn state_of(c: &Ctx, issue: u64) -> String {
+pub(crate) fn state_of(c: &Ctx, issue: u64) -> String {
     drover::events::fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), issue)]
         .state
         .clone()
@@ -1196,7 +1196,7 @@ fn minor_with_manifests_already_at_the_next_version_skips_the_bump_and_promotes_
     assert_eq!(v["pr"], 0);
 }
 
-fn refuse_release_branches(forge: &Path) {
+pub(crate) fn refuse_release_branches(forge: &Path) {
     let hook = forge.join("hooks/pre-receive");
     std::fs::write(
         &hook,
@@ -1245,7 +1245,7 @@ fn a_failed_git_step_names_gits_stdout() {
     assert!(err.contains("nothing to commit"), "{err}");
 }
 
-fn desk(c: &Ctx) -> FakeShed {
+pub(crate) fn desk(c: &Ctx) -> FakeShed {
     let sh = FakeShed::attached(c);
     let (code, out) = run(c, &Real, &["thread", "new", "sendmeter", "desk"]);
     assert_eq!(code, 0, "thread out={out}");

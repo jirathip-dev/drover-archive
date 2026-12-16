@@ -58,6 +58,7 @@ stateDiagram-v2
     needs_human --> impl : decided
     needs_human --> fix : decided
     needs_human --> parked : decided
+    needs_human --> bump : decided
     parked --> needs_human : parked
     merged --> [*]
     closed --> [*]

@@ -19,7 +19,7 @@ when = { ask = ["answered"] }
 do = "apply-decision"
 owner = "drive"
 timeout = "act_minutes"
-to = ["queued", "impl", "fix", "parked"]
+to = ["queued", "impl", "fix", "parked", "bump"]
 say = "apply the owner's decision"
 
 [[row]]

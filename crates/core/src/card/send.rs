@@ -149,7 +149,11 @@ fn needs_human_payload(ctx: &Ctx, events: &[Event], fleet: &str, n: u64) -> Opti
     if !fail.trim().is_empty() {
         lines.push(format!("fail:\n{}", tail_text(&fail, 40)));
     }
-    lines.push(format!("options: {}, merge anyway, park", st.card()));
+    let options = crate::cut::state::halt(events, fleet, n).map_or_else(
+        || format!("{}, merge anyway, park", st.card()),
+        |h| h.choices().join(", "),
+    );
+    lines.push(format!("options: {options}"));
     if !shot_names.is_empty() {
         lines.push(format!("screenshots: {}", shot_names.join(", ")));
     }
