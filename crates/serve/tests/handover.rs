@@ -637,6 +637,10 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
 }
 
 fn inherit(c: &drover::Ctx, l: &std::net::TcpListener) -> std::process::Child {
+    inherit_on(c, l, "/usr/bin:/bin")
+}
+
+fn inherit_on(c: &drover::Ctx, l: &std::net::TcpListener, path: &str) -> std::process::Child {
     let fd = std::os::fd::AsRawFd::as_raw_fd(l);
     let mut cmd = std::process::Command::new(serving_drover());
     cmd.args(["serve", "--addr", &l.local_addr().unwrap().to_string()])
@@ -644,7 +648,7 @@ fn inherit(c: &drover::Ctx, l: &std::net::TcpListener) -> std::process::Child {
         .env("FLEET_STATE", &c.state)
         .env("FLEET_WORKTREES", &c.worktrees)
         .env("DROVER_HOME", &c.home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", path)
         .env("DROVER_SERVE_FDS", fd.to_string())
         .env_remove("DROVER_LANE")
         .stderr(std::process::Stdio::piped());
@@ -838,5 +842,46 @@ fn check_counts_a_serve_without_addr_or_under_another_name_and_kills_one_that_ig
     assert!(!f.called("kill -KILL 9002"), "a serve gone after SIGTERM is not killed");
     for p in ["9001", "9005", "9006", "9007"] {
         assert!(!f.called(&format!("kill -TERM {p}")), "{p} is kept or no serve on 7777");
+    }
+}
+
+fn child_listens(seen: &std::path::Path, serve: &mut std::process::Child) -> String {
+    let log = lines(serve);
+    let addr = addr_of(&log);
+    let found = until(30, || seen.exists());
+    let (held, child) = (listening(&addr), std::fs::read_to_string(seen).unwrap_or_default());
+    serve.kill().ok();
+    serve.wait().ok();
+    std::fs::remove_file(seen).ok();
+    assert!(found, "serve ran no child: {}", log.lock().unwrap());
+    assert_eq!(held, [serve.id()], "the serve itself listens on {addr}");
+    child
+}
+
+#[test]
+fn a_child_serve_spawns_holds_none_of_its_listeners_bound_or_inherited() {
+    use std::os::unix::fs::PermissionsExt;
+    let c = ctx(
+        &tmpdir("ho-cloexec"),
+        &format!("{CONFIG}[limits]\nserve_host_secs = 1\n"),
+    );
+    let (bin, seen) = (c.home.join("ps-bin"), c.home.join("child-listens"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let ps = bin.join("ps");
+    let script = format!(
+        "#!/bin/sh\nlsof -nP -a -p $$ -iTCP -sTCP:LISTEN > '{0}.tmp'\necho \"child $$\" >> '{0}.tmp'\nmv '{0}.tmp' '{0}'\necho 1000\n",
+        seen.display()
+    );
+    std::fs::write(&ps, script).unwrap();
+    std::fs::set_permissions(&ps, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin:/usr/sbin", bin.display());
+    let bound = child_listens(&seen, &mut serve_on(&c, "127.0.0.1:0", &path));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut heir = inherit_on(&c, &l, &path);
+    drop(l);
+    let inherited = child_listens(&seen, &mut heir);
+    for child in [bound, inherited] {
+        assert!(child.starts_with("child "), "{child}");
+        assert!(!child.contains("LISTEN"), "the serve's child holds a listener: {child}");
     }
 }

@@ -76,8 +76,11 @@ fn setup(name: &str, harness: &str) -> (drover::Ctx, PathBuf) {
 }
 
 fn good() -> Fake {
-    Fake::default()
-        .reply("gh auth status", "")
+    good_after(Fake::default())
+}
+
+fn good_after(f: Fake) -> Fake {
+    f.reply("gh auth status", "")
         .reply("gh repo view o/demo", "{}")
         .reply("git -C ", "abc\n")
         .reply("which ", "/bin/x\n")
@@ -641,22 +644,75 @@ fn hygiene_is_on_by_default_and_drift_is_flagged() {
 #[test]
 fn a_serve_on_the_port_the_job_does_not_own_is_red() {
     let (c, _) = setup("doc-job-pid", "claude");
-    let job = |pid: &str| {
-        good()
-            .once("lsof -nP -t -iTCP:7777", 0, "44987\n")
-            .once("launchctl print gui/", 0, &format!("state = running\n\tpid = {pid}\n"))
-            .once(
-                "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.serve.service",
-                0,
-                &format!("ActiveState=active\nMainPID={pid}\nResult=success\n"),
-            )
-    };
-    let (code, out) = run(&c, &job("123"), &["doctor"]);
-    assert_eq!(code, 1, "{out}");
-    let l = line(&out, "serve job");
-    assert!(l.starts_with('✗') && l.contains("44987") && l.contains("123"), "{l}");
-    let (code, out) = run(&c, &job("44987"), &["doctor"]);
-    assert_eq!(code, 0, "{out}");
+    for (lsof, ps, stranger) in [
+        ("44987\n", "44987 77 77\n123 1 123\n", "pid 44987 (parent 77) listens"),
+        (
+            "123\n44987\n",
+            "123 1 123\n44987 77 77\n",
+            "pid 44987 (parent 77) listens",
+        ),
+        ("123\n44987\n", "123 1 123\n", "pid 44987 (parent ?) listens"),
+    ] {
+        let (code, out) = run(&c, &serving_job(lsof, ps), &["doctor"]);
+        assert_eq!(code, 1, "{out}");
+        let l = line(&out, "serve job");
+        assert!(
+            l.starts_with('✗') && l.contains(stranger) && l.contains("runs pid 123 → "),
+            "{l}"
+        );
+    }
+    for (lsof, ps) in [
+        ("123\n", "123 1 123\n"),
+        ("123\n44987\n", "123 1 123\n44987 123 44987\n"),
+    ] {
+        let (code, out) = run(&c, &serving_job(lsof, ps), &["doctor"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(line(&out, "serve job").starts_with('✓'), "{out}");
+    }
+}
+
+fn serving_job(lsof: &str, ps: &str) -> Fake {
+    let job = Fake::default()
+        .reply("lsof -nP -t -iTCP:7777", lsof)
+        .reply("ps -o pid=,ppid=,pgid= -p ", ps)
+        .reply("launchctl print gui/", "state = running\n\tpid = 123\n")
+        .reply(
+            "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.serve.service",
+            "ActiveState=active\nMainPID=123\nResult=success\n",
+        );
+    good_after(job)
+}
+
+#[test]
+fn doctor_run_during_a_config_apply_through_serve_counts_the_job_s_handover_bridge_as_the_job() {
+    let (c, _) = setup("doc-apply-bridge", "claude");
+    assert_eq!(run(&c, &good(), &["thread", "new", "demo", "Cfg"]).1, "t1\n");
+    let file = c.config.with_file_name("proposed.toml");
+    let old = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&file, format!("{old}\n[limits]\nstall_minutes = 31\n")).unwrap();
+    let base = config_sha(&c);
+    let proposed = run(
+        &c,
+        &good(),
+        &["config", "propose", "t1", file.to_str().unwrap(), "--base", &base],
+    );
+    assert_eq!(proposed, (0, "c1\n".into()));
+    let r = serving_job("123\n456\n", "123 1 123\n456 1 123\n");
+    let s = drover_serve::Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", c.now);
+    let tap = serde_json::json!({"screen": "thread-t1", "block": "config-c1", "action": "config-card",
+        "values": {"id": "c1", "act": "apply"}})
+    .to_string();
+    let req = format!(
+        "POST /action HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{cookie}Content-Length: {}\r\n\r\n{tap}",
+        tap.len()
+    );
+    let res = String::from_utf8_lossy(&s.respond(&req, c.now)).into_owned();
+    assert!(
+        res.contains("config c1 applied by owner, backup kept, doctor ✓"),
+        "{res}"
+    );
+    let (_, out) = run(&c, &r, &["doctor"]);
     assert!(line(&out, "serve job").starts_with('✓'), "{out}");
 }
 

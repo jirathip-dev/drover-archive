@@ -174,6 +174,35 @@ pub fn listeners(r: &dyn Runner, addr: &str) -> Vec<u32> {
     out.lines().filter_map(|l| l.trim().parse().ok()).collect()
 }
 
+/// The pids of `held` the job `job` did not start, each with its parent pid: the job, its child and its process group (a handover's bridge) are the job's.
+pub fn strangers(r: &dyn Runner, held: &[u32], job: Option<u32>) -> Vec<(u32, Option<u32>)> {
+    let pids: Vec<String> = held.iter().chain(&job).map(u32::to_string).collect();
+    let out = ok(r, "ps", &["-o", "pid=,ppid=,pgid=", "-p", &pids.join(",")]).unwrap_or_default();
+    let procs: std::collections::BTreeMap<u32, (u32, u32)> = out
+        .lines()
+        .filter_map(|l| {
+            match l
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Vec<Result<u32, _>>>()
+                .as_slice()
+            {
+                [Ok(me), Ok(up), Ok(grp)] => Some((*me, (*up, *grp))),
+                _ => None,
+            }
+        })
+        .collect();
+    let group = job.and_then(|j| procs.get(&j)).map(|p| p.1);
+    let theirs = |p: &u32| {
+        Some(*p) == job
+            || procs
+                .get(p)
+                .is_some_and(|(up, grp)| Some(*up) == job || Some(*grp) == group)
+    };
+    let parent = |p: &u32| procs.get(p).map(|q| q.0);
+    held.iter().filter(|p| !theirs(p)).map(|p| (*p, parent(p))).collect()
+}
+
 /// The own interval jobs launchd refuses (`spawn failed`, `OS_REASON_CODESIGNING`).
 pub fn refused_jobs(ctx: &Ctx, r: &dyn Runner) -> Vec<&'static str> {
     let refused =

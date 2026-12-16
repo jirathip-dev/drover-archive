@@ -520,8 +520,18 @@ fn serve_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>, a
     if let (Ok(job), false) = (job, held.is_empty()) {
         let runs = job.map_or("nothing".into(), |p| format!("pid {p}"));
         let fix = crate::timer::restart_cmd(ctx, label);
-        let line = format!("serve job — pid {held:?} listens on {at}, {label} runs {runs} → {fix}");
-        row(rows, held.iter().all(|p| Some(*p) == job), '✗', &line);
+        let strangers = crate::timer::strangers(r, &held, job);
+        let who: Vec<String> = strangers
+            .iter()
+            .map(|(p, up)| format!("{p} (parent {})", up.map_or("?".into(), |u| u.to_string())))
+            .collect();
+        let who = if who.is_empty() {
+            format!("pid {held:?}")
+        } else {
+            format!("pid {}", who.join(", "))
+        };
+        let line = format!("serve job — {who} listens on {at}, {label} runs {runs} → {fix}");
+        row(rows, strangers.is_empty(), '✗', &line);
     }
 }
 

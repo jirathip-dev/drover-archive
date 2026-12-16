@@ -22,7 +22,8 @@ bridge runs the installed binary), then exits 0; nothing answers, it fails.
 #1244: a serve the launchd (or systemd) job started never exits 0 on a held port: it stops the serve on the port and
 listens itself, so the job's own pid is the one listener. `self-update` restarts serve only through the job
 (`launchctl kickstart -k`, `systemctl --user restart`), and `drover doctor`'s `serve job` row is ✗ while the port's
-listener is not the job's pid.
+listener is not the job's pid. #3063: a listener the job started (its child, or one in its process group: a
+handover's bridge) is the job's; any other is ✗ with its parent pid.
 #1930: one serve at a time. A handover starts one bridge on the listeners; while it is under way, every other
 `handover` ask is answered `a handover is under way` and starts nothing (a bridge itself refuses them until its
 successor arrives). The bridge's `ready` makes the old serve drain and exec in place; that copy's `ready` makes the
