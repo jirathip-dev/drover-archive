@@ -1,6 +1,10 @@
 packs = ["core", "rust", "ts"]
 integration = "staging"
 
+[budgets]
+"rust/clippy" = 600
+"rust/complexity" = 600
+
 [cache]
 
 [scope]

@@ -208,6 +208,13 @@ fn static_gates(
             named.join(", ")
         ));
     }
+    if failures.is_empty() && !infra.is_empty() {
+        let d = json!({"sha": head, "why": infra.join("\n")});
+        append(
+            &ctx.state,
+            &Event::new(ctx.now, fleet, Some(n), "done-retry", d).passive(),
+        )?;
+    }
     static_gates_verdict(failures, infra)
 }
 
@@ -433,7 +440,8 @@ pub(crate) fn ungated(
     let stall = cfg.limits.stall_minutes * 60;
     let live: Vec<_> = agents.iter().filter(|a| a.name == lane).collect();
     let progressed = || crate::spawn::progressed(ctx, stall, ev, &live, (fleet, n, lane)).is_some();
-    if refused.len() >= 3 || quiet.is_some_and(|q| ctx.now >= q + stall) && !progressed() {
+    let only_retries = refused.is_empty() && ev.iter().rfind(at("done-retry")).is_some();
+    if refused.len() >= 3 || !only_retries && quiet.is_some_and(|q| ctx.now >= q + stall) && !progressed() {
         writeln!(out, "{fleet} #{n} needs-human: {why}")?;
         let d = json!({"code": "DONE_REFUSED", "reason": why, "agent": lane, "sha": head});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "needs-human", d))?;

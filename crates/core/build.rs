@@ -70,8 +70,15 @@ fn main() {
     collect(&out, "flow", "flow_files.rs", "FILES");
     collect(&out, "roles/jobs", "jobs_files.rs", "BUILTIN");
     println!("cargo:rustc-env=DROVER_SHA={}", git(&["rev-parse", "HEAD"]));
-    let dir = git(&["rev-parse", "--git-dir"]);
-    if !dir.is_empty() {
-        println!("cargo:rerun-if-changed={dir}/logs/HEAD");
+    let head = git(&["rev-parse", "--git-path", "HEAD"]);
+    if !head.is_empty() {
+        println!("cargo:rerun-if-changed={head}");
+    }
+    let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+    let loose = git(&["rev-parse", "--git-path", &branch]);
+    let packed = git(&["rev-parse", "--git-path", "packed-refs"]);
+    let tip = if Path::new(&loose).is_file() { loose } else { packed };
+    if !branch.is_empty() && Path::new(&tip).is_file() {
+        println!("cargo:rerun-if-changed={tip}");
     }
 }

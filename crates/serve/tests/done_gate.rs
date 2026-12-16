@@ -1380,3 +1380,70 @@ fn three_slotted_gate_timeouts_at_one_head_file_no_owner_card() {
         "no owner card from slotted-gate timeouts"
     );
 }
+
+fn repo_budget(gate: &str) -> u64 {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.gatekeeper/config.toml");
+    let cfg: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let budget = cfg
+        .get("budgets")
+        .and_then(|b| b.get(gate))
+        .and_then(toml::Value::as_integer);
+    u64::try_from(budget.unwrap_or(180)).unwrap()
+}
+
+#[test]
+fn this_repos_gatekeeper_budget_gives_slotted_clippy_more_than_180s_in_done() {
+    let budget = repo_budget("rust/clippy");
+    let at = repo("done-slotted-repo-budget");
+    let (c, _sh) = lane(&at);
+    let list = at.dir.join("list.json");
+    let mut listed: Value = serde_json::from_str(&sample_gatekeeper_list()).unwrap();
+    for g in listed["jobs"][0]["gates"].as_array_mut().unwrap() {
+        if g["gate"]["id"] == "rust/clippy" {
+            g["gate"]["budget"] = json!(budget);
+        }
+    }
+    std::fs::write(&list, listed.to_string()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"list\" ]; then cat '{}'; exit 0; fi\nexit 0\n",
+        list.display()
+    );
+    install_gatekeeper(&at.wt, &script);
+    let r = fake(&at.head);
+    let s = slotted(&c, &r);
+    let (code, out) = run(&c, &s, &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    let seen = s.seen.lock().unwrap();
+    let clippy = seen.iter().find(|(id, ..)| id == "rust/clippy").expect("clippy ran");
+    assert_eq!(clippy.1, std::time::Duration::from_secs(budget), "{seen:?}");
+    assert!(
+        clippy.1 > std::time::Duration::from_secs(180),
+        "this repo's .gatekeeper [budgets] must give rust/clippy over 180s: {seen:?}"
+    );
+}
+
+#[test]
+fn a_quiet_lane_refused_only_for_slotted_gate_timeouts_gets_no_card() {
+    let at = repo("done-slotted-timeout-quiet");
+    let (c, sh) = lane(&at);
+    sh.lane("sendmeter-impl-12", "idle", &at.wt.to_string_lossy());
+    slow_clippy(&at, 124);
+    let r = fake(&at.head);
+    for _ in 0..3 {
+        let (code, out) = run(&c, &GitSh::new(&r), &["turn", "done"]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("rust/clippy timed out after 600s"), "{out}");
+    }
+    for secs in [200, 200 + 1800, 7200] {
+        let later = drover::Ctx {
+            now: c.now + secs,
+            ..c.clone()
+        };
+        passes(&later, &GitSh::new(&r));
+    }
+    assert_eq!(kinds(&c, "done-nudged").len(), 1, "the lane is told once");
+    assert!(
+        kinds(&c, "needs-human").is_empty(),
+        "a quiet lane refused only for slotted-gate timeouts gets no card"
+    );
+}
