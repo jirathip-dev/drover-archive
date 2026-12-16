@@ -151,9 +151,19 @@ fn child(case: &str, dir: &Path) {
         assert_eq!(code, 0, "{out}");
     }
     let cpu = cpu_ms() - t0;
-    let rss = drover_sys::rusage().unwrap()[4];
-    let kb = if cfg!(target_os = "macos") { rss / 1024 } else { rss };
-    eprintln!("#perf-gate {cpu:.1} {kb}");
+    eprintln!("#perf-gate {cpu:.1} {}", peak_kb());
+}
+
+#[cfg(target_os = "linux")]
+fn peak_kb() -> i64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let hwm = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
+    hwm.trim().trim_end_matches("kB").trim().parse().unwrap()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peak_kb() -> i64 {
+    drover_sys::rusage().unwrap()[4] / 1024
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -367,4 +377,26 @@ fn a_slower_runner_scales_the_cpu_budgets_not_the_rss_ones() {
         over(&runs, &scaled(3.0), 10.0),
         ["idle pass peak RSS 30 >= budget 30 MB"]
     );
+}
+
+#[test]
+fn a_case_measures_its_own_peak_rss_not_the_parents() {
+    let ballast = vec![1u8; 256 << 20];
+    let dir = tmpdir("perf-gate-own-rss");
+    let (_, mb) = spawn(&std::env::current_exe().unwrap(), "none", &dir);
+    assert!(mb < 128.0, "a case with the parent at 256 MB reads {mb} MB");
+    std::hint::black_box(ballast);
+}
+
+#[test]
+fn an_idle_pass_that_grows_beyond_noise_over_the_base_fails_under_its_budget() {
+    let mut runs = Runs::new();
+    for k in &CASES {
+        runs.insert((k.name, "base"), (vec![1.0; 5], vec![10.0; 5]));
+        runs.insert((k.name, "head"), (vec![1.0; 5], vec![10.0; 5]));
+    }
+    runs.insert(("idle pass", "head"), (vec![1.0; 5], vec![11.0; 5]));
+    assert_eq!(over(&runs, &CASES, 10.0), Vec::<String>::new());
+    runs.insert(("idle pass", "head"), (vec![1.0; 5], vec![14.0; 5]));
+    assert_eq!(over(&runs, &CASES, 10.0), ["idle pass peak RSS 14 > 11 MB"]);
 }
