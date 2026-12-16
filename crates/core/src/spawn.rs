@@ -1041,10 +1041,11 @@ fn integration_view(
     if let Some(v) = (p.role == "verify").then(|| at_int(".drover/verify.md")).flatten() {
         crate::hosts::write(&p.worktree.join(".verify.md"), &v)?;
     }
-    let agents = repo::agents(&p.worktree, at_int(repo::INSTRUCTIONS), lane, &changed) + &tools;
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
+        let agents = repo::agents(&p.worktree, own(repo::INSTRUCTIONS), lane, &changed) + &tools;
         return Ok((RepoDocs(own(".drover/rules.md"), None, agents), None));
     }
+    let agents = repo::agents(&p.worktree, at_int(repo::INSTRUCTIONS), lane, &changed) + &tools;
     let changed = changed_note(r, &wt, int);
     let sec = security_note(r, f, p, &wt, int);
     let note = match (changed, sec) {

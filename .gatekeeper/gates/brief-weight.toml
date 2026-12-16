@@ -1,0 +1,7 @@
+about = "`drover skill weight` (#3017): each lane role's brief (role prompt, usage doc, .drover/rules.md, AGENTS.md, repo instructions and the skills index) within 110% of its .drover/brief-baseline.toml tokens; nightly"
+fix = "trim the prose that grew (delete what a tool already enforces), or after a trim lower the baseline with `drover skill weight --write-baseline`"
+budget_secs = 300
+when = "nightly"
+setup = ["rust"]
+paths = ["roles/**", "crates/core/src/cli.rs", ".drover/rules.md", ".drover/brief-baseline.toml", ".agents/**", "AGENTS.md", "crates/core/src/skills.rs", "crates/core/src/curator.rs"]
+run = "cargo run --locked -q -p drover -- skill weight"

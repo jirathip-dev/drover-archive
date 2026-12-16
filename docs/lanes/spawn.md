@@ -158,6 +158,12 @@ over 150 lines, bad `roles:`/`paths:`, or `.agents/instructions.md` over 40 line
 over the cap is listed in `.drover/skill-baseline.toml` (`<skill> = <lines>`): it may not grow past its entry, and the
 entry is dropped once the file is within 150 lines (a stale entry fails too).
 
+`drover skill weight` (#3017, the nightly `local/brief-weight` gate) reports, per lane role, the tokens (bytes
+/ 4) of the brief it sees: its role prompt, the usage doc, `.drover/rules.md`, `AGENTS.md`, and the repo instructions
+with its skills index (skill bodies, read on demand, are not counted). It exits 1 when a role has no entry in
+`.drover/brief-baseline.toml` (`<role> = <tokens>`) or is over 110% of it; a smaller brief is reported, and
+`--write-baseline` lowers the entries to today's sizes.
+
 ## An existing PR (#2220)
 
 An issue carries on an open PR it did not open itself. At its first impl start, drover lists the open PRs from the

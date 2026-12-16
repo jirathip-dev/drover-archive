@@ -37,6 +37,14 @@ pub enum Cmd {
         #[arg(long)]
         body_file: PathBuf,
     },
+    #[command(
+        hide = true,
+        about = "CI (#3017): each lane role's brief weight in tokens at the repo root; exit 1 over 110% of .drover/brief-baseline.toml"
+    )]
+    Weight {
+        #[arg(long, help = "Write today's brief weights to the baseline instead")]
+        write_baseline: bool,
+    },
 }
 
 /// What a proposal adds.
@@ -61,6 +69,7 @@ pub fn cli(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, cmd: Cmd) -> Result<i
     match cmd {
         Cmd::Orchestrator(c) => write!(out, "{}", c.run(ctx, cfg.ok().as_ref())?)?,
         Cmd::Due { fleet, root } => return due(ctx, &cfg?, r, out, &fleet, &root),
+        Cmd::Weight { write_baseline } => return crate::skills::weight(Path::new("."), write_baseline, out),
         Cmd::Propose {
             fleet,
             kind,

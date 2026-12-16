@@ -14,8 +14,16 @@ fn skill(root: &Path, name: &str, front: &str, body_lines: usize) {
 }
 
 fn check(root: &Path) -> (i32, String) {
+    drover(root, &["skill-check"])
+}
+
+fn weight(root: &Path, args: &[&str]) -> (i32, String) {
+    drover(root, &[&["skill", "weight"], args].concat())
+}
+
+fn drover(root: &Path, args: &[&str]) -> (i32, String) {
     let o = std::process::Command::new(crate::common::drover_bin())
-        .arg("skill-check")
+        .args(args)
         .env("HOME", root.join("home"))
         .env("FLEET_CONFIG", root.join("none.toml"))
         .current_dir(root)
@@ -109,4 +117,37 @@ fn repo_instructions_over_40_lines_fail() {
         code == 1 && out.contains(".agents/instructions.md: 41 lines, over 40"),
         "{out}"
     );
+}
+
+#[test]
+fn brief_weight_fails_a_role_without_a_baseline_or_over_110_percent_of_it() {
+    let d = tmpdir("skill-check-brief");
+    std::fs::create_dir_all(d.join(".drover")).unwrap();
+    let (code, out) = weight(&d, &[]);
+    assert!(
+        code == 1 && out.contains("impl: ") && out.contains("FAIL: no baseline"),
+        "{out}"
+    );
+    assert_eq!(weight(&d, &["--write-baseline"]).0, 0);
+    let base = std::fs::read_to_string(d.join(".drover/brief-baseline.toml")).unwrap();
+    let impl_ = base.lines().find_map(|l| l.strip_prefix("impl = ")).unwrap();
+    let (code, out) = weight(&d, &[]);
+    assert!(code == 0 && out.contains(&format!("impl: {impl_} tokens")), "{out}");
+    std::fs::write(d.join(".drover/rules.md"), "x".repeat(400)).unwrap();
+    let (code, out) = weight(&d, &[]);
+    assert!(code == 0 && out.contains("rules 100 +"), "{out}");
+    std::fs::write(d.join("AGENTS.md"), "x".repeat(12_000)).unwrap();
+    let (code, out) = weight(&d, &[]);
+    assert!(
+        code == 1 && out.contains(&format!("FAIL: over 110% of its baseline {impl_}")),
+        "{out}"
+    );
+    std::fs::write(
+        d.join(".drover/brief-baseline.toml"),
+        base.replace(&format!("impl = {impl_}"), "impl = 99999"),
+    )
+    .unwrap();
+    std::fs::remove_file(d.join("AGENTS.md")).unwrap();
+    let (code, out) = weight(&d, &[]);
+    assert!(code == 0 && out.contains("(baseline 99999: lower it"), "{out}");
 }

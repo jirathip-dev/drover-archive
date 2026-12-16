@@ -52,7 +52,7 @@ pub(crate) fn clear_locks(
 
 pub(crate) const INSTRUCTIONS: &str = ".agents/instructions.md";
 
-pub(super) fn agents(
+pub(crate) fn agents(
     wt: &Path,
     instructions: Option<String>,
     lane: (&str, &str),
