@@ -49,7 +49,7 @@ fn lease(r: &rusqlite::Row) -> rusqlite::Result<Lease> {
 
 /// Take `key` for `secs` from `now`, as this process: an atomic insert-if-free. Free: no lease, an expired one, or one `dead` says has lost its holder. `None` while another holds it.
 pub fn take(state: &Path, key: &str, now: u64, secs: u64, data: &str, dead: &dyn Fn(&Lease) -> bool) -> Option<Lease> {
-    crate::sim::point(&crate::sim::Point::Lease(key));
+    super::sim_point(&crate::sim::Point::Lease(key)).ok()?;
     let l = Lease {
         key: key.into(),
         pid: crate::sim::pid(),
@@ -91,7 +91,7 @@ pub fn renew(state: &Path, old: &Lease, new: &Lease) -> bool {
 
 /// Drop `key`, whoever holds it (`Some(l)`: only while `l` does); true if a lease went.
 pub fn release(state: &Path, key: &str, l: Option<&Lease>) -> bool {
-    crate::sim::point(&crate::sim::Point::Lease(key));
+    crate::sim::point(&crate::sim::Point::Lease(key)).ok();
     let n = with(state, false, 0, |c| {
         Ok(match l {
             None => c.execute("DELETE FROM leases WHERE key = ?1", [key])?,

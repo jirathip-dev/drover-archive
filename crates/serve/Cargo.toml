@@ -19,6 +19,7 @@ drover-sys.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+drover-core = { workspace = true, features = ["sim"] }
 drover.workspace = true
 drover-chat.workspace = true
 drover-laws.workspace = true

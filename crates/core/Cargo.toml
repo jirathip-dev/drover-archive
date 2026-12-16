@@ -36,3 +36,4 @@ ts-rs = { workspace = true, optional = true }
 
 [features]
 ts = ["dep:ts-rs"]
+sim = []

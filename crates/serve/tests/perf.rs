@@ -859,7 +859,11 @@ fn walked(c: &drover::Ctx, r: &Fake, args: &[&str]) -> (usize, u128, String) {
     drover::sim::set(Some(drover::sim::Hooks {
         now: Box::new(move || now),
         pid: std::process::id(),
-        point: Box::new(move |p| k.set(k.get() + usize::from(matches!(p, drover::sim::Point::Walk(_))))),
+        point: Box::new(move |p| {
+            k.set(k.get() + usize::from(matches!(p, drover::sim::Point::Walk(_))));
+            Ok(())
+        }),
+        sleep: None,
     }));
     let t = Instant::now();
     let (code, out) = run(c, r, args);

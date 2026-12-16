@@ -1041,7 +1041,8 @@ fn ran_on_now(w: &World, r: &Host, head: &str) -> (i32, String) {
     drover::sim::set(Some(drover::sim::Hooks {
         now: Box::new(|| NOW.get()),
         pid: std::process::id(),
-        point: Box::new(|_| {}),
+        point: Box::new(|_| Ok(())),
+        sleep: None,
     }));
     let got = ran(w, r, head);
     drover::sim::set(None);
@@ -1248,7 +1249,8 @@ fn a_gate_that_waits_in_line_while_drive_passes_then_passes_ends_the_check_succe
     drover::sim::set(Some(drover::sim::Hooks {
         now: Box::new(|| NOW.get()),
         pid: std::process::id(),
-        point: Box::new(|_| {}),
+        point: Box::new(|_| Ok(())),
+        sleep: None,
     }));
     let (code, out) = run(&run_at, &r, &["forge", "check", "sendmeter", &head]);
     drover::sim::set(None);

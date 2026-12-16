@@ -1,0 +1,4 @@
+plan = "seed=16"
+found = "#854: the fast step no longer logs a merge in flight as external"
+issue = 854
+state = "active"

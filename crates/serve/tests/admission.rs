@@ -57,7 +57,8 @@ fn beta_pass(c: &drover::Ctx, later: u64) -> Beta {
         drover::sim::set(Some(drover::sim::Hooks {
             now: Box::new(move || drover::clock::wall() + later),
             pid,
-            point: Box::new(|_| {}),
+            point: Box::new(|_| Ok(())),
+            sleep: None,
         }));
         let (code, out) = run_only(&c, &r, &["drive", "beta"]);
         tx.send((code, out, r)).ok();

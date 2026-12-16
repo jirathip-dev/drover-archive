@@ -18,6 +18,40 @@ pub const PASSES: usize = 3;
 /// I9: spawns of one lane name allowed within a sim hour without a new head, verdict, owner event or injected death.
 pub const CHURN: usize = 3;
 
+/// One of the spec's flow laws and the checks that enforce it.
+pub struct Law {
+    pub id: &'static str,
+    pub says: &'static str,
+    pub checks: &'static [&'static str],
+}
+
+pub const LAWS: &[Law] = &[
+    Law {
+        id: "L1",
+        says: "no double spawn",
+        checks: &["I1", "I9"],
+    },
+    Law {
+        id: "L2",
+        says: "no merge without a PASS at the exact head",
+        checks: &["I4", "A1"],
+    },
+    Law {
+        id: "L3",
+        says: "every stuck lane gets a card or a respawn; a waiting lane is held, then carded at wait_max_hours",
+        checks: &["I11", "I6"],
+    },
+];
+
+/// The law a failure line's check enforces, if any.
+pub fn law_of(failure: &str) -> Option<&'static Law> {
+    let code = failure.split_whitespace().next()?;
+    LAWS.iter().find(|l| l.checks.contains(&code))
+}
+
+/// I11's ladder span past a lane's quiet point: the nudge, `stall_minutes` more, then `PASSES` drive passes.
+pub const SPAN: u64 = 2 * crate::scenario::STALL + 3 * 300;
+
 fn agent(e: &Event) -> Option<&str> {
     e.str("agent")
 }
@@ -202,6 +236,113 @@ pub fn after_step(w: &mut World) {
     if fresh {
         liveness(w);
     }
+    if w.failure.is_none() && w.now != w.stuck_at {
+        w.stuck_at = w.now;
+        if let Some(why) = stuck(w) {
+            w.fail(why);
+        }
+    }
+}
+
+fn stuck(w: &World) -> Option<String> {
+    let t0 = crate::scenario::T0;
+    let evs: Vec<&Event> = w.wrote.iter().map(|x| &x.ev).collect();
+    for (i, te) in evs.iter().enumerate() {
+        if te.kind != "turn-end" || te.str("state") != Some("waiting") {
+            continue;
+        }
+        let Some(a) = (evs[..i].iter().rev())
+            .find(|e| e.kind == "spawn" && e.issue == te.issue && e.str("role") == te.str("role"))
+            .and_then(|e| agent(e))
+        else {
+            continue;
+        };
+        let next = evs[i + 1..].iter().find(|e| {
+            agent(e) == Some(a) && matches!(e.kind.as_str(), "wait-cleared" | "supersede" | "respawn" | "spawn")
+        });
+        if let Some(r) = next.filter(|e| e.kind != "wait-cleared" && e.ts < te.ts + crate::scenario::WAIT_MAX) {
+            return Some(format!(
+                "I11 wait-respawned: {a} waiting on {}, respawned at t+{}",
+                te.str("on").unwrap_or_default(),
+                r.ts - t0
+            ));
+        }
+    }
+    let mut lanes: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, e) in evs.iter().enumerate() {
+        if e.kind == "spawn" {
+            if let Some(a) = agent(e) {
+                lanes.insert(a, i);
+            }
+        }
+    }
+    for (a, from) in lanes {
+        let n = evs[from].issue;
+        let later = &evs[from + 1..];
+        let ended = |e: &&&Event| {
+            e.issue == n
+                && (matches!(e.kind.as_str(), "merged" | "closed" | "parked" | "lane-closed")
+                    || e.kind == "spawn" && agent(e) != Some(a))
+        };
+        if later.iter().any(|e| ended(&e)) {
+            continue;
+        }
+        let role = evs[from].str("role");
+        let mine = |e: &Event| agent(e) == Some(a) || e.kind == "turn-end" && e.issue == n && e.str("role") == role;
+        let card = |e: &Event, at: u64| {
+            e.ts >= at && e.issue == n && matches!(e.kind.as_str(), "needs-human" | "needs-decision")
+        };
+        let respawn = |e: &Event, at: u64| e.ts >= at && mine(e) && matches!(e.kind.as_str(), "supersede" | "respawn");
+        let turn = later.iter().rposition(|e| e.kind == "turn-end" && mine(e));
+        let waiting = turn.filter(|&t| later[t].str("state") == Some("waiting"));
+        if let Some(t) = waiting {
+            let te = later[t];
+            let on = te.str("on").unwrap_or_default();
+            let after = &later[t + 1..];
+            let cleared: Vec<&&Event> = after.iter().filter(|e| e.kind == "wait-cleared" && mine(e)).collect();
+            if cleared.len() > 1 {
+                return Some(format!(
+                    "I11 wait-reprompted: {a} prompted {} times after {on} cleared",
+                    cleared.len()
+                ));
+            }
+            if cleared.is_empty() {
+                let target = on.strip_prefix('#').and_then(|n| n.parse::<u64>().ok());
+                let clear = target.and_then(|n| w.model.closed_at.get(&n).copied());
+                if let Some(c) = clear.filter(|c| w.now > c + SPAN) {
+                    return Some(format!(
+                        "I11 wait-uncleared: {a} waiting on {on}, closed at t+{}, no wait-cleared by t+{}",
+                        c - t0,
+                        w.now - t0
+                    ));
+                }
+                let due = te.ts + crate::scenario::WAIT_MAX + SPAN;
+                if clear.is_none() && w.now > due && !after.iter().any(|e| card(e, te.ts)) {
+                    return Some(format!(
+                        "I11 wait-uncarded: {a} waiting on {on} since t+{}, no card by t+{}",
+                        te.ts - t0,
+                        due - t0
+                    ));
+                }
+                continue;
+            }
+        }
+        let progress = |e: &&&Event| {
+            let e: &Event = e;
+            (mine(e) && matches!(e.kind.as_str(), "spawn" | "turn-end" | "wait-cleared"))
+                || (e.issue == n && matches!(e.kind.as_str(), "pushed" | "verdict"))
+        };
+        let quiet = later.iter().rev().find(progress).map_or(evs[from].ts, |e| e.ts);
+        let due = quiet + SPAN;
+        if w.now > due && !later.iter().any(|e| card(e, quiet) || respawn(e, quiet)) {
+            return Some(format!(
+                "I11 stuck: {a} quiet since t+{}, no card or respawn by t+{}",
+                quiet - t0,
+                due - t0
+            ));
+        }
+    }
+    None
 }
 
 fn liveness(w: &mut World) {

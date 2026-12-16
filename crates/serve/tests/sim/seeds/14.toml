@@ -1,0 +1,4 @@
+plan = "seed=14"
+found = "I7 clock: kick#192 wrote kick #102 ts=t+3963 at true t+4056 (lag 93 s > 60 s): a process stamps its start time on events written after a slow shed or forge call (fault windows, #3014)"
+issue = 3014
+state = "parked"

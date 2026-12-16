@@ -27,7 +27,9 @@ fn clock(at_ms: u64) {
             if matches!(p, Point::Append(e) if e.is("verdict", "sendmeter", 3)) {
                 VERDICT.lock().unwrap().get_or_insert(SPENT.get());
             }
+            Ok(())
         }),
+        sleep: None,
     }));
 }
 
@@ -318,7 +320,9 @@ fn a_finished_review_is_recorded_at_once_while_a_spawn_holds_its_start_and_the_f
                 if matches!(p, Point::Append(e) if e.is("verdict", "sendmeter", 3)) {
                     AT.lock().unwrap().get_or_insert(SPENT.get());
                 }
+                Ok(())
             }),
+            sleep: None,
         }));
     };
     clock(0);

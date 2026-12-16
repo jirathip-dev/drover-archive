@@ -96,6 +96,10 @@ impl Drop for Scratch {
 
 static OPEN: std::sync::Mutex<Vec<(PathBuf, u64, Connection)>> = std::sync::Mutex::new(Vec::new());
 
+fn sim_point(p: &crate::sim::Point) -> rusqlite::Result<()> {
+    crate::sim::point(p).map_err(crate::sim::Injected::error)
+}
+
 fn pool() -> std::sync::MutexGuard<'static, Vec<(PathBuf, u64, Connection)>> {
     OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

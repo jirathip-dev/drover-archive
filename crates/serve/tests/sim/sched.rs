@@ -85,6 +85,10 @@ pub struct World {
     pub checked: (usize, usize),
     /// `wrote` up to here passed A1.
     pub always: usize,
+    /// The `(flow state, condition)` pairs drive passes left the run in (`hunt::FLOW`).
+    pub flow: std::collections::BTreeSet<(String, String)>,
+    /// The sim time I11 last ran at.
+    pub stuck_at: u64,
 }
 
 pub struct Sim {
@@ -126,6 +130,8 @@ impl Sim {
                 spawned: std::collections::BTreeSet::default(),
                 checked: (usize::MAX, 0),
                 always: 0,
+                stuck_at: 0,
+                flow: std::collections::BTreeSet::new(),
             }),
             cv: Condvar::new(),
             threads: Mutex::new(vec![]),
@@ -176,11 +182,12 @@ impl Sim {
             drover::sim::env(lane_env(&w.procs[me].name));
             (crate::scenario::ctx(&w.root, now), w.root.clone())
         };
-        let (a, b) = (Arc::clone(&self), Arc::clone(&self));
+        let (a, b, c) = (Arc::clone(&self), Arc::clone(&self), Arc::clone(&self));
         drover::sim::set(Some(drover::sim::Hooks {
             now: Box::new(move || a.lock().now),
             pid,
             point: Box::new(move |p| b.point(me, p)),
+            sleep: Some(Box::new(move |d| c.yield_now(me, d.as_secs()))),
         }));
         let r = SimRunner {
             sim: Arc::clone(&self),
@@ -194,13 +201,20 @@ impl Sim {
         }));
         drover::sim::set(None);
         drover::sim::env(vec![]);
+        let pass = (self.lock().procs[me].args.first()).is_some_and(|a| a == "drive");
+        let flow = (pass && crate::hunt::FLOW.load(std::sync::atomic::Ordering::Relaxed)).then(|| {
+            let now = self.lock().now;
+            crate::hunt::flow_pairs(&root, now)
+        });
         let mut w = self.lock();
+        w.flow.extend(flow.into_iter().flatten());
         let text = String::from_utf8_lossy(&out).replace(&root.display().to_string(), "$D");
         w.procs[me].out.clone_from(&text);
         w.procs[me].done = true;
         w.procs[me].starting = None;
         if !w.abort {
             crate::invariants::on_exit(&mut w, me, pid);
+            crate::reach::on_exit(&mut w, me);
         }
         match res {
             Ok(code) => {
@@ -261,17 +275,36 @@ impl Sim {
         }
     }
 
-    fn point(&self, me: usize, p: &drover::sim::Point) {
+    fn point(&self, me: usize, p: &drover::sim::Point) -> Result<(), drover::sim::Injected> {
         if matches!(p, drover::sim::Point::Walk(_)) {
-            return;
+            return Ok(());
         }
         {
             let mut w = self.lock();
             if w.abort {
-                return;
+                return Ok(());
             }
             let at = w.now;
             let name = w.procs[me].name.clone();
+            let injected = match p {
+                drover::sim::Point::Append(_)
+                    if w.model.fault(at, |f| *f == crate::model::Fault::DiskFull).is_some() =>
+                {
+                    Some(drover::sim::Injected::Full)
+                }
+                drover::sim::Point::Append(_) | drover::sim::Point::Lease(_)
+                    if w.model.fault(at, |f| *f == crate::model::Fault::DbBusy).is_some() =>
+                {
+                    Some(drover::sim::Injected::Busy)
+                }
+                _ => None,
+            };
+            if let Some(i) = injected {
+                w.log(&format!("{name} db write answered {i:?}"));
+                drop(w);
+                self.yield_now(me, 0);
+                return Err(i);
+            }
             match p {
                 drover::sim::Point::Append(ev) => {
                     let who = ev.str("agent").map(|a| format!(" {a}")).unwrap_or_default();
@@ -296,17 +329,32 @@ impl Sim {
                     });
                     crate::invariants::on_append(&mut w, me);
                     crate::gates::on_append(&mut w);
+                    crate::reach::on_append(&mut w);
                 }
                 drover::sim::Point::Lease(k) => w.log(&format!("{name} lease {k}")),
                 drover::sim::Point::Walk(_) => {}
             }
         }
         self.yield_now(me, 0);
+        Ok(())
     }
 
     fn call(self: &Arc<Sim>, me: usize, prog: &str, args: &[String]) -> Out {
         if !atomic(prog) {
-            self.yield_now(me, cost(prog, args));
+            let slow = {
+                let w = self.lock();
+                let now = w.now;
+                let shed = w
+                    .model
+                    .fault(now, |f| matches!(f, crate::model::Fault::ShedSlow { .. }));
+                let forge = w.model.fault(now, |f| *f == crate::model::Fault::ForgeTimeout);
+                match (prog, shed, forge) {
+                    ("shed", Some(crate::model::Fault::ShedSlow { secs }), _) => secs.min(crate::model::SLOW_LIMIT),
+                    ("gh", _, Some(_)) => crate::model::SLOW_LIMIT,
+                    _ => 0,
+                }
+            };
+            self.yield_now(me, cost(prog, args) + slow);
         }
         let mut w = self.lock();
         if w.abort {

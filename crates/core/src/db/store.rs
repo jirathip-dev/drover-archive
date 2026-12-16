@@ -48,7 +48,7 @@ pub fn claim(
     id: &str,
     take: &dyn Fn(Option<&Event>) -> bool,
 ) -> Result<(Option<Event>, bool)> {
-    crate::sim::point(&crate::sim::Point::Lease(id));
+    super::sim_point(&crate::sim::Point::Lease(id))?;
     with(state, true, (None, false), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut q = tx.prepare_cached(CLAIM)?;

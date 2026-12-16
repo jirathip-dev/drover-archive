@@ -31,6 +31,79 @@ pub enum Script {
         secs: u64,
         stale: bool,
     },
+    Wait {
+        secs: u64,
+        on: WaitOn,
+        then: Box<Script>,
+    },
+    Working {
+        secs: u64,
+    },
+}
+
+/// What a `Wait` lane's `turn waiting --on` names: an issue that `Ev::Close` clears, or its PR's CI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WaitOn {
+    Issue(u64),
+    Ci,
+}
+
+impl WaitOn {
+    pub fn arg(self) -> String {
+        match self {
+            WaitOn::Issue(n) => format!("#{n}"),
+            WaitOn::Ci => "ci".into(),
+        }
+    }
+}
+
+/// An infrastructure fault a window injects: what drover sees while it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    DiskFull,
+    DbBusy,
+    ShedDown,
+    ShedSlow { secs: u64 },
+    GitLock,
+    ForgeTimeout,
+}
+
+impl Fault {
+    /// `F <class> <secs>`'s class: `shed-slow-<secs>` carries its delay.
+    pub fn class(self) -> String {
+        match self {
+            Fault::DiskFull => "disk-full".into(),
+            Fault::DbBusy => "db-busy".into(),
+            Fault::ShedDown => "shed-down".into(),
+            Fault::ShedSlow { secs } => format!("shed-slow-{secs}"),
+            Fault::GitLock => "git-lock".into(),
+            Fault::ForgeTimeout => "forge-timeout".into(),
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Fault> {
+        Some(match s {
+            "disk-full" => Fault::DiskFull,
+            "db-busy" => Fault::DbBusy,
+            "shed-down" => Fault::ShedDown,
+            "git-lock" => Fault::GitLock,
+            "forge-timeout" => Fault::ForgeTimeout,
+            _ => Fault::ShedSlow {
+                secs: s.strip_prefix("shed-slow-")?.parse().ok()?,
+            },
+        })
+    }
+
+    fn same(self, o: Fault) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&o)
+    }
+}
+
+/// An open fault window: on until `until` (true time).
+#[derive(Clone, Copy, Debug)]
+pub struct Window {
+    pub fault: Fault,
+    pub until: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +114,8 @@ pub enum Ev {
     Ci { sha: String, green: bool },
     Load(u64),
     Crash(String),
+    Close(u64),
+    Fault { fault: Fault, secs: u64 },
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +167,8 @@ pub struct Model {
     pub scripts: BTreeMap<String, Vec<Script>>,
     pub merges: Vec<Merge>,
     pub closed: Vec<u64>,
+    /// When each `Ev::Close` closed its issue (I11's wait targets).
+    pub closed_at: BTreeMap<u64, u64>,
     pub version: u64,
     /// Lanes whose pane the scenario killed (I9 allows their respawns).
     pub died: Vec<String>,
@@ -108,13 +185,31 @@ pub struct Model {
     /// Faults: what happens to an issue's head once rev's PASS lands, and a `drive`/`merge` that dies right after GitHub's merge call.
     pub after_pass: Vec<(u64, crate::gates::AfterPass)>,
     pub crash_on_merge: bool,
+    /// Open fault windows, at most one per class.
+    pub windows: Vec<Window>,
+    /// Issues whose every lane fails to start: its agent never takes the brief.
+    pub broken_starts: Vec<u64>,
     /// Issues whose PR body never names its head: each `turn done` there is refused `PR_BODY`.
     pub unanchored: Vec<u64>,
-    /// The "sometimes" states this run reached (`gates::SOMETIMES`).
-    pub reached: std::collections::BTreeSet<&'static str>,
+    /// The hard states this run reached.
+    pub reached: std::collections::BTreeSet<crate::reach::Reach>,
 }
 
 impl Model {
+    /// Open `fault` from `now` for `secs`; a window of its class already open is extended instead.
+    pub fn open(&mut self, fault: Fault, now: u64, secs: u64) {
+        let until = now + secs;
+        match self.windows.iter_mut().find(|w| w.fault.same(fault)) {
+            Some(w) => w.until = w.until.max(until),
+            None => self.windows.push(Window { fault, until }),
+        }
+    }
+    /// The open fault `pick` matches at `now`.
+    pub fn fault(&self, now: u64, pick: impl Fn(&Fault) -> bool) -> Option<Fault> {
+        (self.windows.iter())
+            .find(|w| w.until > now && pick(&w.fault))
+            .map(|w| w.fault)
+    }
     pub fn at(&mut self, t: u64, e: Ev) {
         self.seq += 1;
         self.agenda.insert((t, self.seq), e);
@@ -192,6 +287,9 @@ pub fn answer(_sim: &Arc<Sim>, w: &mut World, me: usize, prog: &str, args: &[Str
 
 fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(o) = faulted(w, prog, &a) {
+        return o;
+    }
     let o = match prog {
         "shed" => {
             let sent = match a[..] {
@@ -267,6 +365,61 @@ fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
     }
     o
 }
+
+const GIT_WRITES: [&str; 9] = [
+    "push", "commit", "merge", "reset", "worktree", "fetch", "add", "stash", "clean",
+];
+
+fn faulted(w: &mut World, prog: &str, a: &[&str]) -> Option<Out> {
+    let now = w.now;
+    let m = &w.model;
+    match prog {
+        "shed" if a != ["--version"] => {
+            if m.fault(now, |f| *f == Fault::ShedDown).is_some() {
+                return Some(err(1, "shed: cannot connect to the shed server: Connection refused (os error 61)"));
+            }
+            match m.fault(now, |f| matches!(f, Fault::ShedSlow { .. })) {
+                Some(Fault::ShedSlow { secs }) if secs >= SLOW_LIMIT => Some(err(
+                    124,
+                    &format!("shed {}: timed out after {SLOW_LIMIT} s", a.first().unwrap_or(&"")),
+                )),
+                _ => None,
+            }
+        }
+        "gh" => m
+            .fault(now, |f| *f == Fault::ForgeTimeout)
+            .map(|_| err(124, &format!("gh {}: timed out after {SLOW_LIMIT} s", a.join(" ")))),
+        "git" => {
+            let (dir, rest) = match a {
+                ["-C", d, rest @ ..] => (*d, rest),
+                rest => ("", rest),
+            };
+            let write = rest.first().is_some_and(|c| GIT_WRITES.contains(c));
+            m.fault(now, |f| *f == Fault::GitLock).filter(|_| write)?;
+            let lock = std::path::Path::new(dir).join(".git/index.lock");
+            if !dir.is_empty() && lock.parent().is_some_and(std::path::Path::is_dir) {
+                std::fs::write(&lock, "").ok();
+                let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now);
+                std::fs::File::options()
+                    .write(true)
+                    .open(&lock)
+                    .and_then(|f| f.set_modified(t))
+                    .ok();
+            }
+            Some(err(
+                128,
+                &format!("fatal: Unable to create '{}': File exists.", lock.display()),
+            ))
+        }
+        "df" => m.fault(now, |f| *f == Fault::DiskFull).map(|_| {
+            ok("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000000000 999990000 10000 100% /\n")
+        }),
+        _ => None,
+    }
+}
+
+/// A slow shed reply or a forge call past this many seconds is answered with the runner's timeout.
+pub const SLOW_LIMIT: u64 = 120;
 
 fn unmodelled() -> Out {
     err(127, "unmodelled")
@@ -372,6 +525,13 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
             if w.model.pane(&name).is_none() {
                 return gone();
             }
+            let issue: u64 = name.split('-').nth(2).and_then(|n| n.parse().ok()).unwrap_or(0);
+            if w.model.broken_starts.contains(&issue) && w.model.pane(&name).is_some_and(|p| p.agent.is_none()) {
+                if let Some(p) = w.model.pane(&name) {
+                    p.closed = true;
+                }
+                return err(1, "agent failed to start: claude-acp exited 1");
+            }
             if w.model.pane(&name).is_some_and(|p| p.agent.is_none()) {
                 let role = name.split('-').nth(1).unwrap_or("impl").to_string();
                 let own = format!("{role}#{}", name.split('-').nth(2).unwrap_or_default());
@@ -472,7 +632,7 @@ fn gh(w: &mut World, a: &[&str]) -> Out {
                     0x0bad_u64 * 1_000_003 + u64::try_from(m.merges.len()).unwrap()
                 );
                 m.ci.insert(moved.clone(), Some(true));
-                crate::gates::moved(w, &b, &old);
+                crate::reach::moved(w, &b, &old);
                 let m = &mut w.model;
                 if let Some(p) = m.prs.get_mut(&b) {
                     p.head = moved;
@@ -567,6 +727,11 @@ fn git(w: &mut World, a: &[&str]) -> Out {
                 .map(|(b, h)| format!("{b} {h}\n"))
                 .collect::<String>())
         }
+        ["for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin"] => ok(m
+            .origin
+            .iter()
+            .map(|(b, h)| format!("refs/remotes/origin/{b} {h}\n"))
+            .collect::<String>()),
         ["push", "-q", "origin", "--delete", names @ ..] => {
             for b in names {
                 m.origin.remove(*b);
@@ -581,7 +746,7 @@ fn git(w: &mut World, a: &[&str]) -> Out {
             m.origin.insert(branch.into(), head.clone());
             if let Some(p) = m.prs.get_mut(branch) {
                 let old = std::mem::replace(&mut p.head, head.clone());
-                crate::gates::moved(w, branch, &old);
+                crate::reach::moved(w, branch, &old);
             }
             let m = &mut w.model;
             m.version += 1;

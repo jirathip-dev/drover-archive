@@ -1,0 +1,4 @@
+plan = "seed=1"
+found = "#370: repeated supersede under a kick's frozen clock"
+issue = 370
+state = "active"

@@ -37,18 +37,20 @@ fn two_asks_racing_on_one_state_dir_get_distinct_ids() {
     let other = c.clone();
     let fired = std::cell::Cell::new(false);
     let point = move |p: &Point| {
-        let Point::Append(e) = p else { return };
+        let Point::Append(e) = p else { return Ok(()) };
         if e.kind != "needs-decision" || fired.replace(true) {
-            return;
+            return Ok(());
         }
         let o = other.clone();
         let b = std::thread::spawn(move || run(&o, &Fake::default(), &["ask", "sendmeter", "12", "Second?"]));
         assert_eq!(b.join().unwrap().0, 0);
+        Ok(())
     };
     drover::sim::set(Some(Hooks {
         now: Box::new(|| NOW),
         pid: std::process::id(),
         point: Box::new(point),
+        sleep: None,
     }));
     let (code, out) = run(&c, &Fake::default(), &["ask", "sendmeter", "12", "First?"]);
     drover::sim::set(None);

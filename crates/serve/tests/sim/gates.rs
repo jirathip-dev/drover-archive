@@ -2,14 +2,6 @@ use crate::model::{Ev, Model, Script, FLEET};
 use crate::scenario::{args, config, timers, T0};
 use crate::sched::{Rng, World};
 
-/// The "sometimes" states: the gate scenarios fail the run unless one of them reaches each.
-pub const SOMETIMES: &[&str] = &[
-    "stuck",
-    "head-moved-after-pass",
-    "merge-after-retried-verdict",
-    "done-refused-card",
-];
-
 /// A gate that dies instead of answering, one scenario per seed (`world`).
 pub const SCENARIOS: &[(u64, &str)] = &[
     (9591, "a rev lane exits before it writes a verdict"),
@@ -25,7 +17,16 @@ pub const SCENARIOS: &[(u64, &str)] = &[
         9600,
         "the PR body never names the head: 3 refused dones are one owner card, no review",
     ),
+    (9601, "staging's own CI is red under the PR's red check: base red"),
+    (9602, "every impl lane fails to start: the respawn loop is held"),
+    (
+        9603,
+        "the impl pushes right after the PASS while the owner merges: refused at a stale head",
+    ),
 ];
+
+/// Gate scenarios a real bug keeps from holding every law: each with the fix's issue and the hard state it aims at, excused in the PR tier until it unparks.
+pub const PARKED: &[(u64, u64, crate::reach::Reach)] = &[(9602, 3014, crate::reach::Reach::RespawnLoop)];
 
 const N: u64 = 959;
 
@@ -34,6 +35,7 @@ const N: u64 = 959;
 pub enum AfterPass {
     CiRed,
     Push,
+    PushThenMerge,
 }
 
 fn review(pass: bool) -> Script {
@@ -107,21 +109,40 @@ pub fn world(seed: u64) -> (Model, String) {
             m.unanchored.push(N);
             m
         }
+        9601 => {
+            let mut m = one(vec![review(true)]);
+            let base = m.origin["staging"].clone();
+            m.ci.insert(base, Some(false));
+            let red = Script::Push {
+                secs: 600,
+                green: false,
+                ci: None,
+            };
+            m.scripts.insert("impl".into(), vec![red; 6]);
+            m
+        }
+        9602 => {
+            let mut m = one(vec![review(true)]);
+            m.broken_starts.push(N);
+            m
+        }
+        9603 => {
+            let mut m = one(vec![review(true); 6]);
+            m.after_pass.push((N, AfterPass::PushThenMerge));
+            m
+        }
         _ => panic!("no gate scenario for seed {seed}"),
     };
     (m, cfg)
 }
 
-/// After each append: the scenario's faults keyed to it, and the "sometimes" states it reaches.
+/// After each append: the scenario's faults keyed to it, and a done-refused card that came with a review or twice.
 pub fn on_append(w: &mut World) {
     let Some(ev) = w.wrote.last().map(|x| x.ev.clone()) else {
         return;
     };
     let n = ev.issue.unwrap_or(0);
     let data = serde_json::to_string(&ev.data).unwrap_or_default();
-    if ev.kind == "needs-human" && ev.str("code") == Some("STUCK") {
-        w.model.reached.insert("stuck");
-    }
     if ev.kind == "needs-human" && ev.str("code") == Some("DONE_REFUSED") && data.contains("PR_BODY") {
         let reviewed = (w.wrote.iter()).any(|x| x.ev.kind == "pushed" && x.ev.issue == Some(n));
         let cards = (w.wrote.iter())
@@ -131,8 +152,6 @@ pub fn on_append(w: &mut World) {
             w.fail(format!(
                 "#{n}: a review or a second card for a head no `turn done` passed"
             ));
-        } else {
-            w.model.reached.insert("done-refused-card");
         }
     }
     match ev.kind.as_str() {
@@ -145,22 +164,14 @@ pub fn on_append(w: &mut World) {
             match fault {
                 AfterPass::CiRed => drop(w.model.ci.insert(sha.clone(), Some(false))),
                 AfterPass::Push => push(w, n),
+                AfterPass::PushThenMerge => {
+                    push(w, n);
+                    let t = w.now + 60;
+                    w.model.at(t, Ev::Run(args(&["merge", FLEET, &n.to_string()])));
+                }
             }
             w.model.version += 1;
             w.log(&format!("model: after the PASS at {sha:.7}: {fault:?}"));
-        }
-        "merged" => {
-            let mut agents: Vec<&str> = (w.wrote.iter())
-                .filter(|x| x.ev.kind == "spawn" && x.ev.issue == Some(n))
-                .filter(|x| matches!(x.ev.str("role"), Some("rev" | "verify")))
-                .filter_map(|x| x.ev.str("agent"))
-                .collect();
-            let all = agents.len();
-            agents.sort_unstable();
-            agents.dedup();
-            if agents.len() < all {
-                w.model.reached.insert("merge-after-retried-verdict");
-            }
         }
         _ => {}
     }
@@ -177,28 +188,5 @@ fn push(w: &mut World, n: u64) {
     };
     let t = w.model.ci_start(&sha, w.now, None, &mut w.rng);
     w.model.at(t, Ev::Ci { sha, green: true });
-    moved(w, &branch, &old);
-}
-
-/// `branch`'s PR head moved off `old`: reached "head-moved-after-pass" if `old` had a PASS.
-pub fn moved(w: &mut World, branch: &str, old: &str) {
-    let n: u64 = branch.trim_start_matches("issue-").parse().unwrap_or(0);
-    let pass = |x: &&crate::sched::Wrote| {
-        x.ev.kind == "verdict"
-            && x.ev.issue == Some(n)
-            && x.ev.str("sha") == Some(old)
-            && x.ev.str("verdict") == Some("PASS")
-    };
-    if w.wrote.iter().any(|x| pass(&x)) {
-        w.model.reached.insert("head-moved-after-pass");
-    }
-}
-
-/// Each of `want` no run in `outs` reached, as a failure line.
-pub fn unreached(outs: &[crate::Outcome], want: &[&str]) -> Vec<String> {
-    let seeds: Vec<u64> = outs.iter().map(|o| o.seed).collect();
-    (want.iter())
-        .filter(|s| !outs.iter().any(|o| o.reached.contains(*s)))
-        .map(|s| format!("sometimes {s}: never reached in seeds {seeds:?}"))
-        .collect()
+    crate::reach::moved(w, &branch, &old);
 }

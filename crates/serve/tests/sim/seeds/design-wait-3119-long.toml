@@ -1,0 +1,4 @@
+plan = "seed=3119 cfg=2,2 steps=4000 | +1 T 300 drive | +2 T 60 drive | +3 T 300 check | +10 R queue drover add 106 --design | design W 300 #900 P 600 1"
+found = "#3119: a design lane waiting on a target that never closes: held, then carded at wait_max_hours"
+issue = 3119
+state = "active"

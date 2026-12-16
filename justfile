@@ -11,12 +11,15 @@ check:
 gen:
     bash scripts/gen.sh
 
-# #680: the deterministic simulation's long batch: `just sim [n]` runs n (default 500) random seeds from DROVER_SIM_FROM
-# (default 1000), each failing seed printed with its trace; replay one with `DROVER_SIM_SEED=<n> cargo test -p
-# drover --test sim`. CI runs the fixed seed set (crates/serve/tests/sim/seeds.rs) in `cargo test`;
-# .github/workflows/sim.yml runs `just sim 2000` and `just sim --hunt 10` nightly.
-# #688: `just sim --hunt [minutes]` (default 10) is the coverage-guided search: its corpus and each minimised failure
-# (a seeds.rs line, `DROVER_SIM_PLAN=…` replays it) go to target/sim-corpus.
+# #680: the deterministic simulation's long batch: `just sim [n] [--reach]` replays the saved seeds
+# (crates/serve/tests/sim/seeds/*.toml) first, then n (default 500) random seeds from DROVER_SIM_FROM (default 1000),
+# each failing seed printed with its trace and written to target/sim-corpus/found/<seed>.toml; `--reach` (#3014) then
+# fails on any hard state no random seed reached. Replay one with `DROVER_SIM_SEED=<n> cargo test -p drover-serve --test sim`.
+# #3014: `just sim --pr` is the PR gate (local/sim-pr): the gate scenarios with every hard state reached, the saved
+# seeds, then fixed seeds up to 50 runs, in a debug build; local/sim-nightly runs `just sim 5000 --reach` and
+# `just sim --hunt 10`. DROVER_SIM_JOBS (default 4) caps the runs at a time.
+# #688: `just sim --hunt [minutes]` (default 10) is the flow-guided search: its corpus and each minimised failure
+# (a found/<name>.toml, `DROVER_SIM_PLAN=...` replays it) go to target/sim-corpus.
 # #685: `just sim --metrics [N] [--json]` prints the fleet metrics over N seeds (default 50) as a table, or JSON;
 # DROVER_SIM_BASELINE=<metrics.json> adds a baseline column and a warning per metric over 20% worse.
 # #686: `just sim --replay <state.db|scenario.json> [--days 7] [--fleet herdsman] [--save scenario.json]` replays a real
@@ -64,7 +67,13 @@ sim *args:
         DROVER_SIM_HUNT_MINUTES="${2:-10}" DROVER_SIM_CORPUS="${DROVER_SIM_CORPUS:-{{justfile_directory()}}/target/sim-corpus}" \
             exec cargo test --release --locked -p drover-serve --test sim hunt -- --ignored --exact --nocapture
     fi
+    if [ "${1:-}" = --pr ]; then
+        active=$(grep -l '^state = "active"' {{justfile_directory()}}/crates/serve/tests/sim/seeds/*.toml | wc -l)
+        DROVER_SIM_N=$(( active < 50 ? 50 - active : 0 )) exec cargo test --locked -p drover-serve --test sim -- \
+            --include-ignored --exact gate_scenarios_hold_always_and_reach_every_sometimes random_seeds
+    fi
     if [ "${1:-}" != --metrics ]; then
+        if [ "${2:-}" = --reach ]; then export DROVER_SIM_REACH=1; fi
         DROVER_SIM_N="${1:-500}" exec cargo test --release --locked -p drover-serve --test sim random_seeds -- --ignored
     fi
     n=50 ext=md

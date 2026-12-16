@@ -1,8 +1,12 @@
-use crate::model::{Ev, Model, Pr, Script, BASELINE, FLEET, REPO};
+use crate::model::{Ev, Fault, Model, Pr, Script, WaitOn, BASELINE, FLEET, REPO};
 use crate::sched::{Rng, Sim, World};
 use drover::Ctx;
 use std::path::Path;
 use std::sync::Arc;
+
+/// `[limits] stall_minutes` and `wait_max_hours` of `config`, in seconds.
+pub const STALL: u64 = 1800;
+pub const WAIT_MAX: u64 = 3600;
 
 /// 2026-11-04 22:11:25, the incident's frozen `ts`.
 pub const T0: u64 = 1_793_805_085;
@@ -25,11 +29,20 @@ profile = "fleet-impl"
 harness = "claude"
 profile = "fleet-rev"
 
+[fleet.{FLEET}.role.design]
+harness = "claude"
+profile = "fleet-design"
+
+[fleet.{FLEET}.role.architect]
+harness = "claude"
+profile = "fleet-architect"
+
 [runtime]
 kind = "shed-acp"
 
 [limits]
 stall_minutes = 30
+wait_max_hours = 1
 max_parallel_spawns = {max_spawns}
 build_root = ""
 stray_roots = []
@@ -111,6 +124,15 @@ pub fn due(sim: &Arc<Sim>, w: &mut World) {
                 w.model.version += 1;
             }
             Ev::Load(l) => w.model.load = l,
+            Ev::Fault { fault, secs } => {
+                let now = w.now;
+                w.model.open(fault, now, secs);
+            }
+            Ev::Close(n) => {
+                w.model.closed.push(n);
+                w.model.closed_at.insert(n, w.now);
+                w.model.version += 1;
+            }
             Ev::Crash(kind) => {
                 let live: Vec<usize> = (0..w.procs.len())
                     .filter(|&i| w.procs[i].live() && w.procs[i].started.is_some() && w.procs[i].args[0] == kind)
@@ -143,7 +165,16 @@ fn lane(sim: &Arc<Sim>, w: &mut World, id: &str, step: u8) {
     let (cwd, script) = (w.model.panes[i].cwd.clone(), w.model.panes[i].script.clone());
     let n = issue_of(w.model.panes[i].agent.as_deref().unwrap_or_default());
     match (script, step) {
-        (Some(Script::Push { secs, .. } | Script::Review { secs, .. } | Script::Bad { secs, .. }), 0) => {
+        (
+            Some(
+                Script::Push { secs, .. }
+                | Script::Review { secs, .. }
+                | Script::Bad { secs, .. }
+                | Script::Wait { secs, .. }
+                | Script::Working { secs },
+            ),
+            0,
+        ) => {
             w.model.at(
                 now + secs,
                 Ev::Lane {
@@ -179,7 +210,7 @@ fn lane(sim: &Arc<Sim>, w: &mut World, id: &str, step: u8) {
                 merged: None,
             });
             let old = std::mem::replace(&mut pr.head, sha.clone());
-            crate::gates::moved(w, &branch, &old);
+            crate::reach::moved(w, &branch, &old);
             w.model.version += 1;
             let ci = w.model.ci_start(&sha, now, ci, &mut w.rng);
             let made = w.model.incarnation(i);
@@ -188,6 +219,11 @@ fn lane(sim: &Arc<Sim>, w: &mut World, id: &str, step: u8) {
             done(sim, w, id, i, step);
         }
         (Some(Script::Push { .. }), 4 | 5) => done(sim, w, id, i, step),
+        (Some(Script::Wait { on, .. }), 1) => {
+            let on = on.arg();
+            turn(sim, w, i, &["turn", "waiting", "--on", &on, "--why", "sim"]);
+        }
+        (Some(Script::Working { .. }), 1) => turn(sim, w, i, &["turn", "working", "--why", "sim"]),
         (_, 3) => stop(sim, w, i, n),
         (Some(Script::Bad { stale, .. }), 1) => {
             let head = w.model.heads.get(&cwd).cloned().unwrap_or_default();
@@ -250,13 +286,20 @@ fn done(sim: &Arc<Sim>, w: &mut World, id: &str, i: usize, step: u8) {
     }
 }
 
+fn turn(sim: &Arc<Sim>, w: &mut World, i: usize, args: &[&str]) {
+    let agent = w.model.panes[i].agent.clone().unwrap_or_default();
+    let (n, role) = (issue_of(&agent), agent.split('-').nth(1).unwrap_or("impl").to_string());
+    sim.spawn(w, &format!("turn:{FLEET}:{n}:{role}"), args);
+    stop(sim, w, i, n);
+}
+
 fn stop(sim: &Arc<Sim>, w: &mut World, i: usize, n: u64) {
     w.model.panes[i].status = "done".into();
     let ns = n.to_string();
     sim.spawn(w, "hook", &["kick", FLEET, &ns, "--why", "stop"]);
 }
 
-/// Pane `id` was sent a prompt: it works on it. A reviewer told its FAIL lacks Proof adds it within 30 s if it `heeds`, else writes the same verdict again; any other prompt is answered and the agent stops.
+/// Pane `id` was sent a prompt: it works on it. A reviewer told its FAIL lacks Proof adds it within 30 s if it `heeds`, else writes the same verdict again; a waiting lane told its target cleared runs its `then`; a working lane ignores every prompt; any other prompt is answered and the agent stops.
 pub fn told(m: &mut Model, id: &str, now: u64) {
     let Some(p) = m
         .panes
@@ -265,7 +308,25 @@ pub fn told(m: &mut Model, id: &str, now: u64) {
     else {
         return;
     };
+    if matches!(p.script, Some(Script::Working { .. })) {
+        return;
+    }
     p.status = "working".into();
+    let cleared = p
+        .told
+        .last()
+        .is_some_and(|t| t.contains("continue: ") && t.contains(" cleared"));
+    if let (Some(Script::Wait { then, .. }), true) = (p.script.clone(), cleared) {
+        p.script = Some(*then);
+        m.at(
+            now + 1,
+            Ev::Lane {
+                pane: id.into(),
+                step: 0,
+            },
+        );
+        return;
+    }
     let proof = p.told.last().is_some_and(|t| t.contains("NO_PROOF"));
     let (at, step) = match p.script {
         Some(Script::Review { heeds: true, .. }) if proof => (30, 2),
@@ -275,6 +336,23 @@ pub fn told(m: &mut Model, id: &str, now: u64) {
     m.at(now + at, Ev::Lane { pane: id.into(), step });
 }
 
+/// A fault drawn from the six classes.
+pub fn fault(rng: &mut Rng) -> Fault {
+    match rng.below(6) {
+        0 => Fault::DiskFull,
+        1 => Fault::DbBusy,
+        2 => Fault::ShedDown,
+        3 => Fault::ShedSlow {
+            secs: [5, 30, 90, 180][usize::try_from(rng.below(4)).unwrap()],
+        },
+        4 => Fault::GitLock,
+        _ => Fault::ForgeTimeout,
+    }
+}
+
+/// The issues a random `Wait` lane waits on; `random` closes some of them.
+pub const TARGETS: [u64; 3] = [900, 901, 902];
+
 /// A lane's script when the scenario queued none for its role.
 pub fn default_script(rng: &mut Rng, role: &str) -> Script {
     match (role, rng.below(10)) {
@@ -282,6 +360,25 @@ pub fn default_script(rng: &mut Rng, role: &str) -> Script {
             secs: rng.range(60, 1800),
         },
         (_, 1) => Script::Hang,
+        (r, 2) if r != "rev" => {
+            let on = match rng.below(4) {
+                0 => WaitOn::Ci,
+                k => WaitOn::Issue(TARGETS[usize::try_from(k - 1).unwrap()]),
+            };
+            let then = Box::new(Script::Push {
+                secs: rng.range(120, 2400),
+                green: rng.chance(80),
+                ci: None,
+            });
+            Script::Wait {
+                secs: rng.range(60, 1800),
+                on,
+                then,
+            }
+        }
+        (r, 3) if r != "rev" => Script::Working {
+            secs: rng.range(60, 1800),
+        },
         ("rev", k) => Script::Review {
             secs: rng.range(60, 1200),
             pass: k >= 5,
@@ -330,6 +427,19 @@ pub fn random(seed: u64) -> (Model, (u64, u64)) {
     for _ in 0..rng.below(3) {
         let kind = ["drive", "kick"][usize::try_from(rng.below(2)).unwrap()];
         m.at(T0 + rng.below(5 * 3600), Ev::Crash(kind.into()));
+    }
+    for _ in 0..rng.below(4) {
+        let t = T0 + rng.below(5 * 3600);
+        let e = Ev::Fault {
+            fault: fault(&mut rng),
+            secs: rng.range(30, 900),
+        };
+        m.at(t, e);
+    }
+    for n in TARGETS {
+        if rng.chance(60) {
+            m.at(T0 + rng.below(8 * 3600), Ev::Close(n));
+        }
     }
     (m, (rng.range(2, 5), rng.range(2, 4)))
 }

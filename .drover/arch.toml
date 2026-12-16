@@ -14,6 +14,7 @@ frozen = [
     ".drover/arch-baseline.txt",
     "docs/releases.md",
     "roles/usage/80-events.md",
+    "crates/serve/tests/sim/seeds.rs",
 ]
 generated = [
     "assets/types/api.d.ts",
@@ -104,6 +105,10 @@ glob = "*.md"
 [[collect]]
 dir = "roles/usage/80-events"
 glob = "*.md"
+
+[[collect]]
+dir = "crates/serve/tests/sim/seeds"
+glob = "*.toml"
 
 [comments]
 policy = "strict"

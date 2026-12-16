@@ -119,7 +119,7 @@ pub(super) fn last(c: &Connection) -> Result<u64> {
 
 /// One event, numbered next, with the rows it changes: one transaction.
 pub fn append(state: &Path, ev: &Event) -> Result<()> {
-    crate::sim::point(&crate::sim::Point::Append(ev));
+    super::sim_point(&crate::sim::Point::Append(ev))?;
     with(state, true, (), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         log(&tx, ev)?;
@@ -149,7 +149,7 @@ pub fn append_all(state: &Path, evs: &[Event]) -> Result<()> {
 /// `evs` in one transaction, each `needs-decision` under the highest `q<n>` logged plus 1; none if an ask keyed `once` is logged.
 pub fn ask(state: &Path, mut evs: Vec<Event>, once: Option<&str>) -> Result<Option<Vec<Event>>> {
     for ev in &evs {
-        crate::sim::point(&crate::sim::Point::Append(ev));
+        super::sim_point(&crate::sim::Point::Append(ev))?;
     }
     with(state, true, None, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -232,7 +232,7 @@ pub(crate) fn append_if(
     allow: impl FnOnce(&[Event]) -> bool,
 ) -> Result<bool> {
     for ev in evs {
-        crate::sim::point(&crate::sim::Point::Append(ev));
+        super::sim_point(&crate::sim::Point::Append(ev))?;
     }
     with(state, true, false, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;

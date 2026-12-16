@@ -223,7 +223,8 @@ impl Sim {
             drover::sim::set(Some(drover::sim::Hooks {
                 now: Box::new(move || now),
                 pid,
-                point: Box::new(|_| ()),
+                point: Box::new(|_| Ok(())),
+                sleep: None,
             }));
             let (code, o) = run(&c, &*w, args);
             w.trace.borrow_mut().push(format!("{} {args:?} {code}: {o}", c.now));

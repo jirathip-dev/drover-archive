@@ -1,0 +1,4 @@
+plan = "seed=1069"
+found = "NO_PROOF re-review loop: a reviewer that never adds its Proof is told once, then superseded, without end"
+issue = 680
+state = "active"

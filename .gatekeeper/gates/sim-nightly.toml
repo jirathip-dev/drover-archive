@@ -1,0 +1,17 @@
+about = "the drive simulation's nightly tier (#3014): the saved seeds, then 5,000 random seeds against the flow laws, every hard state reached by at least one of them (parked ones excused with their issue), then 10 minutes of the flow-guided hunt; release build, one cargo slot; each failing or found plan is kept under target/sim-corpus/found/"
+fix = "copy the found plan (target/sim-corpus/found/<name>.toml) into crates/serve/tests/sim/seeds/ with the fix, or parked with its issue; a hard state never reached needs a scenario or random fleets that explore it"
+budget_secs = 3600
+leg = "sim-nightly"
+when = "nightly"
+setup = ["rust"]
+needs = ["quiet-host"]
+paths = ["crates/**", "Cargo.lock", "justfile", ".gatekeeper/gates/sim-nightly.toml"]
+run = '''
+set -e
+just sim 5000 --reach
+just sim --hunt 10
+'''
+
+[[upload]]
+name = "sim-found"
+paths = ["target/sim-corpus/found/*.toml"]

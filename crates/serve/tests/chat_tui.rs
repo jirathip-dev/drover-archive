@@ -390,7 +390,8 @@ fn every_key_of_the_designs_list_does_what_the_list_says() {
     drover::sim::set(Some(drover::sim::Hooks {
         now: Box::new(move || tick.get()),
         pid: std::process::id(),
-        point: Box::new(|_| {}),
+        point: Box::new(|_| Ok(())),
+        sleep: None,
     }));
     std::thread::scope(|s| {
         let mut app = App::new(s, &c, &cli, &door, &Open::Threads(None));

@@ -86,7 +86,8 @@ mod tests {
         set(Some(Hooks {
             now: Box::new(|| 1),
             pid: 1,
-            point: Box::new(|_| {}),
+            point: Box::new(|_| Ok(())),
+            sleep: None,
         }));
         let end = super::deadline(&ctx, &Config::default(), "f", None);
         set(None);

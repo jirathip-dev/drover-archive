@@ -44,6 +44,12 @@ platform = "linux"
 [legs.test-4]
 platform = "linux"
 
+[legs.sim-nightly]
+platform = "linux"
+
+[legs.sim-pr]
+platform = "linux"
+
 [legs.ui]
 platform = "linux"
 

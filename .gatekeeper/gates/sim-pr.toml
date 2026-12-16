@@ -1,0 +1,36 @@
+about = "the drive simulation's PR tier (#3014): the saved seeds replayed first, the gate scenarios with every hard state reached, then fixed seeds up to 50 runs, each checked against the flow laws (no double spawn, no merge without a PASS at the exact head, every stuck lane answered); debug build, one cargo slot"
+fix = "replay the failing seed with the line the log prints (DROVER_SIM_SEED= or DROVER_SIM_PLAN=) and fix the law it breaks; a real bug with no fix yet is saved parked with its issue under crates/serve/tests/sim/seeds/"
+budget_secs = 300
+leg = "sim-pr"
+setup = ["rust"]
+needs = ["quiet-host"]
+paths = [
+    "crates/core/src/drive.rs",
+    "crates/core/src/drive/**",
+    "crates/core/src/flow.rs",
+    "crates/core/src/flow/**",
+    "crates/core/flow/**",
+    "crates/core/src/check.rs",
+    "crates/core/src/check/**",
+    "crates/core/src/config.rs",
+    "crates/core/src/config/**",
+    "crates/core/src/clock.rs",
+    "crates/core/src/sim.rs",
+    "crates/core/src/db.rs",
+    "crates/core/src/db/**",
+    "crates/core/src/stall.rs",
+    "crates/core/src/respawn.rs",
+    "crates/core/src/starts.rs",
+    "crates/core/src/lanes.rs",
+    "crates/core/src/waiting.rs",
+    "crates/core/src/spawn.rs",
+    "crates/core/src/spawn/**",
+    "crates/core/src/land.rs",
+    "crates/serve/tests/sim/**",
+    "Cargo.lock",
+    "justfile",
+    ".gatekeeper/gates/sim-pr.toml",
+]
+run = '''
+just sim --pr
+'''

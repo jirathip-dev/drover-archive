@@ -5,59 +5,6 @@ use crate::sched::Rng;
 /// Seed 1 (issue 370, 2026-11-04 22:11:25): a reviewer's FAIL without Proof blocks, refused `NO_PROOF` while one kick runs pass after pass on its start's `Ctx.now`. The reviewer ignores the prompt; every reviewer after it writes the same FAIL within seconds (and adds the Proof once told). Before the fix the kick superseded each new reviewer at once: 25 supersedes stamped with one second.
 pub const INCIDENT: u64 = 1;
 
-/// Seeds that found a cause of their own, parked `#[ignore]` (`parked_seeds`) until its issue's fix unparks them.
-pub const PARKED: &[(u64, &str)] = &[
-    (
-        2335,
-        "lock wait: a kick waits 120 s in drive::update on a crashed pass's drive.lock (held() ignores a dead holder)",
-    ),
-    (
-        1069,
-        "NO_PROOF re-review loop: a reviewer that never adds its Proof is told once, then superseded, without end",
-    ),
-];
-
-/// Plans a hunt found (`Plan::text`, as its failure printed it), each joining with its fix like a seed.
-pub const PLANS: &[(&str, &str)] = &[(
-    "seed=84628020866114 cfg=2,2 steps=3817 | +13 T 300 check | +23 T 60 drive | +200 T 300 drive | +956 R queue drover add 106 | +1231 R queue drover add 103 | +1421 R queue drover add 101 | +1622 R queue drover add 105 | +2018 R queue drover add 104 | +2864 R queue drover add 102 | +3601 R queue drover block --on 101 102",
-    "hunt: I9 churn: drover-rev-103-r1 spawned 4 times within an hour, nothing new in between (#1178)",
-), (
-    "seed=84628020866114 cfg=2,2 steps=3817 | +13 T 300 check | +23 T 60 drive | +200 T 300 drive | +956 R queue drover add 106 | +1231 R queue drover add 103 | +1421 R queue drover add 101 | +1622 R queue drover add 105 | +2018 R queue drover add 104 | +2864 R queue drover add 102 | +3601 R queue drover block --on 101 102 | impl P 300 1 1 | rev V 600 0 0 0 | rev V 600 0 0 0 | rev V 600 0 0 0 | rev V 600 0 0 0 | rev V 600 0 0 0 | rev V 600 0 0 0",
-    "#1178: the same fleet, every reviewer writing a FAIL without Proof and ignoring the refusal: re-reviewed once, then needs-human",
-)];
-
-/// Seeds 2–24: random fleets (`scenario::random`).
-pub const FIXED: &[(u64, &str)] = &[
-    (INCIDENT, "#370: repeated supersede under a kick's frozen clock"),
-    (2, "random"),
-    (3, "random"),
-    (4, "random"),
-    (5, "random"),
-    (6, "random"),
-    (7, "random (also the determinism seed)"),
-    (8, "random"),
-    (9, "random"),
-    (10, "random"),
-    (11, "random"),
-    (12, "random"),
-    (13, "random"),
-    (14, "random"),
-    (15, "random"),
-    (16, "#854: the fast step no longer logs a merge in flight as external"),
-    (17, "random"),
-    (18, "random"),
-    (19, "random"),
-    (20, "random"),
-    (21, "random"),
-    (22, "random"),
-    (23, "random"),
-    (24, "random"),
-    (
-        1382,
-        "#854: an owner `merge` refused NO_PR before any lane no longer strands the queued issue",
-    ),
-];
-
 /// Seed 1's fleet: issue 370 queued, its impl pushes, its first reviewer writes a FAIL without Proof and ignores the refusal; each reviewer after it writes the same FAIL 5 s in.
 pub fn incident() -> (Model, (u64, u64)) {
     let mut rng = Rng::new(INCIDENT);

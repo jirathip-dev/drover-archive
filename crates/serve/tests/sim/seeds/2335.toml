@@ -1,0 +1,4 @@
+plan = "seed=2335"
+found = "lock wait: a kick waits 120 s in drive::update on a crashed pass's drive.lock (held() ignores a dead holder)"
+issue = 680
+state = "active"

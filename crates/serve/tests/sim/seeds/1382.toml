@@ -1,0 +1,4 @@
+plan = "seed=1382"
+found = "#854: an owner `merge` refused NO_PR before any lane no longer strands the queued issue"
+issue = 854
+state = "active"

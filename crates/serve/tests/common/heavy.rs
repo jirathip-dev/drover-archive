@@ -129,7 +129,8 @@ pub fn fast_clock_from(start: u64, step: u64) -> std::sync::Arc<std::sync::atomi
     drover::sim::set(Some(drover::sim::Hooks {
         now: Box::new(move || at.fetch_add(step, std::sync::atomic::Ordering::SeqCst)),
         pid: std::process::id(),
-        point: Box::new(|_| {}),
+        point: Box::new(|_| Ok(())),
+        sleep: None,
     }));
     t
 }
