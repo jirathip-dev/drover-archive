@@ -63,6 +63,21 @@ soak = ["crates/serve/tests/perf.rs", "crates/serve/tests/perf/**", "crates/serv
 [rust]
 unsafe_crates = ["drover-sys"]
 
+[rust.proptest]
+paths = [
+  "crates/core/src/props.rs",
+  "crates/core/src/props/**",
+  "crates/core/src/flow.rs",
+  "crates/core/src/flow/**",
+  "crates/core/flow/**",
+  "crates/core/src/hook.rs",
+  "crates/core/src/hook/**",
+  "crates/core/src/breaker.rs",
+  "crates/core/src/config.rs",
+  "crates/core/src/gate.rs",
+  "crates/core/Cargo.toml",
+]
+
 [rust.own_process]
 sim = "sets process-global DROVER_* env vars in its tests and is built alone in --release by `just sim`"
 perf = "re-runs its own binary as a child with DROVER_PERF_* env to measure one process's CPU, nightly --release"

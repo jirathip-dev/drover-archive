@@ -71,6 +71,8 @@ farrier-service = "0.1"
 shed-skills = "0.3"
 # #2853: a repo's .agents/tools.toml and .mcp.json, parsed the way shed and cooee parse them (ADR #2852); same version as shed-client (#2899).
 shed-tools = "0.3.0"
+# #3011: property tests of drover-core's laws (dev only), on gatekeeper's rust/proptest recipe.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 # #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; #2756: published 3.2.0 crate (chips, layered diagram, board lint).
 blocks = "3.2.0"
 drover = { path = "crates/cli" }

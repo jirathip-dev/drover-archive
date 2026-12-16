@@ -86,6 +86,8 @@ pub mod pr_sections;
 pub mod promise;
 pub mod promote;
 pub mod propose;
+#[cfg(test)]
+mod props;
 pub mod protection;
 pub mod providers;
 pub mod queue;
