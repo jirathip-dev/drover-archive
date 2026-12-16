@@ -162,6 +162,7 @@ fn a_recipe_command_sees_only_the_sandbox_environment() {
     let o = b
         .run(
             &Real,
+            &[],
             &d,
             "pwd > \"$EXPLORE_STATE/pwd\"; env > \"$EXPLORE_STATE/env\"",
             Duration::from_secs(20),

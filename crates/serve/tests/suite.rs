@@ -171,6 +171,8 @@ mod events_tab;
 mod explore;
 #[path = "explore_job.rs"]
 mod explore_job;
+#[path = "explore_swift.rs"]
+mod explore_swift;
 #[path = "extend_ask.rs"]
 mod extend_ask;
 #[path = "faults.rs"]

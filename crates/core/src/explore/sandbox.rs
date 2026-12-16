@@ -65,17 +65,18 @@ impl Sandbox {
         &self.env
     }
 
-    fn argv(&self, dir: &Path, cmd: &str) -> Vec<String> {
+    fn argv(&self, extra: &[(&str, String)], dir: &Path, cmd: &str) -> Vec<String> {
         let mut a = vec!["-i".to_string()];
         a.extend(self.env.iter().map(|(k, v)| format!("{k}={v}")));
+        a.extend(extra.iter().map(|(k, v)| format!("{k}={v}")));
         a.extend(["/bin/sh", "-c", "cd -- \"$0\" && eval \"$1\""].map(String::from));
         a.extend([dir.display().to_string(), cmd.to_string()]);
         a
     }
 
-    /// `cmd` (a recipe's `build` or `seed`) in `dir` with the sandbox's environment only, cut at `limit`.
-    pub fn run(&self, r: &dyn Runner, dir: &Path, cmd: &str, limit: Duration) -> Result<Out> {
-        r.run_for("env", &self.argv(dir, cmd), "", limit)
+    /// `cmd` (a recipe's `build`, `seed` or `test`) in `dir` with the sandbox's environment plus `extra` only, cut at `limit`.
+    pub fn run(&self, r: &dyn Runner, extra: &[(&str, String)], dir: &Path, cmd: &str, limit: Duration) -> Result<Out> {
+        r.run_for("env", &self.argv(extra, dir, cmd), "", limit)
     }
 
     /// An exploration tool's `argv` with the sandbox's environment plus `extra`, cut at `limit`.
@@ -89,6 +90,6 @@ impl Sandbox {
 
     /// `cmd` (a recipe's `start`) in `dir`, left running in its own process group, its output in `start.log`; dropping the `Group` kills the group.
     pub fn start(&self, dir: &Path, cmd: &str) -> Result<Group> {
-        crate::runner::group("env", &self.argv(dir, cmd), &self.root.join("start.log"))
+        crate::runner::group("env", &self.argv(&[], dir, cmd), &self.root.join("start.log"))
     }
 }

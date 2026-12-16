@@ -889,5 +889,5 @@ reason = "#3015: only the explore adapters name the exploration tools"
 [[ban]]
 pattern = "simctl"
 paths = ["crates/**/*.rs"]
-except = ["crates/core/src/explore/**"]
+except = ["crates/core/src/explore/**", "crates/serve/tests/explore_swift.rs"]
 reason = "#3015: only the explore adapters name the exploration tools"

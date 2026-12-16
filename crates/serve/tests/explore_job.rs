@@ -63,8 +63,12 @@ struct Night {
 }
 
 fn setup(name: &str) -> Night {
+    setup_with(name, VERIFY, true)
+}
+
+fn setup_with(name: &str, verify: &str, tools: bool) -> Night {
     let d = tmpdir(name);
-    let (send, head) = forge(&d, "sendmeter.git", &[(".drover/verify.md", VERIFY)]);
+    let (send, head) = forge(&d, "sendmeter.git", &[(".drover/verify.md", verify)]);
     let (acme, _) = forge(&d, "acme.git", &[(".drover/verify.md", VERIFY)]);
     let local = d.join("sendmeter");
     g(
@@ -77,7 +81,7 @@ fn setup(name: &str) -> Night {
         + &fleet("sendmeter", &send, &local)
         + &fleet("acme", &acme, &d.join("acme"));
     let c = ctx_lite(&d, &pinned(&cfg));
-    assert!(install(&c).is_ok(), "the pinned tools install");
+    assert!(!tools || install(&c).is_ok(), "the pinned tools install");
     let acme = Event::new(c.now - HOUR, "acme", None, "explore-read", json!({"run": 0}));
     append(&c.state, &acme.passive()).unwrap();
     Night {
@@ -117,7 +121,11 @@ fn asked(c: &drover::Ctx, r: &Host, head: &str) -> u64 {
     id
 }
 
-fn ended(c: &drover::Ctx, id: u64, (replayed, found): (Vec<Replayed>, Vec<Violation>)) {
+fn ended(c: &drover::Ctx, id: u64, night: (Vec<Replayed>, Vec<Violation>)) {
+    ended_as(c, id, "web", night);
+}
+
+fn ended_as(c: &drover::Ctx, id: u64, kind: &str, (replayed, found): (Vec<Replayed>, Vec<Violation>)) {
     let step = &runs::steps(c, id).unwrap()[0];
     let kept = Path::new(&step.kept_dir).join("explore");
     std::fs::create_dir_all(kept.join("traces")).unwrap();
@@ -127,7 +135,7 @@ fn ended(c: &drover::Ctx, id: u64, (replayed, found): (Vec<Replayed>, Vec<Violat
     let res = RunResult {
         fleet: "sendmeter".into(),
         sha: "feedc0de".into(),
-        kind: "web".into(),
+        kind: kind.into(),
         replayed,
         found,
         explored_secs: 720,
@@ -208,6 +216,26 @@ fn the_explore_job_is_off_by_default_and_files_its_items_queued_repro_at_the_end
     let (code, out) = run(&n.c, &r, &["job", "sendmeter", "explore"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("each item's issue is open"), "{out}");
+}
+
+#[test]
+fn a_swift_head_asks_with_no_web_tool_installed_and_its_monkey_finds_file_like_a_web_runs() {
+    let swift = "# Verify\n\n## Explore\n\n```toml\nkind = \"swift\"\ntest = \"xcodebuild test\"\n```\n";
+    let n = setup_with("explore-job-swift", swift, false);
+    let id = asked(&n.c, &n.r, &n.head);
+    let found = drover::explore::monkey::parse("\"monkey seed 5 step 1: the app crashed\"\n");
+    ended_as(&n.c, id, "swift", (vec![], found.clone()));
+    let (code, said) = check(&n.c, &n.r, "sendmeter");
+    assert_eq!(code, 1, "{said}");
+    let r = Host(Fake::default().once("sh -c", 1, &said));
+    let (code, out) = run(&n.c, &r, &["job", "sendmeter", "explore"]);
+    assert_eq!(code, 0, "{out}");
+    let title = format!("explore: crash at / ({})", &fingerprint(&found[0])[..8]);
+    assert!(out.contains(&format!("filed sendmeter#2300: {title}")), "{out}");
+    let events = read(&n.c.state).unwrap();
+    let q = drover::queue::replay(&events, "sendmeter");
+    assert_eq!(q.iter().map(|i| (i.issue, i.repro)).collect::<Vec<_>>(), [(2300, true)]);
+    assert!(events.iter().all(|e| e.kind != "explore-tool-missing"));
 }
 
 #[test]

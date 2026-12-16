@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub mod bombadil;
 pub mod fp;
+pub mod monkey;
 pub mod pins;
 pub mod read;
 pub mod recipe;
@@ -129,10 +130,14 @@ pub(crate) fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, 
         Verb::Check => check(ctx, cfg, r, out, fleet),
         Verb::Run { out: dir } => {
             let Some(rc) = recipe_in(&repo, out)? else { return Ok(2) };
-            let Some(tools) = pins::ready(ctx, cfg, r, fleet, out)? else {
-                return Ok(2);
+            let tools = match rc {
+                recipe::Recipe::Swift { .. } => None,
+                recipe::Recipe::Web { .. } => match pins::ready(ctx, cfg, r, fleet, out)? {
+                    Some(t) => Some(t),
+                    None => return Ok(2),
+                },
             };
-            let res = run::run(ctx, cfg, r, (fleet, &repo), (&rc, &tools), &dir)?;
+            let res = run::run(ctx, cfg, r, (fleet, &repo), (&rc, tools.as_ref()), &dir)?;
             let red = res.replayed.iter().filter(|t| t.red).count();
             let (n, found) = (res.replayed.len(), res.found.len());
             writeln!(
@@ -145,10 +150,14 @@ pub(crate) fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, 
         Verb::Replay { fp } => {
             let t = store.get(&fp)?;
             let Some(rc) = recipe_in(&repo, out)? else { return Ok(2) };
-            let Some(tools) = pins::ready(ctx, cfg, r, fleet, out)? else {
-                return Ok(2);
+            let tools = match rc {
+                recipe::Recipe::Swift { .. } => None,
+                recipe::Recipe::Web { .. } => match pins::ready(ctx, cfg, r, fleet, out)? {
+                    Some(t) => Some(t),
+                    None => return Ok(2),
+                },
             };
-            let red = run::replay(ctx, cfg, r, (fleet, &repo), (&rc, &tools), &t.fp)?;
+            let red = run::replay(ctx, cfg, r, (fleet, &repo), (&rc, tools.as_ref()), &t)?;
             let word = if red { "still red" } else { "green" };
             writeln!(
                 out,
@@ -174,9 +183,13 @@ fn head_of(r: &dyn Runner, f: &crate::config::Fleet, home: &Path) -> Result<Stri
     Ok(git::commit_at(r, home, &format!("refs/heads/{}", f.integration))?.into_string())
 }
 
-fn has_recipe(r: &dyn Runner, home: &Path, head: &str) -> bool {
+fn recipe_at(r: &dyn Runner, home: &Path, head: &str) -> Result<Option<recipe::Recipe>> {
     let text = git::show_file(r, home, head, crate::verify::RECIPE).unwrap_or_default();
-    !matches!(recipe::parse(&text), Ok(None))
+    recipe::parse(&text)
+}
+
+fn has_recipe(r: &dyn Runner, home: &Path, head: &str) -> bool {
+    !matches!(recipe_at(r, home, head), Ok(None))
 }
 
 fn plan(ctx: &Ctx, f: &crate::config::Fleet) -> Plan {
@@ -291,7 +304,8 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         writeln!(out, "{why}: explore waits for the sweep")?;
         return Ok(0);
     }
-    if pins::ready(ctx, cfg, r, fleet, out)?.is_none() {
+    let swift = matches!(recipe_at(r, &home, &head), Ok(Some(recipe::Recipe::Swift { .. })));
+    if !swift && pins::ready(ctx, cfg, r, fleet, out)?.is_none() {
         return Ok(0);
     }
     ask(ctx, cfg, (r, out), (f, &home, &head))

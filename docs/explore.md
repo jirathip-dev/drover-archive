@@ -18,6 +18,24 @@ The tools are pinned in fleet.toml's `[explore]` ([explore pins](config/explore.
 `drover explore <fleet> install` posts a run card, and that card, once approved, downloads them, checks each sha256 and
 unpacks them. Until then the check logs `explore-tool-missing` and posts that card once per set of pins, and nothing runs.
 
+## A Swift app
+
+A `kind = "swift"` recipe's `test` is the app's UI test that runs BlocksMonkey (blocks#1188). There is no `start`
+or `url`, and the web tools are not needed. drover erases the dedicated simulator `drover-explore` (it creates the
+simulator, an iPhone 17, the first time) and boots it. Then it runs `test` in the sandbox with these set:
+
+- `EXPLORE_SEED`: the seed (the run's time, or a stored trace's seed on replay)
+- `EXPLORE_MINUTES`: `explore_minutes`
+- `EXPLORE_REPLAY`: the fingerprint being replayed, or empty
+- `EXPLORE_OUT`: a kept folder for the test's own files
+- `EXPLORE_DEVICE`: the simulator's UDID
+
+An XCUITest reads them only with xcodebuild's `TEST_RUNNER_` prefix, for example
+`TEST_RUNNER_EXPLORE_SEED="$EXPLORE_SEED" xcodebuild test -destination "id=$EXPLORE_DEVICE" …`.
+Each failure the monkey prints (`monkey seed S step N: …`) is a violation at route `/`: `crash`, `hang`, `a11y-audit`
+(the first audit issue's element is its target) or `monkey`. It files and replays like a web one. The test's output
+is kept as `monkey.log`, and the simulator is shut down when the run ends.
+
 ## A night
 
 1. **Check.** Each hour every enabled fleet's check runs: `drover explore <fleet> check`. It asks for a run only
@@ -48,7 +66,7 @@ prints the trace.
 
 ## Where things are
 
-- Traces: `<state dir>/explore/<fleet>/<fp>.json` and `<fp>.bin`, host state beside `state.db`; no app repo gets a file.
+- Traces: `<state dir>/explore/<fleet>/<fp>.json` and, for a web trace, `<fp>.bin`, host state beside `state.db`; no app repo gets a file.
 - Each run's kept files: the run's `explore/result.json` and `explore/traces/`.
 - Limits: `explore_hours`, `explore_minutes`, `explore_ready_secs`, `explore_step_minutes`, `explore_items_max`,
   `explore_traces_max` ([limits](config/limits.md)).
