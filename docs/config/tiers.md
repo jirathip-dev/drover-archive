@@ -22,6 +22,8 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
 - With no file at the integration head, it does nothing.
 - The promotion guard asks a sweep only when the head has a daily part (#3037): a fleet with `when = "nightly"`
   gates but no daily part (no file) is guarded by the integration head's check instead, and a refusal names it.
+  A check at a branch head with no PR skips the gates that read a PR body and diffs from `main` when `main` is
+  an ancestor of the head, else from the last `v*` tag (#3179), so it checks what a promotion carries.
 - When the head moved since the last sweep and `[limits] sweep_hours` (24) passed since the last one was asked, it
   asks for one run of the pipeline `daily` at the head: each daily gate on the whole tree (in a repo with
   `.gatekeeper/run`), then each `[run]` command. Every part runs: a red one does not stop the others.

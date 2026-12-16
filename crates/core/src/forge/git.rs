@@ -957,3 +957,14 @@ fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Dura
     }
     Ok(o.stdout)
 }
+
+pub(crate) fn last_release(r: &dyn Runner, dir: &Path, rev: &str) -> Option<Oid> {
+    let tag = ok_in(
+        r,
+        "last-release",
+        dir,
+        &["describe", "--tags", "--abbrev=0", "--match", "v*", rev],
+    )
+    .ok()?;
+    commit_at(r, dir, tag.trim()).ok()
+}

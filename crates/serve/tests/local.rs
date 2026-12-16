@@ -13,6 +13,8 @@ mod fast_merge;
 mod forge;
 #[path = "local/forge_run.rs"]
 mod forge_run;
+#[path = "local/head_check.rs"]
+mod head_check;
 #[path = "local/hook.rs"]
 mod hook;
 #[path = "local/mirror.rs"]

@@ -44,6 +44,11 @@ pub(crate) fn expand(
     let base = crate::forge::git::merge_base(r, &home, &run.sha, &format!("refs/heads/{onto}"))
         .map_err(|e| format!("no merge base with {onto}: {e}"))?
         .into_string();
+    let base = if pr.is_none() && base == run.sha {
+        promoted_from(r, &home, &run.sha).unwrap_or(base)
+    } else {
+        base
+    };
     let tiers = match crate::pipelines::tier::load(r, &home, &base) {
         Ok(t) => t,
         Err(why) => {
@@ -55,8 +60,17 @@ pub(crate) fn expand(
         .as_ref()
         .and_then(|p| p.issue)
         .is_some_and(|n| crate::sweep::is_cleanup_issue(ctx, &f.name, n));
-    let parts = crate::pipelines::plan::gates(r, f, (run, &full.spec), (dir, &base), (tiers.as_ref(), keep_daily))?;
+    let at = (tiers.as_ref(), keep_daily, pr.is_some());
+    let parts = crate::pipelines::plan::gates(r, f, (run, &full.spec), (dir, &base), at)?;
     Ok((base, parts))
+}
+
+fn promoted_from(r: &dyn Runner, home: &Path, sha: &str) -> Option<String> {
+    use crate::forge::git;
+    let main = git::commit_at(r, home, "refs/heads/main").ok();
+    let main = main.filter(|m| m.as_str() != sha && git::is_ancestor(r, home, m.as_str(), sha).unwrap_or(false));
+    let base = main.or_else(|| git::last_release(r, home, sha))?.into_string();
+    (base != sha).then_some(base)
 }
 
 fn gate_sh(exe: &str, held: Option<u64>, line: String) -> String {

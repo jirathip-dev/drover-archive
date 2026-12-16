@@ -92,11 +92,15 @@ fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), di
 }
 
 fn head_check(ctx: &Ctx, r: &dyn Runner, (fleet, f): (&str, &Fleet), sha: &str) -> Result<()> {
-    let (state, checks) = crate::land::suite(ctx, r, f, sha);
+    let (state, _) = crate::land::suite(ctx, r, f, sha);
     if state == "green" {
         return Ok(());
     }
-    let reds: Vec<String> = crate::gh::reds(&checks).into_iter().map(|c| c.name).collect();
+    let all = f.forge(ctx, r).checks(sha).unwrap_or_default();
+    let reds: Vec<String> = crate::gh::red_checks(&all, &f.required_checks)
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
     let what = if reds.is_empty() {
         format!("is {state}")
     } else {

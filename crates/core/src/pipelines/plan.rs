@@ -180,13 +180,13 @@ pub(crate) fn lists_gates(p: &Part) -> bool {
     p.run == crate::gatekeeper::CHECK
 }
 
-/// The gates `full` stands for in checkout `dir` of `run`: one scoped part each, dropping `tiers`'s daily gates (and `local/coverage`) unless `keep_daily`, fast tier from `tiers` or gatekeeper (none when `done_checks` picks it).
+/// The gates `full` stands for in checkout `dir` of `run`: one scoped part each, dropping a PR-body gate unless `has_pr` and `tiers`'s daily gates (and `local/coverage`) unless `keep_daily`, fast tier from `tiers` or gatekeeper (none when `done_checks` picks it).
 pub fn gates(
     r: &dyn Runner,
     f: &Fleet,
     (run, full): (&Run, &Part),
     (dir, base): (&Path, &str),
-    (tiers, keep_daily): (Option<&super::tier::Tiers>, bool),
+    (tiers, keep_daily, has_pr): (Option<&super::tier::Tiers>, bool, bool),
 ) -> Result<Vec<Part>, String> {
     let home = f.forge_dir().unwrap_or_default();
     let changed = git::changed_files(r, &home, &format!("{base}..{}", run.sha)).unwrap_or_default();
@@ -197,6 +197,9 @@ pub fn gates(
         .into_iter()
         .filter_map(|p| {
             let g = &p.gate;
+            if !has_pr && g.reads_pr_body() {
+                return None;
+            }
             let daily = tiers.is_some_and(|t| t.is_daily(&g.id) || g.id == crate::gatekeeper::COVERAGE);
             if daily && !keep_daily {
                 return None;
