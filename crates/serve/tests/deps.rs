@@ -45,7 +45,17 @@ fn deps_files_queues_and_spawns_a_deps_lane_and_never_a_second_while_one_is_open
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-80/.brief.md")).unwrap();
     assert!(
-        brief.contains("# ROLE: IMPLEMENTER") && brief.contains("# ROLE: DEPS") && brief.contains("open a PR to"),
+        brief.contains("--role deps`") && brief.contains("open a PR to"),
+        "{brief}"
+    );
+    let skill = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "sendmeter", "--role", "deps"],
+    )
+    .1;
+    assert!(
+        skill.contains("# ROLE: IMPLEMENTER") && skill.contains("# ROLE: DEPS"),
         "{brief}"
     );
 
@@ -151,8 +161,15 @@ fn prune_is_off_until_a_fleet_sets_every_then_files_spawns_a_prune_lane_and_neve
         (Some("prune"), Some("fleet-impl"), Some("impl"))
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-70/.brief.md")).unwrap();
+    assert!(brief.contains("--role prune`"), "{brief}");
+    let skill = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "sendmeter", "--role", "prune"],
+    )
+    .1;
     assert!(
-        brief.contains("# ROLE: IMPLEMENTER") && brief.contains("# ROLE: PRUNE") && brief.contains("prune: move to"),
+        skill.contains("# ROLE: IMPLEMENTER") && skill.contains("# ROLE: PRUNE") && skill.contains("prune: move to"),
         "{brief}"
     );
 

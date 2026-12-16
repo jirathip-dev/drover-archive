@@ -91,7 +91,7 @@ fn a_triage_lane_closes_done_and_queued_skips_live_work_flags_orphans_and_report
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-90/.brief.md")).unwrap();
     assert!(
-        brief.contains("# ROLE: TRIAGE") && brief.contains("drover triage close|fold|label sendmeter"),
+        brief.contains("--role triage`") && brief.contains("drover triage close|fold|label sendmeter"),
         "{brief}"
     );
     assert!(!brief.contains("open a PR to"), "{brief}");

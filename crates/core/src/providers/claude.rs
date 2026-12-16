@@ -1,6 +1,6 @@
 use super::{hook_command, Dialect, Provider};
 use crate::runner::Runner;
-use crate::spawn::{role_prompt, Plan};
+use crate::spawn::{always_on, role_prompt, Plan};
 use crate::Ctx;
 use anyhow::{bail, Result};
 use serde_json::json;
@@ -76,7 +76,12 @@ impl Provider for Claude {
             .replace("\"{{FLEET_STATUSLINE}}\"", &line)
             .replace("\"{{TRANSCRIPT_DAYS}}\"", &days.to_string());
         std::fs::write(dir.join("settings.json"), settings)?;
-        let role_md = format!("{}\n\n{usage}", local.words(role_prompt(prompt)));
+        let role_md = if crate::orchestrator::is_role(prompt) {
+            format!("{}\n\n{usage}", local.words(role_prompt(prompt)))
+        } else {
+            let at = format!("{prompt} lane; `.brief.md` names your issue and fleet");
+            always_on(&at, &format!("drover help --skill --role {prompt}")) + "\n"
+        };
         std::fs::write(dir.join("role.md"), role_md)?;
         std::fs::write(dir.join("fleet.md"), usage)?;
         writeln!(out, "synced {} ({prompt})", dir.display())?;

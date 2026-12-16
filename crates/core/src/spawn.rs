@@ -60,6 +60,24 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
     extra.map_or_else(|| base.into(), |x| format!("{}\n\n{}", base.trim_end(), x.trim_end()))
 }
 
+/// #1859: a lane's drover skill: its role prompt (with the fleet's `prompt` file) and the usage doc of this binary.
+pub fn lane_skill(f: Option<&Fleet>, local: crate::forge::words::Local, role: &str) -> String {
+    let head = format!(
+        "# The drover skill: the {role} lane (drover {}; read-only)",
+        crate::VERSION
+    );
+    let prompt = local.words(&f.map_or_else(|| role_prompt(role).to_string(), |f| lane_prompt(f, role)));
+    let usage = crate::cli::usage_for(local);
+    [head.as_str(), &prompt, &usage].map(str::trim_end).join("\n\n") + "\n"
+}
+
+/// #1859: the always-on line every lane gets in place of its role prompt and the usage doc.
+pub fn always_on(at: &str, skill: &str) -> String {
+    format!(
+        "You are the drover {at}. Hard nos: never merge, never push to the integration branch or main, never edit fleet or harness config, no host installs or containers, never print or send a secret. Read the drover skill (`{skill}`) before you start: it carries your role prompt and the usage doc."
+    )
+}
+
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
     let own = matches!(role, "lesson" | "triage" | "deps" | "prune" | "security" | "skills")
         || role == "verify" && f.family(role) == "rev";
@@ -589,13 +607,17 @@ fn brief(
         format!("## Docs you may trust (.drover/docs.md)\n\nAny other doc is not current: don't read it, unless this brief names it.\n\n{}\n\n", d.trim_end())
     }) + skills;
     let shared = include_str!("../rules/shared.md").trim_end();
+    let fleet = p.lane.split(':').next().unwrap_or_default();
     let rules = format!("## Shared rules (rules/shared.md)\n\n{shared}\n\n{rules}");
     format!(
         include_str!("../roles/brief.md"),
         agent = p.agent,
         repo = f.repo,
         issue = issue,
-        role = words.words(&lane_prompt(f, &p.role)),
+        role = always_on(
+            &format!("{} lane {} on {fleet}#{issue} ({})", p.role, p.agent, f.repo),
+            &format!("drover help --skill --fleet {fleet} --role {}", p.role)
+        ),
         title = title,
         body = body,
         fix = fix,

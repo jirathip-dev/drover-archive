@@ -670,7 +670,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::autonomy::Stats,
     },
-    #[command(about = "Help; --agent prints the usage doc agents get, --skill the orchestrator's drover skill")]
+    #[command(about = "Help; --agent prints the usage doc agents get, --skill the drover skill (--role: a lane's)")]
     Help {
         #[arg(help = "Print the agent usage doc")]
         #[arg(long)]
@@ -678,6 +678,12 @@ enum Cmd {
         #[arg(help = "#1858: print the drover skill: the orchestrator's role, the usage doc and the owner's setup")]
         #[arg(long, conflicts_with = "agent")]
         skill: bool,
+        #[arg(help = "#1859: with --skill, a lane's drover skill: its role prompt and the usage doc")]
+        #[arg(long, requires = "skill")]
+        role: Option<String>,
+        #[arg(help = "#1859: with --role, the fleet whose role prompt (and its `prompt` file) the skill carries")]
+        #[arg(long, requires = "role")]
+        fleet: Option<String>,
     },
     #[command(hide = true, about = "A provider's pre-tool-call hook (reads hook JSON on stdin)")]
     Hook {
@@ -1188,7 +1194,6 @@ pub(crate) fn run(args: &[&str], ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write)
 }
 
 fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read) -> Result<i32> {
-    let cfg = || crate::config::Config::load(&ctx.config).ok();
     match cmd {
         Cmd::Migrate { live: false } if crate::db::live(&ctx.state) => bail!(
             "{} is the live state dir: `drover migrate --live` to migrate it",
@@ -1213,7 +1218,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::SkillCheck => return crate::skills::check(std::path::Path::new("."), out),
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
-        Cmd::Help { skill: true, .. } => write!(out, "{}", crate::orchestrator::skill(ctx, cfg().as_ref()))?,
+        Cmd::Help {
+            skill: true,
+            role,
+            fleet,
+            ..
+        } => write!(out, "{}", skill(ctx, role.as_deref(), fleet.as_deref()))?,
         Cmd::Skill { cmd } => return crate::curator::cli(ctx, r, out, cmd),
         Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
@@ -1903,6 +1913,18 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         }
     }
     Ok(0)
+}
+
+fn skill(ctx: &Ctx, role: Option<&str>, fleet: Option<&str>) -> String {
+    let cfg = crate::config::Config::load(&ctx.config).ok();
+    match role.filter(|r| !crate::orchestrator::is_role(r)) {
+        Some(role) => {
+            let f = cfg.as_ref().zip(fleet).and_then(|(c, n)| c.fleet.get(n));
+            let local = f.map_or_else(|| crate::forge::words::Local::lane(ctx), crate::forge::words::Local::of);
+            crate::spawn::lane_skill(f, local, role)
+        }
+        None => crate::orchestrator::skill(ctx, cfg.as_ref()),
+    }
 }
 
 fn lane(issue: &str) -> Result<Option<u64>> {

@@ -138,13 +138,19 @@ fn profiles_sync_gives_a_verify_profile_its_own_prompt() {
     let dir = c.config.parent().unwrap().join("claude/fleet-verify");
     assert!(out.contains(&format!("synced {} (verify)", dir.display())), "{out}");
     let role = std::fs::read_to_string(dir.join("role.md")).unwrap();
-    assert!(role.starts_with("# ROLE: VERIFIER"), "{role}");
+    assert_eq!(role.lines().count(), 1, "{role}");
+    assert!(
+        role.starts_with("You are the drover verify lane;") && role.contains("`drover help --skill --role verify`"),
+        "{role}"
+    );
+    let skill = run(&c, &Fake::default(), &["help", "--skill", "--role", "verify"]).1;
+    assert!(skill.contains("# ROLE: VERIFIER"), "{skill}");
     let s = std::fs::read_to_string(dir.join("settings.json")).unwrap();
     assert!(s.contains("hook --role rev"), "{s}");
 }
 
 #[test]
-fn profiles_turn_attribution_off_and_role_md_has_the_rule() {
+fn profiles_turn_attribution_off_and_the_skill_has_the_rule() {
     let c = ctx(&tmpdir("spawn-attr"), CONFIG);
     let (code, out) = run(&c, &Fake::default(), &["profiles", "sync"]);
     assert_eq!(code, 0, "{out}");
@@ -161,7 +167,7 @@ fn profiles_turn_attribution_off_and_role_md_has_the_rule() {
             "{p}"
         );
     }
-    let role = std::fs::read_to_string(dir.join("fleet-impl/role.md")).unwrap();
+    let role = run(&c, &Fake::default(), &["help", "--skill", "--role", "impl"]).1;
     assert!(role.contains("No AI co-author or 'generated with' trailers in commits or PR bodies"));
     assert!(role.contains("## For humans"));
     assert!(drover::spawn::role_prompt("rev").contains("## For humans"));
@@ -626,7 +632,7 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
         std::slice::from_ref(&brief),
         "the brief is the one prompt"
     );
-    assert!(brief.contains("# ROLE: IMPLEMENTER") && brief.contains("AC: it works") && brief.contains("Closes #12"));
+    assert!(brief.contains("--role impl`") && brief.contains("AC: it works") && brief.contains("Closes #12"));
     let st = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
     assert_eq!(
         (st.state.as_str(), st.lane.as_deref()),

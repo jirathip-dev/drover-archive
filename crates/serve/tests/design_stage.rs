@@ -320,7 +320,7 @@ fn revise_redoes_the_design_with_the_note_in_its_brief_five_times_in_a_row() {
         c.now += 1000;
         drive(&c, &r);
         let brief = std::fs::read_to_string(Path::new(&wt(&c, 12)).join(".brief.md")).unwrap();
-        assert!(brief.contains("# ROLE: DESIGNER") && brief.contains(&note), "{brief}");
+        assert!(brief.contains("--role design`") && brief.contains(&note), "{brief}");
         assert_eq!((state(&c, 12).as_str(), spawned(&c, "design")), ("design", k + 1));
     }
     assert_eq!(spawned(&c, "impl"), 0);
@@ -519,7 +519,7 @@ fn design_and_architect_run_architect_then_design_then_impl_which_links_the_adr(
     let r = Both(adr(&c, HEAD), &base);
     drive(&c, &r);
     assert!(started(&sh, "sendmeter-architect-12") && !started(&sh, "sendmeter-design-12"));
-    assert!(brief(&c).contains("# ROLE: ARCHITECT") && brief(&c).contains("docs/architecture/<slug>/"));
+    assert!(brief(&c).contains("--role architect`") && brief(&c).contains("docs/architecture/<slug>/"));
     assert_eq!(state(&c, 12), "design");
     turn_done(&c, &r, "architect");
     drive(&c, &r);
@@ -584,7 +584,7 @@ fn architect_revise_reruns_it_with_the_note_and_reject_needs_a_human() {
     let base = fake(&c, &head);
     let r = Both(adr(&c, &head), &base);
     drive(&c, &r);
-    assert!(brief(&c).contains("# ROLE: ARCHITECT") && brief(&c).contains(note));
+    assert!(brief(&c).contains("--role architect`") && brief(&c).contains(note));
     assert_eq!((state(&c, 12).as_str(), spawned(&c, "architect")), ("design", 2));
     turn_done(&c, &r, "architect");
     drive(&c, &r);
@@ -1036,7 +1036,9 @@ fn the_architect_brief_carries_the_hot_files_playbook_and_profiles_sync_writes_i
     let (c, _sh) = setup("architect-hotspots", claude);
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     let role = c.config.with_file_name("claude").join("fleet-architect/role.md");
-    let synced = std::fs::read_to_string(role).unwrap();
+    let line = std::fs::read_to_string(role).unwrap();
+    assert!(line.contains("`drover help --skill --role architect`"), "{line}");
+    let synced = run(&c, &Fake::default(), &["help", "--skill", "--role", "architect"]).1;
     let classes = [
         "## Hot files",
         "**Central lists become folders:**",
@@ -1045,7 +1047,7 @@ fn the_architect_brief_carries_the_hot_files_playbook_and_profiles_sync_writes_i
         "The ADR ends with the exact `.drover/arch.toml` lines the impl lane adds in the same PR",
     ];
     for want in classes {
-        assert!(synced.contains(want), "role.md lacks {want:?}");
+        assert!(synced.contains(want), "the skill lacks {want:?}");
     }
     let (c, _sh) = setup("architect-plain-brief", ARCHITECT);
     assert_eq!(
@@ -1060,9 +1062,11 @@ fn the_architect_brief_carries_the_hot_files_playbook_and_profiles_sync_writes_i
     let base = fake(&c, HEAD);
     drive(&c, &Both(adr(&c, HEAD), &base));
     let b = brief(&c);
-    for want in classes {
-        assert!(b.contains(want), "brief lacks {want:?}\n{b}");
-    }
+    assert!(
+        b.contains("`drover help --skill --fleet sendmeter --role architect`"),
+        "{b}"
+    );
+    assert!(!b.contains(classes[0]), "{b}");
 }
 
 fn beacon(c: &drover::Ctx, sh: &FakeShed, role: &str) -> String {

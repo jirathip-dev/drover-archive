@@ -149,6 +149,20 @@ fn brief_with(
         .replace(d.to_str().unwrap(), "<TMP>")
 }
 
+fn skill(role: &str) -> String {
+    let base = CONFIG
+        .replace("jirathip-dev/sendmeter", "acme/api")
+        .replace("sendmeter", "api");
+    let c = ctx(&tmpdir(&format!("skill-{role}")), &(base + DESIGN));
+    let (code, out) = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "api", "--role", role],
+    );
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
 fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> String {
     if name == "rev-security" {
         return brief_with(
@@ -229,11 +243,8 @@ fn an_impl_brief_scaffolds_the_exact_ac_check_lines_and_turn_done_reads_them_bac
 }
 
 #[test]
-fn briefs_carry_the_test_antipatterns() {
-    let (rev, imp) = (
-        brief("ap-rev", "12", "rev", false, false),
-        brief("ap-impl", "12", "impl", false, false),
-    );
+fn the_skills_carry_the_test_antipatterns() {
+    let (rev, imp) = (skill("rev"), skill("impl"));
     for w in [
         "re-implement production logic instead of exercising it",
         "assert only mock calls or values their own mocks supplied",
@@ -260,8 +271,8 @@ fn briefs_carry_the_test_antipatterns() {
 }
 
 #[test]
-fn the_rev_brief_says_formatter_layout_is_never_a_finding() {
-    let rev = brief("fmt-rev", "12", "rev", false, false);
+fn the_rev_skill_says_formatter_layout_is_never_a_finding() {
+    let rev = skill("rev");
     assert!(
         rev.contains("Formatter layout is never a finding (#2047)")
             && rev.contains("run the repo's formatter check on that file")
@@ -480,4 +491,27 @@ fn lane_briefs_carry_no_owner_policy() {
             "{b}"
         );
     }
+}
+
+#[test]
+fn a_lane_brief_is_one_always_on_line_and_the_skill_carries_its_role_prompt() {
+    let b = brief("one-line", "12", "impl", false, false);
+    let mut lines = b.lines().skip(2);
+    assert_eq!(
+        lines.next().unwrap(),
+        "You are the drover impl lane api-impl-12 on api#12 (acme/api). Hard nos: never merge, never push to the integration branch or main, never edit fleet or harness config, no host installs or containers, never print or send a secret. Read the drover skill (`drover help --skill --fleet api --role impl`) before you start: it carries your role prompt and the usage doc."
+    );
+    assert_eq!(lines.next(), Some(""));
+    assert!(
+        !b.contains("# ROLE: IMPLEMENTER") && !b.contains("# drover — usage for agents"),
+        "{b}"
+    );
+    assert!(b.contains("## Shared rules (rules/shared.md)"), "{b}");
+    let s = skill("impl");
+    assert!(s.starts_with("# The drover skill: the impl lane (drover "), "{s}");
+    assert!(
+        s.contains("# ROLE: IMPLEMENTER") && s.contains("# drover — usage for agents"),
+        "{s}"
+    );
+    assert!(s.contains("## Write tests that would fail without your change"), "{s}");
 }

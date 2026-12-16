@@ -71,11 +71,18 @@ fn the_skills_job_is_weekly_and_files_queues_and_spawns_a_skills_lane_on_impls_h
         (Some("skills"), Some("fleet-impl"), Some("impl"))
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-60/.brief.md")).unwrap();
+    assert!(brief.contains("--role skills`"), "{brief}");
+    let skill = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "sendmeter", "--role", "skills"],
+    )
+    .1;
     assert!(
-        brief.contains("# ROLE: IMPLEMENTER")
-            && brief.contains("# ROLE: SKILLS")
-            && brief.contains("drover skill propose"),
-        "{brief}"
+        skill.contains("# ROLE: IMPLEMENTER")
+            && skill.contains("# ROLE: SKILLS")
+            && skill.contains("drover skill propose"),
+        "{skill}"
     );
 }
 

@@ -172,8 +172,15 @@ fn lesson_files_queues_and_spawns_a_lesson_lane_that_may_close_with_no_change() 
         (Some("lesson"), Some("fleet-impl"), Some("impl"))
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-80/.brief.md")).unwrap();
+    assert!(brief.contains("--role lesson`"), "{brief}");
+    let skill = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "sendmeter", "--role", "lesson"],
+    )
+    .1;
     assert!(
-        brief.contains("# ROLE: LESSON") && brief.contains("drover lesson digest"),
+        skill.contains("# ROLE: LESSON") && skill.contains("drover lesson digest"),
         "{brief}"
     );
 

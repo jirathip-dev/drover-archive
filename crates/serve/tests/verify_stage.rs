@@ -137,7 +137,7 @@ fn a_pr_touching_ui_paths_goes_from_rev_pass_to_a_verify_lane() {
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/verify-12-r1/.brief.md")).unwrap();
     assert!(
-        brief.contains("# ROLE: VERIFIER") && brief.contains("verdict.md"),
+        brief.contains("--role verify`") && brief.contains("verdict.md"),
         "{brief}"
     );
     let vb = std::fs::read_to_string(c.worktrees.join("sendmeter/verify-12-r1/.verify-browser.mjs")).unwrap();
@@ -719,10 +719,15 @@ fn a_pr_that_rewrites_the_recipe_is_verified_by_the_integration_recipe() {
     drive(&c, &r);
     assert!(started(&sh, "sendmeter-verify-12-r1"), "{:?}", r.calls.borrow());
     assert_eq!(std::fs::read_to_string(wt.join(".verify.md")).unwrap(), recipe);
-    let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
+    let skill = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "sendmeter", "--role", "verify"],
+    )
+    .1;
     assert!(
-        brief.contains("Read the recipe drover wrote to `.verify.md`"),
-        "{brief}"
+        skill.contains("# ROLE: VERIFIER") && skill.contains("Read the recipe drover wrote to `.verify.md`"),
+        "{skill}"
     );
 }
 

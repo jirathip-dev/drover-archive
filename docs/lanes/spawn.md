@@ -126,6 +126,10 @@ issue's lane, an orchestrator or any other agent in the folder stays `keep …: 
 `--supersede` kills the old agent and logs it. `drover adopt` records a lane by hand.
 
 Harness: `claude` runs Claude Code as an ACP session with the synced profile folder (#1726: the only one).
+#1859: a lane's always-on text is one line (its role, agent, issue and fleet, the hard nos and "read the drover
+skill"), atop its brief and as the profile's `CLAUDE.local.md`; its role prompt (with the role's `prompt` file) and the
+usage doc are its drover skill, `drover help --skill --fleet <fleet> --role <role>`. The rules and docs lines stay in
+the brief.
 `drover set <fleet> <role> --harness <name>` switches one role.
 
 #2571: every lane brief lists the repo's `.agents/skills/<name>/SKILL.md` skills under "Your skills", one line each

@@ -903,7 +903,14 @@ fn security_job_is_built_in_off_and_runs_by_hand() {
         .expect("security lane");
     assert_eq!(spawn.str("role"), Some("security"));
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-98/.brief.md")).unwrap();
-    assert!(brief.contains("# ROLE: SECURITY"), "{brief}");
+    assert!(brief.contains("--role security`"), "{brief}");
+    let skill = run(
+        &c,
+        &Fake::default(),
+        &["help", "--skill", "--fleet", "sendmeter", "--role", "security"],
+    )
+    .1;
+    assert!(skill.contains("# ROLE: SECURITY"), "{skill}");
     assert!(brief.contains("`crates/core/src/hook.rs`"), "{brief}");
     assert!(brief.contains("drover security file sendmeter"), "{brief}");
 }

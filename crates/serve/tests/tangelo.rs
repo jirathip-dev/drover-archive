@@ -333,7 +333,7 @@ fn design_lane_spawns_but_never_moves_the_issue() {
     );
     let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/design-12/.brief.md")).unwrap();
     assert!(
-        brief.contains("# ROLE: DESIGNER") && brief.contains("owner's call"),
+        brief.contains("--role design`") && brief.contains("owner's call"),
         "{brief}"
     );
     let st = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
