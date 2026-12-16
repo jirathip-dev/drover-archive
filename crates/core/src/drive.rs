@@ -1781,13 +1781,15 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     let (mut res, mut go) = (Ok(()), !acts(&|a| a["step"] == "start" && stop(a["code"].as_str())));
     let taken = |n: &String| n.parse().is_ok_and(table::taken);
     let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n) && !taken(n));
+    let flying = crate::events::with_states(&events, |st| queue::flying(ctx, &events, st, fleet));
+    let new_slot = |n: &String| n.parse().is_ok_and(|n| crate::schedule::takes_slot(&flying, n));
     let mut firsts = true;
     for n in queued {
         let again = n.parse().is_ok_and(|n| crate::pending::requeued(&events, fleet, n));
         if !go {
             break;
         }
-        if !firsts && !again {
+        if !firsts && !again && new_slot(&n) {
             continue;
         }
         let at = (fleet, n.parse().ok(), "start");

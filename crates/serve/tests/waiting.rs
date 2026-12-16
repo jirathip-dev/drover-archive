@@ -360,7 +360,7 @@ fn waiting_lists_every_open_item_with_its_next_command() {
         "sendmeter #42 drive: pushed, CI green: review starts (8m) → drover spawn sendmeter 42 rev",
         "sendmeter #1 owner: an ask is open: the orchestrator thread first, then the owner · with the orchestrator (10m) · waits on: ask\n",
         "sendmeter #5 ci: CI is running (24m) · waits on: CI\n",
-        "sendmeter #10 drive: the lane is gone: respawn it (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n",
+        "sendmeter #10 drive: the lane is gone: respawn it (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live) · holds an in-flight slot\n",
         "sendmeter #12 drive: the check is gone: respawn it once it is quiet for stall_minutes (39m) → drover spawn sendmeter 12 rev --supersede",
         "sendmeter #14 drive: the check is gone: respawn it once it is quiet for stall_minutes (24m) → drive's next pass · waits on: review\n",
     ] {
@@ -792,10 +792,10 @@ fn each_waiting_line_names_its_wait_from_the_fixed_set() {
     assert_eq!(of(4), "merge");
     assert_eq!(of(5), "CI");
     assert_eq!(of(42), "review");
-    assert_eq!(of(10), "agent (impl, none live)");
+    assert_eq!(of(10), "agent (impl, none live) · holds an in-flight slot");
     assert_eq!(
         of(3),
-        "agent (impl, none live)",
+        "agent (impl, none live) · holds an in-flight slot",
         "a fix round waits on the impl it starts"
     );
 }

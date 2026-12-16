@@ -317,3 +317,56 @@ fn an_extended_issue_with_an_open_pr_starts_its_review_at_a_full_cap() {
     let last = spawns.last().unwrap();
     assert_eq!((last.issue, last.str("role")), (Some(2), Some("rev")), "{out}");
 }
+
+fn adopted(c: &drover::Ctx, n: u64) {
+    ev(
+        c,
+        n,
+        "pr-adopted",
+        json!({"pr": 20 + n, "branch": format!("feat-{n}"), "by": "owner"}),
+    );
+    open_pr(c, n);
+}
+
+#[test]
+fn over_the_cap_drive_starts_an_adopted_open_pr_issue_but_holds_one_with_no_pr() {
+    let c = setup("inflight-adopted", "max_in_flight = 2", &["4", "3"]);
+    building(&c, 1..=2);
+    adopted(&c, 3);
+    let out = drive(&c, &fake(&working(&c, &[1, 2])));
+    assert!(!out.contains("sendmeter #3 start: REFUSED"), "{out}");
+    let spawns = logged(&c, "spawn");
+    let last = spawns.last().unwrap();
+    assert_eq!((last.issue, last.str("role")), (Some(3), Some("impl")), "{out}");
+    assert!(out.contains("sendmeter #4 start: REFUSED IN_FLIGHT_CAP"), "{out}");
+    assert_eq!(state_of(&c, 4), "queued");
+}
+
+#[test]
+fn waiting_marks_an_open_pr_issue_with_no_live_lane_as_holding_an_in_flight_slot() {
+    let c = setup("inflight-idle-holder", "max_in_flight = 2", &["4", "3"]);
+    building(&c, 1..=2);
+    adopted(&c, 3);
+    building(&c, 3..=3);
+    let d = json!({"step": "start", "cmd": "drover spawn sendmeter 4 impl",
+        "result": "REFUSED IN_FLIGHT_CAP: 3/2 PRs in flight", "code": "IN_FLIGHT_CAP"});
+    ev(&c, 4, "driven", d);
+    let pr = json!({"number": 23, "state": "OPEN", "baseRefName": "staging", "headRefOid": "3".repeat(40)});
+    let r = fake(&working(&c, &[1, 2])).reply("gh pr view ", &pr.to_string());
+    let waiting = run(&c, &r, &["waiting", "sendmeter"]).1;
+    let row = |n: u64| {
+        let at = format!("sendmeter #{n} ");
+        waiting
+            .lines()
+            .find(|l| l.starts_with(&at))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let holds = "(impl, none live) · holds an in-flight slot";
+    assert!(row(3).contains(holds), "{waiting}");
+    assert!(!row(4).contains("holds an in-flight slot"), "{waiting}");
+    assert!(
+        row(1).contains("(impl live)") && !row(1).contains("holds an in-flight slot"),
+        "{waiting}"
+    );
+}

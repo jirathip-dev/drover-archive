@@ -270,11 +270,12 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
                 let flying = queue::flying(ctx, ev, st, g);
                 let starts = (live.iter().filter_map(|p| p.issue.filter(|_| p.fleet == *g)))
                     .filter(|n| !flying.contains(n) && !is_me(g, *n));
-                let busy = flying.iter().filter(|n| !is_me(g, **n)).count() + starts.count();
+                let busy = flying.len() + starts.count();
                 used += busy;
                 if let Some(cap) = f.in_flight_cap() {
                     s.flight_free.insert(g.clone(), cap.saturating_sub(busy));
                 }
+                s.flying.insert(g.clone(), flying);
                 let weight = f.weight.unwrap_or(1).max(1);
                 s.candidates
                     .extend(firsts(ctx, (ev, st, live), (g, f), entered.get(g.as_str())));
@@ -379,7 +380,8 @@ pub(crate) fn total_full(
     (fleet, issue): (&str, u64),
 ) -> Option<String> {
     let (prs, cap) = crate::queue::total(ctx, events, lanes, cfg)?;
-    (!prs.iter().any(|(f, n)| f == fleet && *n == issue)).then_some(())?;
+    let mine: Vec<u64> = prs.iter().filter(|p| p.0 == fleet).map(|p| p.1).collect();
+    crate::schedule::takes_slot(&mine, issue).then_some(())?;
     let plan = plan(ctx, cfg, events, pending, Some((fleet, issue, true)));
     let wait = |d: &Decision| matches!(d, Decision::Wait(w) if w.code == "IN_FLIGHT_CAP");
     plan.decision(fleet, issue).filter(|d| wait(d))?;

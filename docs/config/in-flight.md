@@ -5,6 +5,8 @@ or one held with an open PR); unset is 8, `0` is off. At the cap drive starts no
 and merging; `drover spawn` of a new issue is refused `IN_FLIGHT_CAP` unless `--force`. A start drive admitted holds a
 slot until its lane comes or `spawn_pending_max_secs` passes; the refusal names the issues with a lane or a PR, and
 counts those starting. Drive gives the free slots to the queue in order; the kicks it launched count no cap again.
+#3237: a start of an issue that already counts (one held or adopted with an open PR) takes no new slot, so it is
+never held `IN_FLIGHT_CAP`, by the fleet cap or the total; drive, `spawn` and the plan share that rule.
 
 ## One total for all fleets (#1801)
 

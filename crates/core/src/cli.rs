@@ -1740,12 +1740,21 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     }
                     let seen = flow.then(|| crate::flow::facts::Seen::load(ctx, &cfg)).transpose()?;
                     let bundles = crate::bundle::read(&ctx.state);
+                    let flying = (cfg
+                        .fleet
+                        .keys()
+                        .map(|f| (f.as_str(), queue::pr_holders(ctx, &events, &st, f))))
+                    .collect();
                     for w in rows.iter().filter(|_| !json) {
                         let place = at
                             .get(&w.lane)
                             .filter(|p| !p.is_empty())
                             .map_or(String::new(), |p| format!(" · {p}"));
                         let flow = crate::promise::waits(w, (&cfg, &st, &agents), seen.as_ref())?;
+                        let mark = queue::slot_mark(w, (&cfg, &st, &agents), &flying);
+                        let flow = flow
+                            .split_once('\n')
+                            .map_or(format!("{flow}{mark}"), |(a, b)| format!("{a}{mark}\n{b}"));
                         let tags = crate::bundle::tags(&events, &bundles, &st, (&w.fleet, w.issue));
                         writeln!(
                             out,

@@ -439,3 +439,27 @@ fn a_sweep_red_hold_skips_other_first_starts_in_drive_and_force_starts_one_logge
         (1, Some("SWEEP_RED"), Some("owner"))
     );
 }
+
+#[test]
+fn a_full_total_starts_an_adopted_open_pr_issue_but_holds_one_with_no_pr() {
+    let c = setup("total-adopted", "max_in_flight_total = 2");
+    building(&c, "a", &[1, 2]);
+    queue(&c, "b", "6");
+    queue(&c, "b", "5");
+    ev(
+        &c,
+        "b",
+        5,
+        "pr-adopted",
+        json!({"pr": 25, "branch": "feat-5", "by": "owner"}),
+    );
+    let cache = c.state.with_file_name("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let pr = json!({"ts": c.now, "pr": {"number": 25, "state": "OPEN"}});
+    std::fs::write(cache.join("pr-b-5.json"), pr.to_string()).unwrap();
+    let out = run(&c, &fake(), &["drive"]).1;
+    assert!(!out.contains("b #5 start: REFUSED"), "{out}");
+    assert_eq!(state_of(&c, "b", 5), "impl", "{out}");
+    assert!(out.contains("b #6 start: REFUSED IN_FLIGHT_CAP"), "{out}");
+    assert_eq!(state_of(&c, "b", 6), "queued");
+}

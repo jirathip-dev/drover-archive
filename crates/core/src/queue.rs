@@ -554,6 +554,29 @@ pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &st
         .collect()
 }
 
+pub(crate) fn pr_holders(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
+    let open = |n: &u64| crate::gh::cached_pr(ctx, fleet, *n).at("state") == "OPEN";
+    flying(ctx, events, st, fleet).into_iter().filter(open).collect()
+}
+
+pub(crate) fn slot_mark(
+    w: &crate::waiting::Waiting,
+    (cfg, st, agents): (&crate::config::Config, &States, &[crate::session::Session]),
+    holders: &BTreeMap<&str, Vec<u64>>,
+) -> &'static str {
+    let pipe = cfg.fleet.get(&w.fleet).map(Fleet::flow);
+    let lane = (st.get(&(w.fleet.clone(), w.issue))).and_then(|s| s.lanes.iter().find(|l| *l.1 == w.lane));
+    let role = lane.map_or(pipe.map_or("impl", |p| p.start()), |l| l.0.as_str());
+    let idle = crate::promise::On::of(w, role, |r| pipe.is_some_and(|p| p.is_check(r))) == crate::promise::On::Agent
+        && !agents.iter().any(|a| a.name == w.lane);
+    let held = (holders.get(w.fleet.as_str())).is_some_and(|v| !crate::schedule::takes_slot(v, w.issue));
+    if idle && held {
+        " · holds an in-flight slot"
+    } else {
+        ""
+    }
+}
+
 /// Every unpaused fleet's PRs in flight as (fleet, issue) and `max_in_flight_total`, unless `0` turns it off.
 pub fn total(
     ctx: &crate::Ctx,
@@ -605,7 +628,7 @@ pub fn flight_full(
     f: &Fleet,
     (fleet, n): (&str, u64),
 ) -> Option<(Vec<u64>, usize, usize)> {
-    let (v, starts, cap) = flight(ctx, events, st, f, fleet).filter(|(v, ..)| !v.contains(&n))?;
+    let (v, starts, cap) = flight(ctx, events, st, f, fleet).filter(|(v, ..)| crate::schedule::takes_slot(v, n))?;
     let starts = starts.into_iter().filter(|&m| m != n).count();
     (v.len() + starts >= cap).then_some((v, starts, cap))
 }

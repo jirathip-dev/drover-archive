@@ -47,8 +47,14 @@ pub struct Snapshot {
     pub candidates: Vec<Candidate>,
     pub total_free: Option<usize>,
     pub flight_free: BTreeMap<String, usize>,
+    pub flying: BTreeMap<String, Vec<u64>>,
     pub hosts: Vec<Host>,
     pub fleet_start_max: usize,
+}
+
+/// Whether a start of issue `n` takes a new in-flight slot: not when `flying`, its fleet's issues in flight, already holds one.
+pub fn takes_slot(flying: &[u64], n: u64) -> bool {
+    !flying.contains(&n)
 }
 
 /// What the plan does with a candidate.
@@ -142,10 +148,11 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
             .map(|(a, _)| who(a))
             .collect()
     };
-    if c.first && free.flight.get(&c.fleet) == Some(&0) {
+    let takes = c.first && takes_slot(s.flying.get(&c.fleet).map_or(&[], Vec::as_slice), c.n);
+    if takes && free.flight.get(&c.fleet) == Some(&0) {
         return Decision::Held(Refusal::new("IN_FLIGHT_CAP", format!("{} max_in_flight full", c.fleet)));
     }
-    if c.first && free.total == 0 {
+    if takes && free.total == 0 {
         return Decision::Wait(Refusal::new("IN_FLIGHT_CAP", admitted(true, None).join(", ")));
     }
     let hosts = hosts_for(s, ahead, c);
@@ -175,7 +182,7 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
         };
         return Decision::Wait(Refusal::new("SPAWN_PENDING", by.unwrap_or_else(full)));
     };
-    if c.first {
+    if takes {
         free.total = free.total.saturating_sub(1);
         if let Some(f) = free.flight.get_mut(&c.fleet) {
             *f -= 1;
@@ -279,6 +286,7 @@ mod tests {
             candidates,
             total_free: None,
             flight_free: BTreeMap::new(),
+            flying: BTreeMap::new(),
             hosts,
             fleet_start_max: 2,
             starting: BTreeSet::new(),
