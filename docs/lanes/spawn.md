@@ -162,6 +162,10 @@ over 150 lines, bad `roles:`/`paths:`, or `.agents/instructions.md` over 40 line
 over the cap is listed in `.drover/skill-baseline.toml` (`<skill> = <lines>`): it may not grow past its entry, and the
 entry is dropped once the file is within 150 lines (a stale entry fails too).
 
+`drover doctor` prints `! instructions <fleet> — legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md on <branch>)`
+for each fleet whose integration head (the forge's branch, or `origin/<branch>` in its clone) still has a root
+`AGENTS.md` or `CLAUDE.md` and no `.agents/instructions.md` (#3247), until that repo's move PR lands.
+
 `drover skill weight` (#3017, the nightly `local/brief-weight` gate) reports, per lane role, the tokens (bytes
 / 4) of the brief it sees: its role prompt, the usage doc, `.drover/rules.md`, `AGENTS.md`, and the repo instructions
 with its skills index (skill bodies, read on demand, are not counted). It exits 1 when a role has no entry in

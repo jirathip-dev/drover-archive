@@ -224,6 +224,7 @@ fn local_rows(ctx: &Ctx, r: &dyn Runner, (name, fleet): (&str, &crate::config::F
             .then(|| crate::clone::doctor(r, name, &fleet.local_path())),
     );
     rows.extend(crate::promote::doctor_row(r, (name, fleet)));
+    rows.extend(crate::spawn::repo::legacy_row(r, (name, fleet)));
     if let Some((ours, line)) = crate::forge::local::doctor_hook(ctx, (name, fleet)) {
         row(rows, ours, '✗', &line);
     }

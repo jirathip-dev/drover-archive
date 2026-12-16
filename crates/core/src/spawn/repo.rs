@@ -52,6 +52,22 @@ pub(crate) fn clear_locks(
 
 pub(crate) const INSTRUCTIONS: &str = ".agents/instructions.md";
 
+pub(crate) fn legacy_row(r: &dyn Runner, (name, f): (&str, &Fleet)) -> Option<String> {
+    let (dir, prefix) = f
+        .forge_dir()
+        .map_or_else(|| (f.local_path(), "refs/remotes/origin/"), |d| (d, "refs/heads/"));
+    let at = format!("{prefix}{}", f.integration);
+    let has = |path: &str| crate::forge::git::has_path(r, &dir, &at, path);
+    let found: Vec<&str> = crate::providers::LEGACY_FILES.into_iter().filter(|p| has(p)).collect();
+    (!found.is_empty() && !has(INSTRUCTIONS)).then(|| {
+        format!(
+            "! instructions {name} — legacy ({}; no {INSTRUCTIONS} on {}) → its move issue's PR writes {INSTRUCTIONS}",
+            found.join(", "),
+            f.integration
+        )
+    })
+}
+
 pub(crate) fn agents(
     wt: &Path,
     instructions: Option<String>,

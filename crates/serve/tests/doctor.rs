@@ -1003,3 +1003,52 @@ fn an_explore_fleet_shows_its_recipe_row() {
         "{l}"
     );
 }
+
+struct ForgeGit(Fake);
+
+impl Runner for ForgeGit {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        if prog == "git" {
+            return Real.run(prog, args);
+        }
+        self.0.run(prog, args)
+    }
+}
+
+#[test]
+fn doctor_lists_a_fleet_still_legacy_until_its_integration_head_has_agents_instructions() {
+    let row = |files: &[(&str, &str)], name: &str| {
+        let repo = crate::promote::setup_local_repo(name, files);
+        let conf = crate::promote::local_config(&repo.forge, &repo.work, "", "");
+        let c = ctx(&repo.dir, &conf);
+        let (_, out) = run(&c, &ForgeGit(Fake::default()), &["doctor"]);
+        let line = out
+            .lines()
+            .find(|l| l.contains("instructions sendmeter"))
+            .map(String::from);
+        (repo, c, line)
+    };
+    let (repo, c, legacy) = row(&[("AGENTS.md", "a\n"), ("CLAUDE.md", "c\n")], "instr-legacy");
+    assert_eq!(
+        legacy.as_deref(),
+        Some("! instructions sendmeter — legacy (AGENTS.md, CLAUDE.md; no .agents/instructions.md on staging) → its move issue's PR writes .agents/instructions.md")
+    );
+    let g = |a: &[&str]| {
+        assert!(Command::new("git")
+            .arg("-C")
+            .arg(&repo.work)
+            .args(a)
+            .status()
+            .unwrap()
+            .success());
+    };
+    std::fs::create_dir_all(repo.work.join(".agents")).unwrap();
+    std::fs::write(repo.work.join(".agents/instructions.md"), "# sendmeter\n").unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "move"]);
+    g(&["push", "-q", "origin", "staging"]);
+    let (_, out) = run(&c, &ForgeGit(Fake::default()), &["doctor"]);
+    assert!(!out.contains("instructions sendmeter"), "{out}");
+    let (_, _, none) = row(&[], "instr-none");
+    assert_eq!(none, None, "a repo with no agent files is not Legacy");
+}
