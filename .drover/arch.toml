@@ -840,6 +840,39 @@ pattern = "update-ref"
 paths = ["crates/core/src/cut.rs", "crates/core/src/cut/**", "crates/core/src/promote.rs"]
 reason = "#2787, #2897: main promotion and version tags always go through git push so pre-receive guards run"
 
+[[seam]]
+name = "provider-facts"
+pattern = '(hit your|usage|rate|weekly|5-hour|five-hour) limit| /login\b|rate_limit_error|not logged in|please log ?in'
+owner = ["crates/core/src/providers/**"]
+paths = ["crates/*/src/**"]
+ignore_case = true
+shadow = true
+why = "rules.md 25: provider login, status and limit facts live in the shed catalog"
+
+[[seam]]
+name = "remote-exec"
+pattern = "\\b(ssh|scp|rsync)[\" ]|GIT_SSH_COMMAND|StrictHostKeyChecking|ControlMaster"
+owner = ["crates/core/src/shed.rs"]
+paths = ["crates/*/src/**"]
+shadow = true
+why = "rules.md 26: run remote commands and copy files through shed exec and file.*"
+
+[[seam]]
+name = "shed-protocol"
+pattern = 'shed\.sock|shed_server::|UnixStream::connect'
+owner = ["crates/core/src/shed.rs"]
+paths = ["crates/*/src/**"]
+shadow = true
+why = "rules.md 26: talk to shed only through shed-client"
+
+[[seam]]
+name = "credentials"
+pattern = '\.credentials\.json|\.claude\.json|~/\.claude\b|auth\.json|(find|add)-generic-password|oauth_?token|_API_KEY\b'
+owner = ["crates/core/src/providers/**"]
+paths = ["crates/*/src/**"]
+shadow = true
+why = "rules.md 27: shed owns logins, tokens and accounts"
+
 [[ban]]
 pattern = "bombadil"
 paths = ["crates/**/*.rs"]

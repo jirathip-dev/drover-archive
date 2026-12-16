@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
+mod seam;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arch {
@@ -29,6 +31,8 @@ struct Arch {
     shared: Vec<String>,
     #[serde(default)]
     append_only: Vec<String>,
+    #[serde(default)]
+    seam: Vec<seam::Seam>,
 }
 
 impl Arch {
@@ -188,13 +192,13 @@ pub fn check(
         diff = changes(&o.stdout);
         let o = r.run("git", &argv(&["show", &format!("{b}:./{}", config.display())]))?;
         if o.code == 0 {
-            let f: Frozen = toml::from_str(&o.stdout).with_context(|| format!("parsing {b}:{}", config.display()))?;
-            frozen = f;
+            frozen = toml::from_str(&o.stdout).with_context(|| format!("parsing {b}:{}", config.display()))?;
         }
     }
     let mut files = vec![];
     walk(Path::new("."), &a.named(), &mut files);
     files.sort();
+    let (gate, shadow) = seam::findings(&a.seam, &files, since.map(|_| diff.as_slice()))?;
     let (mut bad, mut now, mut crossed) = (vec![], BTreeMap::<String, usize>::new(), BTreeSet::new());
     let (today, mut due) = (crate::lesson::ymd(crate::clock::now() / 86_400), vec![]);
     for p in &files {
@@ -266,6 +270,7 @@ pub fn check(
     let stale = listed.iter().filter(|k| ruled(k) && !now.contains_key(**k));
     bad.extend(stale.map(|k| format!("{k}: no longer over its limit: delete it from {base_path}")));
     bad.extend(due);
+    bad.extend(gate);
     bad.extend(frozen_adds(&a, &frozen, &diff));
     bad.extend(unsized_shared(&a, config));
     bad.extend(stale_generated(&a, Path::new("."), r)?);
@@ -298,8 +303,9 @@ pub fn check(
         }
         return Ok(i32::from(!grown.is_empty()));
     }
-    bad.iter().try_for_each(|b| writeln!(out, "{b}"))?;
-    writeln!(out, "arch-check: {} files, {} violations", files.len(), bad.len())?;
+    bad.iter().chain(&shadow).try_for_each(|b| writeln!(out, "{b}"))?;
+    let (n, quiet) = (bad.len(), seam::tail(&shadow));
+    writeln!(out, "arch-check: {} files, {n} violations{quiet}", files.len())?;
     Ok(i32::from(!bad.is_empty()))
 }
 

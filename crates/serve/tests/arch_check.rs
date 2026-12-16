@@ -565,7 +565,10 @@ fn the_repos_provider_ban_fails_a_web_file_naming_a_provider() {
 }
 
 fn repo_conf() -> String {
-    let conf = include_str!("../../../.drover/arch.toml");
+    let conf = include_str!("../../../.drover/arch.toml")
+        .split_once("\n[[seam]]")
+        .unwrap()
+        .0;
     let (head, rest) = conf.split_once("generated = [").unwrap();
     let rest = rest.split_once("]\n").unwrap().1;
     let rest = rest
@@ -939,4 +942,124 @@ fn release_prs_skip_only_the_watched_key_docs_check_in_gatekeeper() {
     let docs = &conf["docs"];
     assert_eq!(docs["watch_skip_heads"], toml::Value::Array(vec!["release/*".into()]));
     assert!(docs["watch"].as_array().is_some_and(|w| !w.is_empty()));
+}
+
+const SEAM: &str = r##"
+[[seam]]
+name = "hub"
+pattern = '\bhub (pr|issue)\b'
+owner = ["src/forge/**"]
+why = "#2346: the forge layer owns hub"
+"##;
+
+fn seam_repo(name: &str, arch: &str) -> std::path::PathBuf {
+    let old = "fn old() { run(\"hub pr view\"); }\n";
+    committed(name, arch, &[("src/forge/hub.rs", "fn f() {}\n"), ("src/old.rs", old)])
+}
+
+fn add_hub_lines(d: &Path) {
+    std::fs::write(
+        d.join("src/forge/hub.rs"),
+        "fn f() {}\nfn g() { run(\"hub pr list\"); }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("src/new.rs"), "fn n() {\n    run(\"hub issue list\");\n}\n").unwrap();
+    git(d, &["add", "-A"]);
+}
+
+#[test]
+fn a_seam_match_added_outside_its_owner_fails_base_and_one_inside_or_already_there_passes() {
+    let d = seam_repo("arch-seam", SEAM);
+    add_hub_lines(&d);
+    let (code, out) = arch(&d, &["--base", "HEAD"]);
+    assert_eq!(code, 1, "{out}");
+    let want = "seam hub: src/new.rs:2: use src/forge/**: #2346: the forge layer owns hub";
+    assert!(out.contains(want), "{out}");
+    assert!(out.contains("1 violations"), "{out}");
+    assert!(
+        !out.contains("src/forge/hub.rs") && !out.contains("src/old.rs"),
+        "{out}"
+    );
+    let (code, out) = arch(&d, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("seam hub: src/old.rs:1: use src/forge/**"), "{out}");
+    assert!(out.contains("2 violations"), "{out}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_shadow_seam_reports_its_match_and_does_not_fail() {
+    let d = seam_repo("arch-seam-shadow", &format!("{SEAM}shadow = true\n"));
+    add_hub_lines(&d);
+    let (code, out) = arch(&d, &["--base", "HEAD"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("shadow seam hub: src/new.rs:2: use src/forge/**"), "{out}");
+    assert!(out.contains("0 violations, 1 shadow"), "{out}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_bad_seam_regex_or_an_owner_matching_no_file_is_a_config_error_naming_the_seam() {
+    let d = seam_repo("arch-seam-bad", &SEAM.replace("(pr|issue)", "(pr|issue"));
+    let (code, out) = arch(&d, &[]);
+    assert_ne!(code, 0, "{out}");
+    assert!(
+        out.contains("seam `hub`: bad pattern `\\bhub (pr|issue\\b`: an unclosed `(`"),
+        "{out}"
+    );
+    std::fs::write(d.join(".drover/arch.toml"), SEAM.replace("src/forge/**", "src/gone/**")).unwrap();
+    let (code, out) = arch(&d, &[]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("seam `hub`: owner `src/gone/**` matches no file"), "{out}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+fn repo_seam(name: &str, inside: &str, line: &str) {
+    let seams = include_str!("../../../.drover/arch.toml")
+        .split_once("\n[[seam]]")
+        .unwrap()
+        .1;
+    let outside = "crates/core/src/x.rs";
+    let files = [
+        ("crates/core/src/providers/mod.rs", "fn p() {}\n"),
+        ("crates/core/src/shed.rs", "fn s() {}\n"),
+        (outside, "fn x() {}\n"),
+    ];
+    let d = committed(&format!("arch-seam-{name}"), &format!("[[seam]]{seams}"), &files);
+    for f in [outside, inside] {
+        let was = std::fs::read_to_string(d.join(f)).unwrap();
+        std::fs::write(d.join(f), format!("{was}fn added() {{\n    {line}\n}}\n")).unwrap();
+    }
+    let (code, out) = arch(&d, &["--base", "HEAD"]);
+    std::fs::remove_dir_all(&d).unwrap();
+    assert_eq!(code, 0, "a repo seam starts in shadow: {out}");
+    let owner = inside.replace("mod.rs", "**");
+    let want = format!("shadow seam {name}: {outside}:3: use {owner}");
+    assert!(out.contains(&want), "{out}");
+    assert!(!out.contains(&format!("{inside}:3")), "{out}");
+    assert!(out.contains("0 violations, 1 shadow"), "{out}");
+}
+
+#[test]
+fn rule_25_provider_facts_outside_the_providers_folder_are_reported() {
+    let line = r#"if screen.contains("You've hit your limit") {"#;
+    repo_seam("provider-facts", "crates/core/src/providers/mod.rs", line);
+}
+
+#[test]
+fn rule_26_ssh_plumbing_outside_shed_is_reported() {
+    let line = r#"r.run("ssh", &argv(&[host, "uptime"]))?;"#;
+    repo_seam("remote-exec", "crates/core/src/shed.rs", line);
+}
+
+#[test]
+fn rule_27_a_shed_socket_client_outside_shed_is_reported() {
+    let line = r#"let c = UnixStream::connect(home.join("shed.sock"))?;"#;
+    repo_seam("shed-protocol", "crates/core/src/shed.rs", line);
+}
+
+#[test]
+fn rule_28_a_credentials_path_outside_the_providers_folder_is_reported() {
+    let line = r#"let creds = home.join(".claude/.credentials.json");"#;
+    repo_seam("credentials", "crates/core/src/providers/mod.rs", line);
 }

@@ -132,6 +132,29 @@ shared = ["src/engine.rs", "tests/**"]
 
 The lesson lane turns a repeated layer crossing or banned call into a `[[layer]]` or `[[ban]]` entry.
 
+## Seams (#2346)
+
+Once a scattered concept is pulled into one module, a `[[seam]]` keeps it there: a line matching `pattern` outside
+`owner` is reported as `seam <name>: <file>:<line>: use <owner>: <why>`. With `--base` only the lines the diff adds
+are judged, so an existing scatter does not turn CI red when a rule lands; without it every match is reported.
+
+```toml
+[[seam]]
+name = "gh"                            # the concept
+pattern = '\bgh (pr|issue|api)\b'      # matched per line
+owner = ["crates/core/src/forge/**"]   # globs allowed to match it; empty: no module may
+paths = ["crates/*/src/**"]            # optional: the files it judges (default every source file, the `//` languages)
+why = "#2346: the forge layer owns gh" # optional, printed with a finding
+ignore_case = false                    # optional
+shadow = true                          # optional: reported as `shadow seam …`, never failing
+```
+
+`pattern` is a regex subset: literals, `.`, `[…]` classes and ranges, `\d \w \s \b`, `\` before punctuation,
+`( | )`, `(?: )`, `* + ?`, `^ $`. Anything else, a bad regex, or an `owner` glob that matches no file is a config
+error naming the seam, never a silent pass. `//` comment lines are skipped, and `#[cfg(test)]` blocks inside a
+source file are not told apart: leave test folders out with `paths`. A new seam starts with `shadow = true`; once
+it has run clean on real PRs (no `shadow seam` line a reviewer had to excuse), deleting `shadow` makes it gate.
+
 Another repo's CI runs it with the reusable workflow:
 
 ```yaml
