@@ -1356,7 +1356,7 @@ printf 'version %s\\n' \"$v\" > docs/version.md\n\
 for f in changelog.d/*.md; do [ -f \"$f\" ] && cat \"$f\"; done > docs/unreleased.md\n\
 exit 0\n";
 
-fn generated_repo(name: &str, generate: &str) -> Repo {
+pub(crate) fn generated_repo(name: &str, generate: &str) -> Repo {
     let release = format!("{generate}[[target]]\nkind = \"cargo\"\n");
     setup_repo(
         name,

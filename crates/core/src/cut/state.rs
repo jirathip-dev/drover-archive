@@ -211,6 +211,7 @@ pub(crate) fn is_bump_issue(events: &[Event], fleet: &str, issue: u64) -> bool {
 /// A release bump issue's card: the halt as `drover release <fleet> status` names it, and the answers that can work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Halt {
+    pub code: Option<String>,
     pub why: String,
     pub force: bool,
     pub abort: bool,
@@ -230,11 +231,13 @@ pub fn halt(events: &[Event], fleet: &str, issue: u64) -> Option<Halt> {
     let rel = active(events, fleet).filter(|r| r.issue == issue)?;
     Some(match &rel.phase {
         Phase::Failed { step, code, reason } => Halt {
+            code: Some(code.clone()),
             why: format!("{code}: {reason}"),
             force: matches!(code.as_str(), "PROMOTE_BLOCKED" | "PROMOTE_GUARD"),
             abort: *step == FailStep::BumpPr,
         },
         p => Halt {
+            code: None,
             why: format!("release {} at {}: no halt recorded", rel.tag, super::phase_word(p)),
             force: false,
             abort: rel.merge_sha.is_none(),
@@ -351,6 +354,7 @@ mod tests {
         let at = |e: Event| halt(&[started_patch(), e], "drover", 500).unwrap();
         let red = at(fail("bump-pr", "REV_FAIL"));
         assert_eq!(red.why, "REV_FAIL: why");
+        assert_eq!(red.code.as_deref(), Some("REV_FAIL"));
         assert_eq!(red.choices(), ["resume", "abort"]);
         for code in ["PROMOTE_BLOCKED", "PROMOTE_GUARD"] {
             assert_eq!(at(fail("promote", code)).choices(), ["resume", "force resume"]);

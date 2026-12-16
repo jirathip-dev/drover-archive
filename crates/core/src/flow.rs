@@ -94,8 +94,17 @@ pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::wa
         let due = step.now.due().filter(|_| step.now.hold().is_none());
         said_refusals(&seen, s, step, w, due);
         said_tail(seen.events(), s, step, w, (due, &today));
+        said_halt(seen.events(), w);
     }
     Ok(())
+}
+
+fn said_halt(events: &[crate::events::Event], w: &mut crate::waiting::Waiting) {
+    let Some(h) = crate::cut::state::halt(events, &w.fleet, w.issue).filter(|h| h.code.is_some()) else {
+        return;
+    };
+    w.next_cmd = Some(format!("drover release {} resume", w.fleet));
+    w.what = format!("{}: {}", w.what, h.why);
 }
 
 fn said_head(

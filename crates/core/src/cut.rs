@@ -459,16 +459,9 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &s
         print_dry_run(out, (fleet, f), &plan)?;
         return Ok(0);
     }
+    let bumped = commit_and_push_bump(r, (&dir, scratch.path(), is_local), staging_sha.as_str(), &plan);
     let rel = record_start(ctx, cfg, r, (fleet, opts.bump), &plan, staging_sha.as_str())?;
-    bump_step(
-        ctx,
-        cfg,
-        r,
-        out,
-        (fleet, f, &rel),
-        (&dir, scratch.path(), is_local),
-        (&plan, staging_sha.as_str()),
-    )?;
+    bump_step(ctx, cfg, r, out, (fleet, f, &rel), staging_sha.as_str(), bumped)?;
     drop(lock);
     if opts.wait {
         return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
@@ -594,10 +587,10 @@ fn bump_step(
     r: &dyn Runner,
     out: &mut dyn Write,
     (fleet, f, rel): (&str, &Fleet, &Release),
-    (dir, worktree, is_local): (&Path, &Path, bool),
-    (plan, staging_sha): (&CutPlan, &str),
+    staging_sha: &str,
+    bumped: Result<Option<(String, Vec<String>)>>,
 ) -> Result<()> {
-    let bumped = commit_and_push_bump(r, (dir, worktree, is_local), staging_sha, plan).and_then(|b| {
+    let bumped = bumped.and_then(|b| {
         b.map(|(head, paths)| open_bump_pr(ctx, cfg, r, out, (fleet, f, rel), (&head, &paths)).map(|pr| (head, pr)))
             .transpose()
     });
@@ -1029,16 +1022,9 @@ fn resume_bump_step(
             ),
         );
     }
+    let bumped = commit_and_push_bump(r, (&dir, scratch.path(), is_local), staging_sha.as_str(), &plan);
     emit_resumed(ctx, cfg, fleet, rel, (FailStep::BumpPr, staging_sha.as_str(), by))?;
-    bump_step(
-        ctx,
-        cfg,
-        r,
-        out,
-        (fleet, f, rel),
-        (&dir, scratch.path(), is_local),
-        (&plan, staging_sha.as_str()),
-    )?;
+    bump_step(ctx, cfg, r, out, (fleet, f, rel), staging_sha.as_str(), bumped)?;
     if opts.wait {
         return wait_loop(ctx, cfg, r, out, fleet, opts.timeout);
     }

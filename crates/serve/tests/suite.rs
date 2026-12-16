@@ -393,6 +393,8 @@ mod reclaim;
 mod release;
 #[path = "release_card.rs"]
 mod release_card;
+#[path = "release_halt.rs"]
+mod release_halt;
 #[path = "remote_rules.rs"]
 mod remote_rules;
 #[path = "remote_sheet.rs"]
