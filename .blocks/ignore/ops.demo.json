@@ -21,6 +21,11 @@
   },
   {
     "rule": "lint/placeholder",
+    "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-explore",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
     "at": "screen#desk-ops-acme-api/section#jobs/list#jobs-list/row#job-flaky",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },

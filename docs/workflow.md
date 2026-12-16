@@ -143,6 +143,7 @@ flowchart TD
     other -.- k_transcript_days(["transcript_days = 30"])
     other -.- k_result_max_age_days(["result_max_age_days = 14"])
     other -.- k_sweep_hours(["sweep_hours = 24"])
+    other -.- k_explore_hours(["explore_hours = 24"])
     other -.- k_explore_minutes(["explore_minutes = 12"])
     other -.- k_explore_ready_secs(["explore_ready_secs = 120"])
     other -.- k_explore_step_minutes(["explore_step_minutes = 45"])

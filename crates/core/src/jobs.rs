@@ -59,6 +59,8 @@ pub struct Job {
     pub queue: Place,
     pub empty: Option<String>,
     pub vars: Option<String>,
+    #[serde(default)]
+    pub repro: bool,
 }
 
 const BUILTIN_VARS: [&str; 9] = [
@@ -434,6 +436,9 @@ fn file(
     let mark = ["architect", "design"].contains(&job.role.as_str());
     let mut d = json!({"job": name, "title": title});
     let mut op = crate::queue::op("add", &[n], job.queue == Place::Top, None, None, None);
+    if job.repro {
+        op.put("repro", json!(true));
+    }
     if mark {
         op.put(&job.role, json!(true));
     } else {

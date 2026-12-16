@@ -131,19 +131,28 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             let by = crate::orchestrator::actor();
             closed(ctx, cfg, r, out, (&fleet, issue), (&format!("closed ({reason})"), &by))?;
         }
-        Verb::Reopen { fleet, issue } => reopen(ctx, cfg, r, out, &fleet, issue)?,
+        Verb::Reopen { fleet, issue } => {
+            let by = serde_json::json!({"by": crate::orchestrator::actor()});
+            reopen(ctx, cfg, r, out, (&fleet, issue), by)?;
+        }
         Verb::Ls { fleet, state } => ls(ctx, cfg, r, out, &fleet, &state)?,
         Verb::Import { fleet, issues } => return import(ctx, cfg, r, out, &fleet, &issues),
     }
     Ok(0)
 }
 
-fn reopen(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, issue: u64) -> Result<()> {
+pub(crate) fn reopen(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    d: serde_json::Value,
+) -> Result<()> {
     cfg.fleet(fleet)?.tracker(ctx, r).reopen(issue)?;
     crate::gh::forget_closed(ctx, fleet);
     let st = crate::events::fold(&crate::events::working(&ctx.state)?);
     if st.get(&(fleet.into(), issue)).is_some_and(|s| s.state == "closed") {
-        let d = serde_json::json!({"by": crate::orchestrator::actor()});
         crate::events::emit(
             &ctx.state,
             cfg,

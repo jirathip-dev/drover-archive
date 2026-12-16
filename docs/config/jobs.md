@@ -11,6 +11,7 @@ A scheduled job is one config entry. `drover tick` runs each due job of each fle
 | `role` | the lane that works the issue; a role the fleet does not configure runs on impl's; `design` or `architect` queues the issue with that mark, never a spawn |
 | `queue` | `top` (default: its role spawned at once) or `end` (drive starts it in turn) |
 | `empty` | set: a lane that ends with nothing pushed closes its issue with this line and its undo list |
+| `repro` | `true`: each issue it files is queued `--repro` (its PR's first commit is a failing test) |
 | `vars` | a line like `"pinned {old}, latest {new}"`: the first line of the check's output it matches gives each `{name}` to the title and body; a failed check with no such line files nothing and logs `job-failed` with its output's tail. A title placeholder that is neither built in nor a var is a load error |
 
 Three layers, merged key by key: the built-in entry in `roles/jobs/`, then `[job.<name>]`, then
@@ -75,3 +76,13 @@ pin (exit 0) files nothing; a lookup error (exit 2) files nothing and logs `job-
 At most one issue per job is open, and a title that exists is never filed again. A job that fails to file logs
 `job-failed`, which alerts. The old `[fleet.<n>]` keys `lessons`, `triage`, `deps` and `hotspots` are still read under the
 fleet's own entry, with a doctor warning naming the lines that replace them.
+
+`explore` (#3015), off by default: a nightly UI exploration of one fleet's app in rotation, after the sweep, from the
+`## Explore` block of its `.drover/verify.md`. Each new violation files `explore: <property> at <route> (<fp8>)`,
+queued `--repro` at the end, at most `[limits] explore_items_max` a night (`docs/explore.md`). `every` is how often
+its check looks; the night's pace is `[limits] explore_hours`:
+
+```toml
+[fleet.web.job.explore]
+every = "1h"
+```

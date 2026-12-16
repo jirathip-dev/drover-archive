@@ -153,6 +153,25 @@
               "button": {
                 "action": "job-run",
                 "confirm": {
+                  "message": "As drover job acme-api explore: files only when its check fails, at most one open issue still holds.",
+                  "ok": "Run now",
+                  "title": "Run explore now?"
+                },
+                "label": "Run now",
+                "values": {
+                  "fleet": "acme-api",
+                  "job": "explore"
+                }
+              },
+              "id": "job-explore",
+              "subtitle": "off",
+              "title": "explore",
+              "type": "row"
+            },
+            {
+              "button": {
+                "action": "job-run",
+                "confirm": {
                   "message": "As drover job acme-api flaky: files only when its check fails, at most one open issue still holds.",
                   "ok": "Run now",
                   "title": "Run flaky now?"

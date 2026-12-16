@@ -46,6 +46,14 @@ pub fn issue_state(ctx: &Ctx, fleet: &str, issue: u64) -> Result<Option<IssueSta
     Ok(fold(&working(&ctx.state)?).remove(&(fleet.to_string(), issue)))
 }
 
+/// #3015: who closed fleet `fleet`'s #`n` last: the `by` of its newest `closed`, `closed-other` or `closed-dup` event (`external`: outside drover).
+pub fn closed_by<'a>(events: &'a [Event], fleet: &str, n: u64) -> Option<&'a str> {
+    let close = |e: &&Event| {
+        ["closed", "closed-other", "closed-dup"].contains(&e.kind.as_str()) && e.fleet == fleet && e.issue == Some(n)
+    };
+    events.iter().rfind(close).map(|e| e.str("by").unwrap_or_default())
+}
+
 pub fn branch_of(st: Option<&IssueState>, issue: u64) -> String {
     st.and_then(|s| s.branch.clone())
         .unwrap_or_else(|| format!("issue-{issue}"))

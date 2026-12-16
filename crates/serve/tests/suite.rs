@@ -169,6 +169,8 @@ mod events_log;
 mod events_tab;
 #[path = "explore.rs"]
 mod explore;
+#[path = "explore_job.rs"]
+mod explore_job;
 #[path = "extend_ask.rs"]
 mod extend_ask;
 #[path = "faults.rs"]

@@ -1,0 +1,13 @@
+every = "off"
+check = "{drover} explore {fleet} check"
+title = "{item}"
+role = "impl"
+queue = "end"
+repro = true
+body = """
+drover's nightly explore of `{fleet}`'s app broke a property of its pack on the `{integration}` head (#3015).
+
+{report}
+
+1. Write the failing test first, in the app's own suite: the shrunk steps above from a fresh start, the property's check at the end. With no cheap test, the PR's `## Repro` names the replay line above as its verify step.
+2. Fix the root cause in one PR. The next explore replays this trace first: green stays closed, red again reopens a closed unmerged issue once, and after a merge files a regression."""

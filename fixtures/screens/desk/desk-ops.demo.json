@@ -111,6 +111,12 @@
               "type": "row"
             },
             {
+              "id": "job-explore",
+              "subtitle": "off",
+              "title": "explore",
+              "type": "row"
+            },
+            {
               "id": "job-flaky",
               "subtitle": "every 1h · last never · next 2026-10-31",
               "title": "flaky",

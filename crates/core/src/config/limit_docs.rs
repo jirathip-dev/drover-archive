@@ -211,6 +211,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "red sweeps one open cleanup issue may stay open through before every other queued issue's first start is held `SWEEP_RED` and one alert sent; the hold ends when it merges or closes (0: never held)",
     ),
     (
+        "explore_hours",
+        "the `explore` job asks for one explore run on the host this long after its last ask, for the fleet whose last read is oldest (0: never asks)",
+    ),
+    (
         "explore_minutes",
         "`drover explore <fleet> run` explores the app with the pinned tool and the property pack this long after replaying the stored traces; each violation's shrink gets as long again",
     ),
@@ -220,7 +224,15 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "explore_step_minutes",
-        "an explore run's recipe `build` and `seed` commands are each cut at this many minutes",
+        "an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each",
+    ),
+    (
+        "explore_items_max",
+        "new or regression issues one read of an explore run files; the other waiting traces go first the next night, oldest first",
+    ),
+    (
+        "explore_traces_max",
+        "stored explore traces per fleet; past it the traces green longest are dropped first",
     ),
     (
         "runners_wait_minutes",

@@ -63,9 +63,12 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `result_max_age_days` | `14` | a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again |
 | `sweep_hours` | `24` | the `cleanup` job asks for a sweep or cloud nightly dispatch of the integration head when the head moved and this long passed since the last one (0: off; per-fleet off: `[fleet.<n>] nightly = "off"` or `local_nightly = false`) |
 | `sweep_red_max` | `3` | red sweeps one open cleanup issue may stay open through before every other queued issue's first start is held `SWEEP_RED` and one alert sent; the hold ends when it merges or closes (0: never held) |
+| `explore_hours` | `24` | the `explore` job asks for one explore run on the host this long after its last ask, for the fleet whose last read is oldest (0: never asks) |
 | `explore_minutes` | `12` | `drover explore <fleet> run` explores the app with the pinned tool and the property pack this long after replaying the stored traces; each violation's shrink gets as long again |
 | `explore_ready_secs` | `120` | an explored app's `url` must answer 200 this soon after its `start`, or the run ends as not ready |
-| `explore_step_minutes` | `45` | an explore run's recipe `build` and `seed` commands are each cut at this many minutes |
+| `explore_step_minutes` | `45` | an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each |
+| `explore_items_max` | `3` | new or regression issues one read of an explore run files; the other waiting traces go first the next night, oldest first |
+| `explore_traces_max` | `50` | stored explore traces per fleet; past it the traces green longest are dropped first |
 | `runners_wait_minutes` | `5` | a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget |
 | `check_promote_heads` | `10` | a `check_on` host runs each PR head's check in shadow beside the main host until this many heads match it part for part, then its result decides; a red the main host's rerun turns green sends it back to shadow (0: trusted at once) |
 | `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |

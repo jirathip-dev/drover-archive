@@ -529,6 +529,15 @@
               "value": ""
             },
             {
+              "doc": "the `explore` job asks for one explore run on the host this long after its last ask, for the fleet whose last read is oldest (0: never asks)",
+              "keyboard": "number",
+              "label": "explore_hours",
+              "name": "limits.explore_hours",
+              "placeholder": "default 24",
+              "type": "text",
+              "value": ""
+            },
+            {
               "doc": "`drover explore <fleet> run` explores the app with the pinned tool and the property pack this long after replaying the stored traces; each violation's shrink gets as long again",
               "keyboard": "number",
               "label": "explore_minutes",
@@ -547,11 +556,29 @@
               "value": ""
             },
             {
-              "doc": "an explore run's recipe `build` and `seed` commands are each cut at this many minutes",
+              "doc": "an explore run's step is cut at this many minutes, and its recipe `build` and `seed` commands each",
               "keyboard": "number",
               "label": "explore_step_minutes",
               "name": "limits.explore_step_minutes",
               "placeholder": "default 45",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "new or regression issues one read of an explore run files; the other waiting traces go first the next night, oldest first",
+              "keyboard": "number",
+              "label": "explore_items_max",
+              "name": "limits.explore_items_max",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "stored explore traces per fleet; past it the traces green longest are dropped first",
+              "keyboard": "number",
+              "label": "explore_traces_max",
+              "name": "limits.explore_traces_max",
+              "placeholder": "default 50",
               "type": "text",
               "value": ""
             },

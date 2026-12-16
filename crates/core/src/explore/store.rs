@@ -72,6 +72,17 @@ impl Store {
         }
     }
 
+    /// Drop `fp`'s record and tool trace; one already gone is no error.
+    pub fn remove(&self, fp: &str) -> Result<()> {
+        for ext in ["json", "bin"] {
+            match std::fs::remove_file(self.0.join(format!("{fp}.{ext}"))) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Write `rec` and, when given, its tool trace; each file lands by rename, so writing it twice does what writing it once did.
     pub fn put(&self, rec: &TraceRecord, trace: Option<&Path>) -> Result<()> {
         std::fs::create_dir_all(&self.0)?;

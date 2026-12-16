@@ -414,6 +414,30 @@ pub(crate) fn has_daily(r: &dyn Runner, f: &crate::config::Fleet, home: &Path, h
     !plan::daily(f, &tiers, cov).parts.is_empty()
 }
 
+/// #3015: why the `explore` job waits on the sweep: a sweep run queued or running on the host, or fleet `f`'s `head` not swept yet while it has a local sweep.
+pub fn busy(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    events: &[Event],
+    (f, home, head): (&crate::config::Fleet, &Path, &str),
+) -> Result<Option<String>> {
+    for name in cfg.fleet.keys() {
+        if let Some(run) = runs::list(ctx, name, Some(plan::DAILY))?
+            .into_iter()
+            .find(|r| !r.finished())
+        {
+            return Ok(Some(format!(
+                "sweep run {} of {name} at {:.7} is {}",
+                run.id, run.sha, run.state
+            )));
+        }
+    }
+    let sweeps = cfg.limits.sweep_hours > 0 && f.nightly_target().runs_local_sweep() && has_daily(r, f, home, head);
+    let at = checks(events, &f.name).next_back().and_then(|e| e.str("sha"));
+    Ok((sweeps && at != Some(head)).then(|| format!("{head:.7} is not swept yet")))
+}
+
 /// Fleet `fleet`'s latest sweep verdict: `Ok(())` when green, `Err(why)` when none was read or it was red.
 pub fn standing(events: &[Event], fleet: &str) -> std::result::Result<(), String> {
     let Some(e) = checks(events, fleet).next_back() else {
