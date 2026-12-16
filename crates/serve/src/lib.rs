@@ -249,8 +249,7 @@ fn watch_mem(h: &Handover, ctx: &Ctx, r: &dyn Runner) {
         let limits = Config::kept(ctx).map(|c| c.limits).unwrap_or_default();
         drover_core::clock::sleep(Duration::from_secs(limits.serve_host_secs.max(1)));
         drover_sys::release_freed();
-        let rss = drover_core::runner::ok(r, "ps", &["-o", "rss=", "-p", &pid]);
-        let Some(mb) = rss.ok().and_then(|s| s.trim().parse::<u64>().ok()).map(|kb| kb >> 10) else {
+        let Some(mb) = drover_core::host::rss_kb(r, &pid).map(|kb| kb >> 10) else {
             continue;
         };
         let fresh = *first.get_or_insert(mb >= limits.serve_mem_mb);

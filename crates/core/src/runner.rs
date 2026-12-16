@@ -71,7 +71,7 @@ pub trait Runner: Sync {
         None
     }
     fn load(&self) -> Option<(f64, f64)> {
-        crate::gate_clock::load_on(self)
+        crate::host::load_on(self)
     }
     fn limits(&self) -> &Limits {
         Limits::fallback()
@@ -310,7 +310,7 @@ impl Runner for Real {
         drover_sys::cpu_ticks()
     }
     fn load(&self) -> Option<(f64, f64)> {
-        crate::gate_clock::local_load()
+        crate::host::local_load()
     }
 }
 
@@ -322,7 +322,7 @@ impl Runner for Bounded {
         drover_sys::cpu_ticks()
     }
     fn load(&self) -> Option<(f64, f64)> {
-        crate::gate_clock::local_load()
+        crate::host::local_load()
     }
     fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
         self.run_in(prog, args, "")

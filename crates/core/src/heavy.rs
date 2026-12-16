@@ -583,7 +583,7 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
     };
     let exec = |me: &Ticket| {
         let limits = r.limits();
-        let w = crate::gate_clock::Watch::new(limits, &crate::gate_clock::local_load, None);
+        let w = crate::gate_clock::Watch::new(limits, &crate::host::local_load, None);
         let args = ["-c".into(), me.cmd.clone()];
         let code = r.attached_until("bash", &args, crate::gate_clock::backstop(limits, 0), &|| w.stop())?;
         if code == 124 && w.stopped() {

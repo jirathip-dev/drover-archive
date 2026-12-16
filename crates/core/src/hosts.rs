@@ -909,7 +909,7 @@ fn rows(host: &str, history: &[crate::shed::proto::Sample], events: &[Event]) ->
             let row = Row {
                 ts: s.at,
                 host: host.into(),
-                cpu_idle: Some((100.0 * (1.0 - s.load_per_cpu)).clamp(0.0, 100.0).round()),
+                cpu_idle: Some(host::idle_of_load(s.load_per_cpu).round()),
                 pressure: s.mem_level.map(|l| match l {
                     MemLevel::Normal => 0,
                     MemLevel::Warn => 1,

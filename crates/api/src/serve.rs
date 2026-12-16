@@ -1703,9 +1703,7 @@ impl<'a> Server<'a> {
         });
         if !left.is_empty() {
             let pids = left.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(",");
-            let kb: f64 = crate::runner::ok(r, "ps", &["-o", "rss=", "-p", &pids]).map_or(0.0, |s| {
-                s.split_whitespace().filter_map(|k| k.parse::<f64>().ok()).sum()
-            });
+            let kb = crate::host::rss_kb(r, &pids).map_or(0.0, |k| f64::from(u32::try_from(k).unwrap_or(u32::MAX)));
             let mb = format!("{:.0}", kb / 1024.0);
             d.leftovers = Some(Leftovers { n: left.len(), mb });
         }

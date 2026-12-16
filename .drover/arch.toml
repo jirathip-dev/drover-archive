@@ -873,6 +873,13 @@ paths = ["crates/*/src/**"]
 shadow = true
 why = "rules.md 27: shed owns logins, tokens and accounts"
 
+[[seam]]
+name = "host-load"
+pattern = 'drover_sys::(load_avg|pressure_level)|sysctl|vm_stat|loadavg|/proc/stat|[-*/+]\s*\(?\w+\.load_per_cpu|load_per_cpu\s*[-*/+]|(rss|%cpu|pcpu)='
+owner = ["crates/core/src/host.rs", "crates/sys/src/lib.rs"]
+paths = ["crates/*/src/**"]
+why = "#2347: read host CPU, load, memory pressure and per-process CPU or memory through crate::host"
+
 [[ban]]
 pattern = "bombadil"
 paths = ["crates/**/*.rs"]

@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::events::{emit, working, Event};
-use crate::runner::{ok, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
 use serde::Serialize;
@@ -28,7 +28,7 @@ fn headless(cmd: &str) -> bool {
 
 /// This host's headless browser roots up `min_secs` or longer whose parent is pid 1 and whose command names no live lane's folder.
 pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, min_secs: u64) -> Result<Vec<Orphan>> {
-    let ps = ok(r, "ps", &["-axo", "pid=,ppid=,etime=,%cpu=,command="]).unwrap_or_default();
+    let ps = crate::host::cpu_rows(r);
     let row = |l: &str| {
         let w: Vec<&str> = l.split_whitespace().collect();
         let [pid, parent, up, cpu] = w.first_chunk::<4>()?;

@@ -599,11 +599,9 @@ impl Server<'_> {
     /// `/api/v1` p95 over `slo_api_p95_ms` for `slo_api_minutes`: one `slo-api`; held again, `slo-api-ok`.
     pub fn slo(&self, now: u64) {
         let pid = crate::runner::pid().to_string();
-        let kb = crate::runner::ok(&self.r, "ps", &["-o", "rss=", "-p", &pid]).map(|s| s.trim().parse::<u64>());
-        self.rss.store(
-            kb.ok().and_then(Result::ok).unwrap_or_default() / 1024,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let kb = crate::host::rss_kb(&self.r, &pid);
+        self.rss
+            .store(kb.unwrap_or_default() / 1024, std::sync::atomic::Ordering::Relaxed);
         let h = serde_json::to_vec(&self.numbers(now, minutes(self.ctx))).unwrap_or_default();
         drop(std::fs::write(self.ctx.state.with_file_name("serve-health.json"), h));
         let (Ok(cfg), Ok(ev)) = (Config::kept(self.ctx), working(&self.ctx.state)) else {

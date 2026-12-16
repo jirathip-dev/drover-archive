@@ -1,5 +1,5 @@
 use crate::config::Limits;
-use crate::runner::{ok, Runner};
+use crate::runner::{argv, ok, Runner};
 use crate::session::Session;
 use crate::shed::proto::Proc;
 use anyhow::Result;
@@ -7,6 +7,47 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const SPARE: &[&str] = &["shed", "drover", "launchd"];
+
+const LOAD: &str = "sysctl -n vm.loadavg hw.ncpu 2>/dev/null || { cut -d' ' -f1 /proc/loadavg; nproc; }";
+
+pub(crate) fn local_load() -> Option<(f64, f64)> {
+    let cores = std::thread::available_parallelism().ok()?.get();
+    Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))
+}
+
+pub(crate) fn load_on<R: Runner + ?Sized>(r: &R) -> Option<(f64, f64)> {
+    let o = r.run("sh", &argv(&["-c", LOAD])).ok().filter(|o| o.code == 0)?;
+    let mut lines = o.stdout.lines();
+    let load = lines.next()?.split_whitespace().find_map(|w| w.parse().ok())?;
+    Some((load, lines.next()?.trim().parse().ok()?))
+}
+
+/// The resident KB of the comma-separated `pids` on host `r`, summed; none when `ps` fails or names none.
+pub fn rss_kb(r: &dyn Runner, pids: &str) -> Option<u64> {
+    let out = ok(r, "ps", &["-o", "rss=", "-p", pids]).ok()?;
+    let kb: Vec<u64> = out.split_whitespace().filter_map(|k| k.parse().ok()).collect();
+    (!kb.is_empty()).then(|| kb.iter().sum())
+}
+
+/// Every process on host `r` as `ps`'s `pid ppid etime %cpu command` line.
+pub fn cpu_rows(r: &dyn Runner) -> String {
+    stdout(r, "ps", &["-axo", "pid=,ppid=,etime=,%cpu=,command="]).unwrap_or_default()
+}
+
+/// Percent of the CPUs idle at `per_cpu`, a `machine.stats` history sample's load per CPU.
+pub fn idle_of_load(per_cpu: f64) -> f64 {
+    (100.0 * (1.0 - per_cpu)).clamp(0.0, 100.0)
+}
+
+/// Percent of the CPUs busy at a history sample's load per CPU.
+pub fn busy_of_load(per_cpu: f64) -> f64 {
+    (per_cpu * 100.0).clamp(0.0, 100.0)
+}
+
+/// The load average of `cpus` CPUs at a history sample's load per CPU.
+pub fn load_of(per_cpu: f64, cpus: u64) -> f64 {
+    per_cpu * num(cpus)
+}
 
 /// `(pid, command, cwd)` of every process `lsof` sees, but `SPARE`, pid 1, this process and its parent.
 pub fn cwds(r: &dyn Runner) -> Vec<(String, String, String)> {

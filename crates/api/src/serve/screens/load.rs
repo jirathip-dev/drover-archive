@@ -126,8 +126,8 @@ fn owners(
 fn history(s: &MachineStats, since: u64) -> Vec<LoadSample> {
     let row = |x: &crate::shed::proto::Sample| LoadSample {
         at: x.at,
-        load: x.load_per_cpu * num(x.cpus),
-        cpu_busy: (x.load_per_cpu * 100.0).clamp(0.0, 100.0),
+        load: crate::host::load_of(x.load_per_cpu, x.cpus),
+        cpu_busy: crate::host::busy_of_load(x.load_per_cpu),
         mem_free_gb: gb(x.mem_free_mb),
         disk_free_gb: gb(x.disk_free_mb),
     };

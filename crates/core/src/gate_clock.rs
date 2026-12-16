@@ -1,13 +1,10 @@
 use crate::config::Limits;
-use crate::runner::{argv, Runner};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The variable naming the file a check's `drover heavy` records its slot waits in: `w <since> <ticket>` on joining the line, `h <at> <ticket> <why>` while it is held back, `r <at> <ticket>` once it runs or gives up.
 pub const WAITS: &str = "DROVER_SLOT_WAITS";
-
-const LOAD: &str = "sysctl -n vm.loadavg hw.ncpu 2>/dev/null || { cut -d' ' -f1 /proc/loadavg; nproc; }";
 
 /// `gate_check_max_minutes` (0: 3 × `gate_check_minutes`), never under `gate_check_minutes`.
 pub fn cap_minutes(l: &Limits) -> u64 {
@@ -204,18 +201,6 @@ pub fn holding(waits: &Path) -> Option<String> {
 /// The seconds a run started at `start` has waited for a heavy slot by now, from its slot wait records `waits`.
 pub fn waited(start: u64, waits: &Path) -> u64 {
     split_now(start, waits).1
-}
-
-pub(crate) fn local_load() -> Option<(f64, f64)> {
-    let cores = std::thread::available_parallelism().ok()?.get();
-    Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))
-}
-
-pub(crate) fn load_on<R: Runner + ?Sized>(r: &R) -> Option<(f64, f64)> {
-    let o = r.run("sh", &argv(&["-c", LOAD])).ok().filter(|o| o.code == 0)?;
-    let mut lines = o.stdout.lines();
-    let load = lines.next()?.split_whitespace().find_map(|w| w.parse().ok())?;
-    Some((load, lines.next()?.trim().parse().ok()?))
 }
 
 /// A clock under watch: `stop` samples the load every `hold_sample_secs` and answers whether the check ran past its limit.
