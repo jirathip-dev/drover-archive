@@ -207,7 +207,7 @@ fn worktree_rows(ctx: &Ctx, cfg: &Config, rows: &mut Vec<String>) {
     }
 }
 
-fn local_rows(r: &dyn Runner, (name, fleet): (&str, &crate::config::Fleet), rows: &mut Vec<String>) {
+fn local_rows(ctx: &Ctx, r: &dyn Runner, (name, fleet): (&str, &crate::config::Fleet), rows: &mut Vec<String>) {
     let (dir, repo) = (fleet.local_path().display().to_string(), &fleet.repo);
     let (branch, origin) = (refspec(&fleet.integration), format!("origin/{}", fleet.integration));
     let why = match r.run("git", &argv(&["-C", &dir, "rev-parse", "--verify", &origin])) {
@@ -224,6 +224,9 @@ fn local_rows(r: &dyn Runner, (name, fleet): (&str, &crate::config::Fleet), rows
             .then(|| crate::clone::doctor(r, name, &fleet.local_path())),
     );
     rows.extend(crate::promote::doctor_row(r, (name, fleet)));
+    if let Some((ours, line)) = crate::forge::local::doctor_hook(ctx, (name, fleet)) {
+        row(rows, ours, '✗', &line);
+    }
 }
 
 fn gh_view(r: &dyn Runner, name: &str, repo: &str, rows: &mut Vec<String>) -> Option<serde_json::Value> {
@@ -259,7 +262,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             let fix = crate::gh::label_fix(fleet, l);
             row(rows, has, '✗', &format!("label {name} — {l} in {repo} → {fix}"));
         }
-        local_rows(r, (name, fleet), rows);
+        local_rows(ctx, r, (name, fleet), rows);
         rows.extend(crate::ci::doctor(ctx, r, fleet));
         hygiene(r, (name, fleet), &cfg.hygiene(name), view.as_ref(), rows);
         if let Some(m) = fleet

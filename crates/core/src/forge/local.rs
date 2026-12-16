@@ -787,7 +787,7 @@ impl Forge for LocalForge<'_> {
     }
 }
 
-pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<()> {
+pub fn init(ctx: &Ctx, r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<()> {
     let Some(dir) = f.forge_dir() else {
         bail!(
             "fleet {} has forge = \"github\": set forge = \"local\" and forge_path first",
@@ -798,7 +798,7 @@ pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<(
     if dir.exists() {
         if git::is_bare(r, &dir) {
             writeln!(out, "= already {d}: a bare repo")?;
-            return Ok(());
+            return install_hook(ctx, f, &dir, out);
         }
         let empty = std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_none());
         if !empty {
@@ -818,7 +818,47 @@ pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<(
     git::clone_bare_mirror(r, &from, &dir)?;
     git::remote_remove(r, &dir, "origin").ok();
     writeln!(out, "✓ {d}: bare repo from {from}")?;
+    install_hook(ctx, f, &dir, out)
+}
+
+fn hook_text(ctx: &Ctx, f: &Fleet) -> String {
+    let env = [
+        format!("FLEET_CONFIG={}", ctx.config.display()),
+        format!("FLEET_STATE={}", ctx.state.display()),
+        ctx.exe.clone(),
+        "forge".into(),
+        "guard".into(),
+        f.name.clone(),
+    ];
+    format!(
+        "#!/bin/sh\nin=$(cat)\ncase \"$in\" in *\" refs/heads/main\"*) ;; *) exit 0 ;; esac\nprintf '%s\\n' \"$in\" | exec {}\n",
+        crate::hosts::quote("env", &env)
+    )
+}
+
+fn install_hook(ctx: &Ctx, f: &Fleet, dir: &Path, out: &mut dyn std::io::Write) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let (hook, text) = (dir.join("hooks/pre-receive"), hook_text(ctx, f));
+    if std::fs::read_to_string(&hook).is_ok_and(|t| t == text) {
+        writeln!(out, "= already {}: drover's promotion guard", hook.display())?;
+        return Ok(());
+    }
+    crate::hosts::write(&hook, &text)?;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
+    writeln!(out, "✓ {}: drover's promotion guard", hook.display())?;
     Ok(())
+}
+
+pub(crate) fn doctor_hook(ctx: &Ctx, (name, f): (&str, &Fleet)) -> Option<(bool, String)> {
+    let hook = f.forge_dir()?.join("hooks/pre-receive");
+    let ours = std::fs::read_to_string(&hook).is_ok_and(|t| t == hook_text(ctx, f));
+    Some((
+        ours,
+        format!(
+            "forge hook {name} — {} runs drover's promotion guard → drover forge init {name}",
+            hook.display()
+        ),
+    ))
 }
 
 pub(crate) fn carry_over(

@@ -130,7 +130,9 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
   `tracker = "gh"` (the default) keeps the issue text on GitHub; `tracker = "local"` keeps issues in state.db
   (`drover issue new|show|edit|close|ls|import`), numbered from `issue_start` so `#N` never collides with a GitHub
   number. `forge = "github"` (the default) keeps code, PRs and CI on GitHub; `forge = "local"` keeps code in a bare
-  repo on the main host (`forge_path`, made by `drover forge init`), each PR and drover's statuses as rows in
+  repo on the main host (`forge_path`, made by `drover forge init`, which also writes its `pre-receive`: a push to
+  `main` runs `drover forge guard`, the guard behind `PROMOTE_BLOCKED`, passed only by `-o force-promote=<why>` or
+  `DROVER_FORCE_PROMOTE=1`; `drover doctor` flags a hook that is missing or not drover's), each PR and drover's statuses as rows in
   state.db (`drover pr open|edit`), and the check as the `check` pipeline's run once per head. Remotes elsewhere
   are mirrors only (`drover mirror`). A later adapter plugs in behind the same interface.
 - **Adapters never read a raw token:** they get credentials through a broker, locally the host keychain and the

@@ -144,6 +144,57 @@ fn head_check(ctx: &Ctx, r: &dyn Runner, (fleet, f): (&str, &Fleet), sha: &str) 
     )
 }
 
+/// `drover forge guard <fleet>`: the forge's `pre-receive` on `refs/heads/main`, drover's own promotion guard at the pushed sha.
+pub fn pre_receive(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    stdin: &mut dyn std::io::Read,
+) -> Result<i32> {
+    let f = cfg.fleet(fleet)?;
+    let mut lines = String::new();
+    stdin.read_to_string(&mut lines)?;
+    let mut to_main = lines
+        .lines()
+        .filter_map(|l| match l.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [_, new, "refs/heads/main"] => Some((*new).to_string()),
+            _ => None,
+        });
+    let Some(new) = to_main.next_back().filter(|_| !gate::is_main(&f.integration)) else {
+        return Ok(0);
+    };
+    if new.bytes().all(|b| b == b'0') {
+        anyhow::bail!("{fleet}: deleting main is refused");
+    }
+    if let Some(why) = forced() {
+        writeln!(out, "{fleet}: main -> {new:.7} forced: {why}")?;
+        return Ok(0);
+    }
+    let dir = f
+        .forge_dir()
+        .ok_or_else(|| anyhow::anyhow!("{fleet} has forge = \"github\": it has no pre-receive"))?;
+    guard(ctx, cfg, r, (fleet, f), &dir, &new)?;
+    Ok(0)
+}
+
+fn forced() -> Option<String> {
+    let n: usize = crate::config::env("GIT_PUSH_OPTION_COUNT")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    let opt = (0..n)
+        .filter_map(|i| crate::config::env(&format!("GIT_PUSH_OPTION_{i}")))
+        .find_map(|o| match o.split_once('=') {
+            Some(("force-promote", why)) => Some(why.to_string()),
+            None if o == "force-promote" => Some("owner-override".into()),
+            _ => None,
+        });
+    opt.or_else(|| {
+        (crate::config::env("DROVER_FORCE_PROMOTE").as_deref() == Some("1")).then(|| "DROVER_FORCE_PROMOTE=1".into())
+    })
+}
+
 /// What `fleet`'s promotion guard refuses now at its integration head, if it does: the text a forced promote bypasses.
 pub fn blocked(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Option<String> {
     let f = cfg.fleet(fleet).ok()?;

@@ -180,7 +180,7 @@ pub(super) struct World {
     pub(super) work: PathBuf,
 }
 
-const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
+const HOLD: &str = "#!/bin/sh\n[ \"$1\" = forge ] && exit 0\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
 pub(super) fn world(name: &str, extra: &str) -> World {

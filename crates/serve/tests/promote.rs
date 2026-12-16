@@ -18,12 +18,12 @@ pub(crate) fn clear_lane() {
     std::env::remove_var("FLEET_LANE");
 }
 
-struct Repo {
-    dir: PathBuf,
-    forge: PathBuf,
-    work: PathBuf,
-    main_sha: String,
-    staging_sha: String,
+pub(crate) struct Repo {
+    pub(crate) dir: PathBuf,
+    pub(crate) forge: PathBuf,
+    pub(crate) work: PathBuf,
+    pub(crate) main_sha: String,
+    pub(crate) staging_sha: String,
 }
 
 pub(crate) fn write_file(root: &Path, rel: &str, text: &str) {
@@ -34,7 +34,7 @@ pub(crate) fn write_file(root: &Path, rel: &str, text: &str) {
     std::fs::write(&p, text).unwrap();
 }
 
-fn setup_local_repo(name: &str, staging_files: &[(&str, &str)]) -> Repo {
+pub(crate) fn setup_local_repo(name: &str, staging_files: &[(&str, &str)]) -> Repo {
     let dir = tmpdir(name);
     let forge = dir.join("forge.git");
     let work = dir.join("work");
@@ -357,7 +357,7 @@ fn local_nightly_gates_enforce_latest_sweep_checked_green() {
     assert_eq!(g(&repo.forge, &["rev-parse", "refs/heads/main"]), repo.staging_sha);
 }
 
-fn mark_check(c: &Ctx, sha: &str, state: &str) {
+pub(crate) fn mark_check(c: &Ctx, sha: &str, state: &str) {
     assert!(drover::forge::checks::queue(c, "sendmeter", sha).unwrap());
     let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
     let q = "UPDATE pipeline_runs SET state = ?1, started_at = 1, finished_at = 2 WHERE sha = ?2";

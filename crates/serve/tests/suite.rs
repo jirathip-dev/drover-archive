@@ -367,6 +367,8 @@ mod pr_adopt;
 mod pr_snapshot;
 #[path = "promote.rs"]
 mod promote;
+#[path = "promote_hook.rs"]
+mod promote_hook;
 #[path = "proof.rs"]
 mod proof;
 #[path = "protection.rs"]

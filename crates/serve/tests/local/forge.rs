@@ -212,8 +212,11 @@ fn forge_init_mirrors_origin_once_and_refuses_a_non_bare_path() {
     );
     let (code, out) = run(&w.c, &r, &["forge", "init", "sendmeter"]);
     assert_eq!(
-        (code, out.trim()),
-        (0, format!("= already {}: a bare repo", w.forge.display()).as_str())
+        (code, out.lines().next()),
+        (
+            0,
+            Some(format!("= already {}: a bare repo", w.forge.display()).as_str())
+        )
     );
 
     let other = bare_world("forge-init-taken", "staging");

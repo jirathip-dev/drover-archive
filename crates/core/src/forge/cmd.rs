@@ -21,6 +21,10 @@ enum ForgeCmd {
     )]
     Init { fleet: String },
     #[command(
+        about = "The forge's pre-receive (`forge init` installs it): a push to main passes drover's promotion guard, `-o force-promote=<why>` or DROVER_FORCE_PROMOTE=1"
+    )]
+    Guard { fleet: String },
+    #[command(
         about = "Run a local fleet's check (`local_check`, the `gates` row) at a PR head in a scratch checkout; drive starts it once per head"
     )]
     Check { fleet: String, sha: String },
@@ -78,9 +82,16 @@ fn body(p: &std::path::Path) -> Result<String> {
 }
 
 /// Run `drover forge`.
-pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
+pub fn cli(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (out, stdin): (&mut dyn Write, &mut dyn std::io::Read),
+    a: Args,
+) -> Result<i32> {
     match a.cmd {
-        ForgeCmd::Init { fleet } => super::local::init(r, cfg.fleet(&fleet)?, out)?,
+        ForgeCmd::Init { fleet } => super::local::init(ctx, r, cfg.fleet(&fleet)?, out)?,
+        ForgeCmd::Guard { fleet } => return crate::promote::pre_receive(ctx, cfg, r, out, &fleet, stdin),
         ForgeCmd::Check { fleet, sha } => return super::checks::run(ctx, cfg, r, out, (&fleet, &sha)),
         ForgeCmd::Run { fleet, sha, cmd } => {
             return crate::pipelines::adhoc::run(ctx, cfg, r, out, (&fleet, &sha, &cmd));

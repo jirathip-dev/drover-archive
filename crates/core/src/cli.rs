@@ -1857,7 +1857,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     writeln!(out, "# Issue #{issue}: {}\n\n{}", s("title"), s("body"))?;
                 }
                 Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
-                Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, out, a),
+                Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, (out, stdin), a),
                 Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
                 Cmd::Backup(a) => return crate::backup::cli(ctx, &cfg, r, out, a),
                 Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),

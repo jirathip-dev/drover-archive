@@ -38,7 +38,7 @@ const SSH: &str =
     "#!/bin/sh\necho \"ssh $*\" >> \"$MINI_HOME/ssh.log\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     cd \"$MINI_HOME\" || exit 255\nexec sh -c \"$*\"\n";
 
-const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
+const HOLD: &str = "#!/bin/sh\n[ \"$1\" = forge ] && exit 0\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
 fn bin(d: &Path) -> PathBuf {
