@@ -369,3 +369,143 @@ fn a_pr_commit_opens_its_own_diff_sheet_read_once_by_sha() {
     let bad = raw(&s, &ck, "/api/v1/commit/sendmeter/--output=x", w.c.now);
     assert!(bad.starts_with("HTTP/1.1 404"), "{bad}");
 }
+
+fn set_serve_cfg(w: &World, block: &str) {
+    let base = std::fs::read_to_string(&w.c.config).unwrap();
+    let cut = base.split_once("\n[serve]\n").map_or(base.as_str(), |(head, _)| head);
+    std::fs::write(&w.c.config, format!("{cut}\n[serve]\n{block}")).unwrap();
+}
+
+fn forge_json(c: &drover::Ctx, r: &dyn drover::runner::Runner, args: &[&str]) -> Value {
+    let (code, out) = run(c, r, args);
+    assert_eq!(code, 0, "{args:?}: {out}");
+    serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+fn assert_forge_link_rejects_bad_inputs(w: &World, r: &dyn drover::runner::Runner) {
+    for bad in [
+        ["forge-link", "sendmeter", "issue", "2300", "--diff"].as_slice(),
+        ["forge-link", "sendmeter", "pr", "0"].as_slice(),
+        ["forge-link", "unknown", "pr", "2301"].as_slice(),
+    ] {
+        assert_ne!(run(&w.c, r, bad).0, 0, "must reject {bad:?}");
+    }
+    let gh_cfg = format!("{CONFIG}\n[serve]\nallowed_hosts = [\"board.test.ts.net\"]\n");
+    let gh_dir = tmpdir("forge-link-gh");
+    let gh_ctx = ctx(&gh_dir, &gh_cfg);
+    for args in [
+        ["forge-link", "sendmeter", "issue", "1"],
+        ["forge-link", "sendmeter", "pr", "1"],
+    ] {
+        assert_ne!(run(&gh_ctx, &Fake::default(), &args).0, 0, "must reject {args:?}");
+    }
+}
+
+#[test]
+fn forge_link_cli_returns_private_https_links_issue_pr_checks_and_diff_and_rejects_bad_inputs() {
+    let w = world("forge-link-cli", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = seeded(&w, &r);
+    assert_ne!(run(&w.c, &r, &["forge-link", "sendmeter", "issue", "2300"]).0, 0);
+
+    set_serve_cfg(&w, "allowed_hosts = [\"board.test.ts.net\"]\n");
+    let issue = forge_json(&w.c, &r, &["forge-link", "sendmeter", "issue", "2300"]);
+    assert_eq!(issue["url"], "https://board.test.ts.net/?forge=issue/sendmeter/2300");
+    assert_eq!(issue["issue"]["number"], 2300);
+    assert_eq!(issue["issue"]["title"], "Meter it");
+    assert_eq!(
+        issue["issue"]["comments"][0]["body"],
+        "the owner says: hourly is enough"
+    );
+
+    let pr = forge_json(&w.c, &r, &["forge-link", "sendmeter", "pr", "2301"]);
+    assert_eq!(pr["url"], "https://board.test.ts.net/?forge=pr/sendmeter/2301");
+    assert_eq!(pr["files"], "https://board.test.ts.net/?forge=pr/sendmeter/2301/files");
+    assert_eq!(
+        pr["checks"],
+        "https://board.test.ts.net/?forge=pr/sendmeter/2301/checks"
+    );
+    assert_eq!(pr["pr"]["headRefOid"], head);
+    assert!(pr["pr"]["statusCheckRollup"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(pr["diff"].is_null());
+
+    let with_diff = forge_json(&w.c, &r, &["forge-link", "sendmeter", "pr", "2301", "--diff"]);
+    let patch = with_diff["diff"].as_str().unwrap_or_default();
+    assert!(patch.contains("-two") && patch.contains("+TWO"), "{patch}");
+    assert_eq!(gh_calls(&fake), Vec::<String>::new());
+
+    set_serve_cfg(
+        &w,
+        "allowed_hosts = [\"board.test.ts.net\"]\ntailscale_https_port = 7443\n",
+    );
+    let ported = forge_json(&w.c, &r, &["forge-link", "sendmeter", "pr", "2301"]);
+    assert_eq!(ported["url"], "https://board.test.ts.net:7443/?forge=pr/sendmeter/2301");
+    assert_eq!(
+        ported["files"],
+        "https://board.test.ts.net:7443/?forge=pr/sendmeter/2301/files"
+    );
+    assert_eq!(
+        ported["checks"],
+        "https://board.test.ts.net:7443/?forge=pr/sendmeter/2301/checks"
+    );
+    assert_forge_link_rejects_bad_inputs(&w, &r);
+}
+
+fn req_host(s: &Server, host: &str, ck: &str, method: &str, path: &str, body: &str, now: u64) -> String {
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{ck}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    String::from_utf8_lossy(&s.respond(&req, now)).into_owned()
+}
+
+fn assert_bad_forge_routes(s: &Server, host: &str, ck: &str, now: u64) {
+    let foreign = req_host(s, "evil.example", ck, "GET", "/screens/prs/sendmeter/2301", "", now);
+    assert!(foreign.starts_with("HTTP/1.1 403 Forbidden"), "{foreign}");
+    for bad in [
+        "/screens/issues/sendmeter/2300/files",
+        "/screens/prs/sendmeter/0",
+        "/screens/prs/sendmeter/bad",
+        "/screens/issues/../sendmeter/2300",
+        "/screens/prs/unknown/2301",
+    ] {
+        let res = req_host(s, host, ck, "GET", bad, "", now);
+        assert!(res.starts_with("HTTP/1.1 404"), "{bad}: {res}");
+    }
+    let write = req_host(s, host, "", "POST", "/action", "{}", now);
+    assert!(write.starts_with("HTTP/1.1 401 Unauthorized"), "{write}");
+}
+
+#[test]
+fn private_forge_deep_link_routes_serve_authenticated_screens_keep_pairing_and_reject_malformed_paths() {
+    let w = world("forge-link-routes", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    seeded(&w, &r);
+    set_serve_cfg(&w, "allowed_hosts = [\"board.test.ts.net\"]\n");
+    let s = Server::new(&w.c, &r, Some(HTTP.into())).deferring();
+    let ck = pair(&s, &w.c, "Mozilla/5.0 (iPhone)", w.c.now);
+    s.refresh(w.c.now);
+    let host = "board.test.ts.net";
+
+    let unpaired = req_host(&s, host, "", "GET", "/?forge=pr/sendmeter/2301/files", "", w.c.now);
+    assert!(unpaired.starts_with("HTTP/1.1 200 OK"), "{unpaired}");
+    assert!(unpaired.contains("data-pair=1") && unpaired.contains("/board.js></script>"));
+
+    let paired = req_host(&s, host, &ck, "GET", "/?forge=pr/sendmeter/2301/files", "", w.c.now);
+    assert!(paired.starts_with("HTTP/1.1 200 OK") && !paired.contains("data-pair=1"));
+
+    let issue_res = req_host(&s, host, &ck, "GET", "/screens/issues/sendmeter/2300", "", w.c.now);
+    assert!(issue_res.starts_with("HTTP/1.1 200 OK"), "{issue_res}");
+    let issue_v: Value = serde_json::from_str(issue_res.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(by_id(&issue_v, "spec-body").is_some(), "{issue_v}");
+
+    let pr_res = req_host(&s, host, &ck, "GET", "/screens/prs/sendmeter/2301", "", w.c.now);
+    assert!(pr_res.starts_with("HTTP/1.1 200 OK"), "{pr_res}");
+    let pr_v: Value = serde_json::from_str(pr_res.split_once("\r\n\r\n").unwrap().1).unwrap();
+    for id in ["checks-0", "statuses", "files"] {
+        assert!(by_id(&pr_v, id).is_some(), "missing {id}: {pr_v}");
+    }
+    assert_bad_forge_routes(&s, host, &ck, w.c.now);
+}

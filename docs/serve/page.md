@@ -104,6 +104,15 @@ while any device is paired, adds "Safari and the home-screen app pair separately
 the page sets it as text, never HTML.
 Secure cookies need https (`tailscale serve`) or localhost.
 
+#3342: `drover forge-link <fleet> <kind> <number> [--diff]` prints a JSON record for clients with private HTTPS board
+deep links on the configured `[serve] allowed_hosts` `*.ts.net` host (honouring `[serve] tailscale_https_port`), where
+`kind` is `issue` or `pr`, `number` is a positive local issue or PR number, and `--diff` adds the local PR's unified
+`diff` patch (refusing non-local fleets, missing private hosts, zero numbers, `issue --diff`, or a PR head that moved
+while reading the diff). Opening `/?forge=issue/<fleet>/<number>` or `/?forge=pr/<fleet>/<number>[/checks|/files]`
+keeps pairing intact, opens the existing `/screens/issues/<fleet>/<number>` or `/screens/prs/<fleet>/<number>` sheet
+(and scrolls the PR `checks` or `files` section once drawn or after pairing completes), and rejects malformed `?forge=`
+links with an error toast without fetching a screen.
+
 The Home Screen icon is Corral's Palomino app icon (jirathip-dev/corral, `ios/tools/herd-art/appicon-masters/treatment-a/palomino-1024.png`, MIT © jirathip-dev).
 
 ### Themes and colour schemes (#172, #241, #244)

@@ -341,8 +341,20 @@ function toast(text: string, bad = false, retry?: () => void) {
   } else p.dataset.t = String(setTimeout(() => { p.hidden = true; }, bad ? 8000 : 3000));
 }
 
+const FORGE_SECTIONS: Record<string, string> = {
+  checks: '[data-id="checks-0"], [data-id="statuses"]',
+  files: '[data-id="files"]',
+};
+function forgeLink(value: string) {
+  const match = /^(issue|pr)\/([A-Za-z0-9_-]+)\/([1-9]\d{0,18})(?:\/(checks|files))?$/.exec(value);
+  if (!match || (match[1] === 'issue' && match[4])) return null;
+  const selector = match[4] ? FORGE_SECTIONS[match[4]] ?? '' : '';
+  return { path: `/screens/${match[1]}s/${match[2]}/${match[3]}`, selector };
+}
+const forgeParam = new URLSearchParams(location.search).get('forge');
+let target = forgeParam === null ? null : forgeLink(forgeParam);
 const sh = $('#sheet'), shv = view('', $('#sheet .sb'));
-function closeSheet() { sh.hidden = true; H.classList.remove('sheet'); close(shv); shv.model = null; shv.back = []; shv.pend = []; }
+function closeSheet() { target = null; sh.hidden = true; H.classList.remove('sheet'); close(shv); shv.model = null; shv.back = []; shv.pend = []; }
 let opening = false;
 async function sheet(path: string, push = true, s = span('sheet')) {
   if (opening) return;
@@ -356,6 +368,7 @@ async function sheet(path: string, push = true, s = span('sheet')) {
     shv.model = await fetchScreen(path, s);
   } catch (e) {
     if (isBlk(e) && e.status === 401) return unpaired();
+    target = null;
     return toast(msg(e), true);
   } finally {
     opening = false;
@@ -402,6 +415,13 @@ function drawSheet() {
     head.append(d);
   }
   morph(shv.root, kids(m.type === 'sheet' ? m.blocks : [m], c));
+  if (target?.path === shv.path) {
+    const section = target.selector ? shv.root.querySelector(target.selector) : null;
+    if (!target.selector || section) {
+      target = null;
+      if (section) requestAnimationFrame(() => section.scrollIntoView());
+    }
+  }
 }
 sh.addEventListener('click', e => { if (e.target === sh) closeSheet(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !sh.hidden) closeSheet(); });
@@ -523,6 +543,7 @@ setInterval(async () => {
   $('#pairp').hidden = true;
   toast((await r.text()).trim());
   reload();
+  if (target && !demo && !exported) void sheet(target.path);
 }, 2000);
 if (!ro && !demo) device.claim(url);
 
@@ -695,6 +716,8 @@ if (at && at[1] !== cur.screen) {
   history.pushState(null, '', hashOf(cur, at[1]));
 }
 show(cur, at?.[1]);
+if (target && !demo && !exported) void sheet(target.path);
+else if (forgeParam !== null && !demo && !exported) toast('invalid forge link', true);
 if (get('scene') === '1' || new URLSearchParams(location.search).get('scene') === '1') sceneMode(true);
 const report = (leaving = false) => flush(body => void fetch(url('api/v1/timings'), { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {}), leaving);
 if (!demo && !ro && !exported) { setInterval(report, 5_000); addEventListener('pagehide', () => report(true)); }

@@ -76,3 +76,99 @@ pub fn folder(f: &Fleet, n: u64, sha: &str, dir: &str) -> Link {
         ),
     }
 }
+
+fn portal(host: &str, port: Option<u16>, fleet: &str, kind: &str, n: u64) -> anyhow::Result<String> {
+    let valid = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    let label = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && !s.ends_with('-')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let port = port.filter(|&p| p != 443);
+    anyhow::ensure!(
+        host.ends_with(".ts.net")
+            && host.split('.').all(label)
+            && port != Some(0)
+            && valid(fleet)
+            && n > 0
+            && matches!(kind, "issue" | "pr"),
+        "invalid private forge target"
+    );
+    let port = port.map_or_else(String::new, |p| format!(":{p}"));
+    Ok(format!("https://{host}{port}/?forge={kind}/{fleet}/{n}"))
+}
+
+pub(crate) fn record(
+    ctx: &crate::Ctx,
+    cfg: &crate::config::Config,
+    r: &dyn crate::runner::Runner,
+    (fleet, kind, n, diff): (&str, &str, u64, bool),
+) -> anyhow::Result<serde_json::Value> {
+    let f = cfg.fleet(fleet)?;
+    let host = cfg
+        .serve
+        .allowed_hosts
+        .iter()
+        .find(|h| h.ends_with(".ts.net"))
+        .ok_or_else(|| anyhow::anyhow!("no private board host configured"))?;
+    let url = portal(host, cfg.serve.tailscale_https_port, fleet, kind, n)?;
+    let num = n.to_string();
+    if kind == "issue" {
+        anyhow::ensure!(
+            f.tracker == TrackerKind::Local && !diff,
+            "expected a local issue without --diff"
+        );
+        let issue = f
+            .tracker(ctx, r)
+            .view(&num, "number,title,state,body,labels,comments")?;
+        return Ok(serde_json::json!({"url":url,"issue":issue}));
+    }
+    anyhow::ensure!(f.forge == ForgeKind::Local, "expected a local PR");
+    let forge = f.forge(ctx, r);
+    let pr = forge.pr_view(
+        &num,
+        "number,title,state,body,baseRefName,headRefName,headRefOid,statusCheckRollup",
+    )?;
+    let patch = diff.then(|| forge.pr_diff(&num)).transpose()?;
+    if diff {
+        anyhow::ensure!(
+            pr.get("headRefOid") == forge.pr_view(&num, "headRefOid")?.get("headRefOid"),
+            "PR moved during diff, retry"
+        );
+    }
+    Ok(
+        serde_json::json!({"url":url,"files":format!("{url}/files"),"checks":format!("{url}/checks"),"pr":pr,"diff":patch}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::portal;
+
+    #[test]
+    fn private_links_reject_paths_and_other_hosts() {
+        assert_eq!(
+            portal("board.test.ts.net", None, "app", "pr", 42).ok().as_deref(),
+            Some("https://board.test.ts.net/?forge=pr/app/42")
+        );
+        assert_eq!(
+            portal("board.test.ts.net", Some(443), "app", "issue", 7)
+                .ok()
+                .as_deref(),
+            Some("https://board.test.ts.net/?forge=issue/app/7")
+        );
+        assert_eq!(
+            portal("board.test.ts.net", Some(7443), "app", "pr", 42).ok().as_deref(),
+            Some("https://board.test.ts.net:7443/?forge=pr/app/42")
+        );
+        assert!(portal("example.org", None, "app", "pr", 42).is_err());
+        assert!(portal(".ts.net", None, "app", "pr", 42).is_err());
+        assert!(portal("-bad.ts.net", None, "app", "pr", 42).is_err());
+        assert!(portal("bad_host.ts.net", None, "app", "pr", 42).is_err());
+        assert!(portal("board.test.ts.net", Some(0), "app", "pr", 42).is_err());
+        assert!(portal("board.test.ts.net", None, "../app", "issue", 1).is_err());
+        assert!(portal("board.test.ts.net", None, "app", "issue", 0).is_err());
+        assert!(portal("board.test.ts.net", None, "app", "commit", 1).is_err());
+    }
+}

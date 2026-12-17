@@ -83,6 +83,7 @@ export const R: Record<string, (b: Blk, c: Ctx) => HTMLElement | null> = {
   },
   section(b, c) {
     const s = el('section', 'sec');
+    if (b.id != null) s.dataset.id = String(b.id);
     const w = String(b.header ?? '').split(' ')[0], k = GROUP[w] ?? w;
     if (b.header) s.append(el('h3', `sh ${SH[k] ?? ''}`, word(k, b.header)));
     s.append(...kids(b.blocks, c));

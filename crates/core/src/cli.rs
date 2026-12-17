@@ -28,6 +28,15 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    #[command(about = "Local issue or PR JSON with private board links and optional patch")]
+    ForgeLink {
+        fleet: String,
+        #[arg(value_parser=["issue","pr"])]
+        kind: String,
+        number: u64,
+        #[arg(long)]
+        diff: bool,
+    },
     #[command(about = "Switch a role's agent/harness/model/profile/effort in fleet.toml; prints old -> new")]
     Set {
         fleet: String,
@@ -1847,6 +1856,16 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
                 Cmd::Security(a) => return crate::security::cli(ctx, &cfg, r, out, a),
                 Cmd::Explore(a) => return crate::explore::cli(ctx, &cfg, r, out, a),
+                Cmd::ForgeLink {
+                    fleet,
+                    kind,
+                    number,
+                    diff,
+                } => writeln!(
+                    out,
+                    "{}",
+                    crate::links::record(ctx, &cfg, r, (&fleet, &kind, number, diff))?
+                )?,
                 Cmd::Issue(a) => return crate::issue::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
