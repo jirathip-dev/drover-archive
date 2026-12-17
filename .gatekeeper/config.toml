@@ -97,9 +97,9 @@ allow = [
 ]
 
 [pin]
-version = "1.13.1"
-aarch64-apple-darwin = "ca18d447ba794f12df01b3d74c19869a08192fd19a499399481cae7bedc2b10d"
-x86_64-unknown-linux-gnu = "3283fb3b7602b8304b16c1524cf05e50b379f03f71a0da10eab1f94092b8b255"
+version = "1.14.0"
+aarch64-apple-darwin = "f4a9419c9ca5dcf3481c6606ffebb89d0d5f28e8607c094ad61a6c3bf4f74848"
+x86_64-unknown-linux-gnu = "da09dda6f8d2c86908a6c37bb1b85684507238e4e8f7563f134157c23853bc87"
 
 [rust.fuzz]
 targets = ["hook", "pr_body", "verdict"]

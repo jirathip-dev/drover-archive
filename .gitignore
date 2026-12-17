@@ -19,3 +19,4 @@ CLAUDE.local.md
 **/.claude/settings.local.json
 fuzz/artifacts/
 fuzz/coverage/
+/shots/

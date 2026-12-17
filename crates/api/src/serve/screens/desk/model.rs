@@ -4,7 +4,7 @@ use crate::events::{Event, IssueState, Json, Log};
 use crate::serve::kit::{sheet, url};
 use crate::serve::screens::parts::{list, Q};
 use crate::serve::{enc, gh, Ctx};
-use blocks as k;
+use blocks_core as k;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,9 +1,10 @@
 {
-  "guard": 3,
+  "guard": 19,
   "known": [
     {
       "rule": "lint/title-long",
-      "at": "sheet#issue-acme-api-21/section#asks"
+      "at": "sheet#issue-acme-api-21/section#asks",
+      "reason": "tightened at guard v19"
     }
   ]
 }

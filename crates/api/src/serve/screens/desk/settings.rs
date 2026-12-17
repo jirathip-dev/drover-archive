@@ -6,7 +6,7 @@ use crate::gate::Refusal;
 use crate::propose::{ConfigChange, ConfigCheck, ConfigField, ConfigSet, ConfigView};
 use crate::serve::kit::{text, wire, word, Kind};
 use crate::serve::{Ctx, Result, Server};
-use blocks as k;
+use blocks_core as k;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 

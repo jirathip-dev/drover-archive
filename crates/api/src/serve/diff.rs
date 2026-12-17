@@ -2,7 +2,7 @@ use crate::api::{CommitView, DiffHunk, FileDiff};
 use crate::config::Fleet;
 use crate::runner::Runner;
 use crate::serve::Ctx;
-use blocks as k;
+use blocks_core as k;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
 

@@ -91,3 +91,34 @@ guard:
     if [ -n "${INTEGRATION:-}" ]; then args+=(--base "origin/$INTEGRATION"); fi
     if [ -n "${GUARD_OUT:-}" ]; then args+=(--format json --out "$GUARD_OUT"); fi
     exec cargo run -q --locked -p drover-blocks -- "${args[@]}"
+
+# #3240: blocks-shot (.blocks/guard.json harness, from web/node_modules) draws every fixture at 390 and 1440 into shots/<width>/<fixture>/, then probes each at 390 (blocks check --render).
+shots:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sh scripts/web-install.sh
+    npx --prefix web playwright install ${CI:+--with-deps} webkit
+    args=(check)
+    for f in fixtures/screens/*.json fixtures/screens/desk/*.json; do args+=(--shot "$(basename "$f" .json)"); done
+    cargo run -q --locked -p drover-blocks -- "${args[@]}"
+    exec cargo run -q --locked -p drover-blocks -- check --all --render
+
+# #3240: the nightly sweep, as blocks' own guard-sweep: just shots, then a seeded explore walk of every fixture, replayed in blocks-shot (seed: the day of the year); a failing walk is kept as shots/explore/<fixture>/<walk>.steps.json.
+guard-sweep seed=`date +%j` minutes="10":
+    just shots
+    cargo run -q --locked -p drover-blocks -- check --all --explore --render --seed {{seed}} --minutes {{minutes}}
+
+# #3240: blocks theme gate on drover's pinned theme alone (.blocks/guard.json theme): its brand and variant at the pinned commit, both modes through the contrast gate.
+theme-gate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pin() { python3 -c 'import json, sys; print(json.load(open(".blocks/guard.json"))["theme"].get(sys.argv[1], ""))' "$1"; }
+    repo=$(pin repo) commit=$(pin commit) brand=$(pin brand) variant=$(pin variant)
+    dir="${CARGO_TARGET_DIR:-target}/theme-gate"
+    rm -rf "${dir:?}"
+    mkdir -p "$dir/themes/$brand/variants"
+    git init -q "$dir/git"
+    git -C "$dir/git" fetch -q --filter=blob:none "$repo" "$commit"
+    git -C "$dir/git" show "$commit:themes/$brand/theme.json" > "$dir/themes/$brand/theme.json"
+    if [ -n "$variant" ]; then git -C "$dir/git" show "$commit:themes/$brand/variants/$variant.json" > "$dir/themes/$brand/variants/$variant.json"; fi
+    exec cargo run -q --locked -p drover-blocks -- theme gate "$dir"

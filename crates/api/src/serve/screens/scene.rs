@@ -4,7 +4,7 @@ use crate::api::{Herd, HerdFleet, HerdLane};
 use crate::serve::kit::{sheet, word, Kind};
 use crate::serve::screens::parts::state;
 use crate::serve::{Ctx, Server};
-use blocks as k;
+use blocks_core as k;
 use k::{Figure, Tone};
 
 pub(super) const AREA: Area = Area {

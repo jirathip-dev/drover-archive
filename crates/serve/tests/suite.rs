@@ -47,6 +47,8 @@ mod baseline;
 mod batch;
 #[path = "blocked_respawn.rs"]
 mod blocked_respawn;
+#[path = "blocks_pins.rs"]
+mod blocks_pins;
 #[path = "board_errors.rs"]
 mod board_errors;
 #[path = "board_fresh.rs"]

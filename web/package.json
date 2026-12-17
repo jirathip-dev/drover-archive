@@ -8,7 +8,9 @@
     "check": "tsc --noEmit"
   },
   "devDependencies": {
+    "@jirathip-dev/blocks": "github:jirathip-dev/blocks#v3.4.1",
     "esbuild": "0.28.2",
+    "playwright": "1.63.0",
     "typescript": "7.0.2"
   }
 }

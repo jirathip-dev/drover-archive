@@ -1,13 +1,15 @@
 {
-  "guard": 3,
+  "guard": 19,
   "known": [
     {
       "rule": "lint/title-long",
-      "at": "screen#thread-t2"
+      "at": "screen#thread-t2",
+      "reason": "tightened at guard v19"
     },
     {
       "rule": "lint/title-long",
-      "at": "screen#thread-t2/row#who"
+      "at": "screen#thread-t2/row#who",
+      "reason": "tightened at guard v19"
     }
   ]
 }

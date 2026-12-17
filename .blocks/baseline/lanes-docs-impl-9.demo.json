@@ -1,4 +1,10 @@
 {
-  "guard": 3,
-  "known": []
+  "guard": 19,
+  "known": [
+    {
+      "rule": "layout/hero-slop",
+      "at": "screen#lane-docs-impl-9/section#details/stat#figures",
+      "reason": "tightened at guard v19"
+    }
+  ]
 }

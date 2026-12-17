@@ -5,7 +5,7 @@ use crate::heavy::Ticket;
 use crate::serve::kit::{label, plain, sheet, titled, toned, Kind};
 use crate::serve::{lock, working, Config, Ctx, Server};
 use crate::shed::proto::{MachineStats, Proc};
-use blocks as k;
+use blocks_core as k;
 use k::{Shown, Tile, Tone};
 use std::collections::BTreeMap;
 

@@ -1,29 +1,35 @@
 {
-  "guard": 3,
+  "guard": 19,
   "known": [
     {
       "rule": "lint/title-long",
-      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-103"
+      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-103",
+      "reason": "tightened at guard v19"
     },
     {
       "rule": "lint/title-long",
-      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-33"
+      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-33",
+      "reason": "tightened at guard v19"
     },
     {
       "rule": "lint/title-long",
-      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-34"
+      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-34",
+      "reason": "tightened at guard v19"
     },
     {
       "rule": "lint/title-long",
-      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-39"
+      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-39",
+      "reason": "tightened at guard v19"
     },
     {
       "rule": "lint/title-long",
-      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-48"
+      "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-48",
+      "reason": "tightened at guard v19"
     },
     {
       "rule": "lint/title-long",
-      "at": "screen#events/section#ev-today/list#ev-today-list/row#e-85"
+      "at": "screen#events/section#ev-today/list#ev-today-list/row#e-85",
+      "reason": "tightened at guard v19"
     }
   ]
 }

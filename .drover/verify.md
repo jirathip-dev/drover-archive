@@ -151,6 +151,12 @@ ab errors
 
 ## Evidence
 
+- The 1440/390 shots first come from blocks' screen harness (#3240): `just shots` has `blocks-shot` draw every screen
+  fixture (`fixtures/screens/`, `fixtures/screens/desk/`) in WebKit at 1440 and 390 into
+  `shots/1440/<fixture>/<fixture>.png` and `shots/390/<fixture>/<fixture>.png`, then runs `blocks check --render`
+  (exit 0 is no new finding). Where a fixture covers the screen (`/desk`'s views are `desk-desk-<view>.demo` or `desk-<view>.demo`,
+  a `/play` screen `<screen>.demo`), its two shots are that screen's 1440/390 evidence; name the fixture in the
+  transcript. A screen no fixture covers, a flow after a tap and `--approved` diffs still use `.verify-browser.mjs`.
 - `CHROME`: Chrome or chrome-headless-shell. On the main host that is
   `$HOME/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell`.
 - For each screen, run

@@ -1,9 +1,10 @@
 {
-  "guard": 3,
+  "guard": 19,
   "known": [
     {
       "rule": "lint/empty-state",
-      "at": "sheet#hot-acme-api-21/list#hot-paths"
+      "at": "sheet#hot-acme-api-21/list#hot-paths",
+      "reason": "tightened at guard v19"
     }
   ]
 }

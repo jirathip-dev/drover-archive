@@ -217,7 +217,7 @@ impl Hub {
         let delta = delta.and_then(|((_, o), new)| {
             let mut d = ops(o, new);
             let badge = new.at("badge").as_u64().filter(|n| Some(*n) != o.at("badge").as_u64());
-            d.extend(badge.map(|count| super::kit::wire(&blocks::Op::Badge { count })));
+            d.extend(badge.map(|count| super::kit::wire(&blocks_core::Op::Badge { count })));
             Some(d).filter(|d| !d.is_empty())
         });
         let mut m = lock(&self.keys);

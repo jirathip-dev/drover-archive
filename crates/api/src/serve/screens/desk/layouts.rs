@@ -10,7 +10,7 @@ use crate::events::Log;
 use crate::serve::kit::{fields, label, open, plain, sheet, text, titled, Kind};
 use crate::serve::screens::parts::{cut, rows_list, LINE, Q};
 use crate::serve::Ctx;
-use blocks as k;
+use blocks_core as k;
 use std::collections::BTreeMap;
 
 pub(in crate::serve) const BOARD_PATH: &str = "/screens/desk/backlog/board";

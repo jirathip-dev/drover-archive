@@ -75,3 +75,16 @@ run past once held 10 min; a dead holder lets go at once); a lane that waits log
 
 **Exceptions:** each is listed by name with its reason in `tests/ui_tokens.rs` (`EXCEPTIONS`). **Adding an
 exception needs the owner's OK.**
+
+## Blocks guard (#1750, #3240)
+
+/desk's screens are blocks screens, held by blocks' own guard at the blocks pin (`.blocks/guard.json`, every blocks
+crate, `blocks-cli` and npm `@jirathip-dev/blocks` at one release: `crates/serve/tests/blocks_pins.rs`).
+
+- `just guard`: `blocks check` over `fixtures/screens/` against `.blocks/baseline/`; the `local/guard` gate and
+  `turn done`'s `UI_CHECK` run it.
+- `just shots`: `blocks-shot` (the guard's `harness`, from npm `@jirathip-dev/blocks` in `web/package.json`) draws every fixture at 390 and 1440 into
+  `shots/<width>/<fixture>/`, then `blocks check --render` probes each at 390 in WebKit.
+- `just guard-sweep`: the nightly `local/guard-sweep` gate: `just shots`, then a seeded `blocks check --explore
+  --render` walk of every fixture (the day of the year as the seed); a failing walk is kept under `shots/explore/`.
+- `just theme-gate`: the pinned theme through `blocks theme gate`.

@@ -1,6 +1,8 @@
 {
   "screens": ["fixtures/screens", "fixtures/screens/desk"],
   "kinds": [],
+  "harness": [["web/node_modules/.bin/blocks-shot"]],
+  "handlers": ["answer", "clean", "code-ref", "config-check", "config-unset", "drive", "drive-all", "drop", "filter", "issue-draft", "issue-new", "job-run", "kill", "later", "move", "move-down", "needs-human", "pause", "permit", "queue", "queue-order", "remove-fleet", "save-fleets", "search", "send-to-desk", "stop", "thread-archive", "thread-new", "thread-restore", "thread-say", "top", "view-switch"],
   "theme": {
     "repo": "https://gitlab.com/guyjrt/blocks",
     "commit": "77f160d6ed9a3377e3aafdb9529df49992af074f",

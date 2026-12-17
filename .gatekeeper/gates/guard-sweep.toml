@@ -1,0 +1,11 @@
+about = "#3240: the nightly blocks guard sweep, as blocks' own guard-sweep: every fixture drawn by blocks-shot at 390 and 1440 and probed (--render), then a seeded 10-minute explore walk replayed in WebKit; nightly on the host the baselines were drawn on"
+fix = "fix the screen the finding names (its rule's fix in blocks' rules.md); replay a failing walk with blocks check --replay shots/explore/<fixture>/<walk>.steps.json --render"
+budget_secs = 1200
+when = "nightly"
+setup = ["rust", "node"]
+paths = ["fixtures/screens/**", ".blocks/**", "tools/blocks/**", "web/package.json", "web/package-lock.json", "Cargo.lock", "justfile", ".gatekeeper/gates/guard-sweep.toml"]
+run = "just guard-sweep"
+
+[[upload]]
+name = "guard-sweep-walks"
+paths = ["shots/explore/**/*.steps.json", "shots/explore/**/*.png"]

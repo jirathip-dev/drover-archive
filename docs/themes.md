@@ -82,9 +82,10 @@ A scheme is the board's colours: one JSON file of every colour token the tabs us
 controls, sage-teal links) and `garden-dark` (moss and walnut, lamp-amber controls), and `farm-light` and `kitchen-light`.
 The default look on the board, the phone page and /desk is blocks' Clean (`clean` / `neutral-pill`, #2873): pinned in
 `.blocks/guard.json` and written to `assets/theme/clean.json` by `blocks theme bump`, served as `clean-light` and
-`clean-dark`; drover keeps no copy of it. Your own go in
+`clean-dark`; drover keeps no copy of it. `just theme-gate` (the `local/theme-gate` gate, #3240) holds that pinned
+brand and variant to `blocks theme gate`, both modes through the contrast gate. Your own go in
 `<config dir>/schemes/<name>.json` (letters, digits and `-`); one named like a built-in wins. serve parses each scheme
-as `blocks::theme::Scheme` and runs blocks' contrast gate on load: one that fails is not served (a built-in of that
+as `blocks_core::theme::Scheme` and runs blocks' contrast gate on load: one that fails is not served (a built-in of that
 name stays) and `GET /api/v1/health`'s `schemes` names it with why. The Herd scene
 (herd.css) is theme art and keeps its own colours. Contact sheet and values: `unknown-schemes/` on the `design` branch (`docs/design/schemes/README.md` links it).
 

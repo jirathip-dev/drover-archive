@@ -6,7 +6,7 @@ use crate::serve::kit::{label, open, plain, sheet, titled, Kind};
 use crate::serve::screens::parts::{cut, rows_list, since, LINE, Q};
 use crate::serve::screens::sheets::{commit_path, tap};
 use crate::serve::{gh, pr_data, tone, working, Ctx};
-use blocks as k;
+use blocks_core as k;
 use k::{Act, Tone};
 use std::collections::BTreeMap;
 

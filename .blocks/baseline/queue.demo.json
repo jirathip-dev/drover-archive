@@ -1,9 +1,20 @@
 {
-  "guard": 3,
+  "guard": 19,
   "known": [
     {
+      "rule": "copy/ai-slop",
+      "at": "screen#queue",
+      "reason": "tightened at guard v19"
+    },
+    {
+      "rule": "layout/hero-slop",
+      "at": "screen#queue/stat#stats",
+      "reason": "tightened at guard v19"
+    },
+    {
       "rule": "lint/empty-state",
-      "at": "screen#queue/card#fleet-acme-api/section#queued-acme-api/list#queued-list-acme-api"
+      "at": "screen#queue/card#fleet-acme-api/section#queued-acme-api/list#queued-list-acme-api",
+      "reason": "tightened at guard v19"
     }
   ]
 }

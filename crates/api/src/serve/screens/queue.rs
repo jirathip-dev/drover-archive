@@ -6,7 +6,7 @@ use crate::events::Json;
 use crate::serve::kit::{button, fields, open, plain, sheet, text, Kind};
 use crate::serve::{form, working, BTreeMap, Config, Ctx, Event, QueueCard, QueueRow, Result, Server};
 use anyhow::Context;
-use blocks as k;
+use blocks_core as k;
 use k::{Act, Tile, Tone};
 use serde_json::Value;
 

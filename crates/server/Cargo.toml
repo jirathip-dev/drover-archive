@@ -11,7 +11,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-blocks.workspace = true
+blocks-core.workspace = true
+blocks-html.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

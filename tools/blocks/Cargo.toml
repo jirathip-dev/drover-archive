@@ -12,7 +12,7 @@ name = "blocks"
 path = "src/main.rs"
 
 [dependencies]
-blocks-cli = "3.2.0"
+blocks-cli = { git = "https://github.com/jirathip-dev/blocks", tag = "v3.4.1" }
 
 [lints]
 workspace = true

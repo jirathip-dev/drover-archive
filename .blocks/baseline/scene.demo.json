@@ -1,0 +1,10 @@
+{
+  "guard": 19,
+  "known": [
+    {
+      "rule": "lint/tone-unknown",
+      "at": "screen#scene/scene#ranch",
+      "reason": "tightened at guard v19"
+    }
+  ]
+}

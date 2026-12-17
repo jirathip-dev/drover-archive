@@ -5,7 +5,7 @@ use super::Reply;
 use crate::api::Block;
 use crate::serve::kit::{button, confirm, fields, plain, sheet, text, titled, typed, wire, Kind};
 use crate::serve::{devices, shown, working, Config, Ctx, LaneRow, LanesTab, Result, Server};
-use blocks as k;
+use blocks_core as k;
 use k::{Confirm, Figure, Tone};
 use serde_json::Value;
 

@@ -28,5 +28,25 @@
     "rule": "lint/placeholder",
     "at": "screen#threads/card#older-threads/list#l-older-threads/row#t6",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "render/contrast",
+    "at": "screen#threads/section#r-acme-api/list#l-acme-api/row#t4",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/contrast",
+    "at": "screen#threads/section#r-acme-web/list#l-acme-web/row#t5",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#threads/card#older-threads",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#threads/card#older-threads/list#l-older-threads",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
   }
 ]

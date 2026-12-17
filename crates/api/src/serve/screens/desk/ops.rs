@@ -5,7 +5,7 @@ use crate::serve::screens::parts::{chip, chips, chips_block, iso, since, tile, Q
 use crate::serve::screens::sheets::tap;
 use crate::serve::v1::{ops_part, search_hits};
 use crate::serve::{Ctx, Server};
-use blocks as k;
+use blocks_core as k;
 use k::{Tile, Tone};
 use serde_json::Value;
 use std::collections::BTreeMap;

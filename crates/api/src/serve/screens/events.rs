@@ -4,7 +4,7 @@ use super::{pages, Reply};
 use crate::serve::kit::{open, plain, sheet, thread, titled, Kind};
 use crate::serve::{form, working, BTreeMap, Config, Ctx, Event, Result, Server};
 use anyhow::Context;
-use blocks as k;
+use blocks_core as k;
 use serde_json::Value;
 
 pub(super) const AREA: Area = Area {

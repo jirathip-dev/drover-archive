@@ -13,7 +13,7 @@ use crate::session::{Session, Status};
 use crate::Ctx;
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use blocks as k;
+use blocks_core as k;
 use serde_json::Value;
 use std::collections::BTreeMap;
 

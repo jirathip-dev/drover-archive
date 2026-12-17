@@ -7,7 +7,7 @@ use crate::forge::{checks, local::LocalForge};
 use crate::links::Link;
 use crate::serve::kit::{label, plain, sheet, text, titled, url, Kind};
 use crate::serve::{form, Config, Ctx, Event, Server};
-use blocks as k;
+use blocks_core as k;
 use k::{Tap, Tone};
 use std::path::{Component, Path, PathBuf};
 

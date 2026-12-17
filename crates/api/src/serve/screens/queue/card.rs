@@ -3,7 +3,7 @@ use crate::api::Lane;
 use crate::serve::kit::{act, button, confirm, fields, label, open, plain, sheet, titled, toned, Kind};
 use crate::serve::screens::parts::{cut, figure, link, rows_list, since, LINE, Q};
 use crate::serve::{Ctx, Event, QueueCard, QueueRow};
-use blocks as k;
+use blocks_core as k;
 use k::{Act, Figure, Tap, Tone};
 
 fn badge_tone(fig: &Figure) -> Tone {

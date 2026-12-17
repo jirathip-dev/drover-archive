@@ -3,7 +3,7 @@ use super::parts::{ask_choice, ask_outcome, card_of, cut, iso, link, option, rec
 use crate::serve::kit::{confirm, fields, overridden, plain, sheet, text, titled, typed, Kind};
 use crate::serve::{working, Config, Ctx, Event, NeedAsk, NeedIssue, Result, Server};
 use anyhow::Context;
-use blocks as k;
+use blocks_core as k;
 use k::{Confirm, Tone};
 use serde_json::Value;
 

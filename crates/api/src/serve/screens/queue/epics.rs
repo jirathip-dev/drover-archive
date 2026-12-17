@@ -4,8 +4,8 @@ use crate::epic::{Epic, Member};
 use crate::serve::kit::{label, open, plain, sheet, titled, Kind};
 use crate::serve::screens::parts::{link, since, state, Q};
 use crate::serve::{Ctx, Event, QueueCard, QueueRow};
-use blocks as k;
-use blocks::{Figure, Tone};
+use blocks_core as k;
+use blocks_core::{Figure, Tone};
 
 fn head(f: &str, e: &Epic, tap: k::Tap) -> k::Row {
     let bar = "▰".repeat(e.merged()) + &"▱".repeat(e.total().saturating_sub(e.merged()));

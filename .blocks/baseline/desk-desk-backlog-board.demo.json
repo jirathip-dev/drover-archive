@@ -1,0 +1,25 @@
+{
+  "guard": 19,
+  "known": [
+    {
+      "rule": "chrome/over-pillified",
+      "at": "screen#desk-board/section#lanes/section#impl",
+      "reason": "tightened at guard v19"
+    },
+    {
+      "rule": "chrome/over-pillified",
+      "at": "screen#desk-board/section#lanes/section#queued",
+      "reason": "tightened at guard v19"
+    },
+    {
+      "rule": "copy/ai-slop",
+      "at": "screen#desk-board/section#lanes/section#impl/list#impl-cards",
+      "reason": "tightened at guard v19"
+    },
+    {
+      "rule": "copy/ai-slop",
+      "at": "screen#desk-board/section#lanes/section#queued/list#queued-cards",
+      "reason": "tightened at guard v19"
+    }
+  ]
+}

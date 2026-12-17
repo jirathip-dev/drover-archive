@@ -7,7 +7,7 @@ use crate::events::Json;
 use crate::serve::kit::{fields, label, open, plain, sheet, text, titled};
 use crate::serve::{Config, Ctx, Result, Server};
 use anyhow::Context;
-use blocks as k;
+use blocks_core as k;
 use read::TOO_BIG;
 use serde_json::Value;
 
@@ -100,7 +100,11 @@ fn tabs(f: &str, tab: &str, rf: &str) -> k::Block {
         link("Log", format!("#code/{f}/log?ref={}", enc(rf)), "log"),
         link("Branches", format!("#code/{f}/branches"), "branches"),
     ];
-    let group = k::NavGroup { title: None, links };
+    let group = k::NavGroup {
+        title: None,
+        links,
+        wide: None,
+    };
     k::Nav::new("code", vec![group])
         .id("tabs")
         .variant(k::NavVariant::Bar)
@@ -224,6 +228,10 @@ fn file_blocks(f: &Fleet, c: &CodeFile) -> Vec<k::Block> {
                 lang,
                 text: numbered.join("\n"),
                 fold: None,
+                highlight: None,
+                first: None,
+                line: None,
+                mark: None,
             };
             blocks.push(k::Text::new().id("src").parts(vec![part]).block());
             blocks.push(line_form(&f.name, &c.at, &c.path));

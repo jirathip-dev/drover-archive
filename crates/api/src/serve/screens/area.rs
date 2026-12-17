@@ -1,7 +1,7 @@
 use super::parts::Q;
 use crate::serve::{Config, Ctx, Result, Server};
 use anyhow::Context;
-use blocks as k;
+use blocks_core as k;
 use serde_json::Value;
 
 pub(super) struct Req<'a> {

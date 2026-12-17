@@ -155,21 +155,52 @@ dependencies = [
 
 [[package]]
 name = "blocks"
-version = "3.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0817bc92e15324420e9794d1aaac9fac67ba84245ba2e59fc9788e8ca1939e21"
+version = "3.4.1"
+source = "git+https://github.com/jirathip-dev/blocks?tag=v3.4.1#0594624305c3ff0bcebab436187b5484b2ad6821"
 dependencies = [
+ "blocks-core",
+ "blocks-guard",
+ "blocks-html",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "blocks-cli"
-version = "3.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a814ff5162dab7d7bcc10eac66fb84df2c26f020569225747930f87afc40328"
+version = "3.4.1"
+source = "git+https://github.com/jirathip-dev/blocks?tag=v3.4.1#0594624305c3ff0bcebab436187b5484b2ad6821"
 dependencies = [
- "blocks",
+ "blocks-core",
+ "blocks-guard",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "blocks-core"
+version = "3.4.1"
+source = "git+https://github.com/jirathip-dev/blocks?tag=v3.4.1#0594624305c3ff0bcebab436187b5484b2ad6821"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "blocks-guard"
+version = "3.4.1"
+source = "git+https://github.com/jirathip-dev/blocks?tag=v3.4.1#0594624305c3ff0bcebab436187b5484b2ad6821"
+dependencies = [
+ "blocks-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "blocks-html"
+version = "3.4.1"
+source = "git+https://github.com/jirathip-dev/blocks?tag=v3.4.1#0594624305c3ff0bcebab436187b5484b2ad6821"
+dependencies = [
+ "blocks-core",
  "serde",
  "serde_json",
 ]
@@ -525,7 +556,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
- "blocks",
+ "blocks-core",
  "drover-core",
  "drover-sys",
  "flate2",
@@ -614,7 +645,8 @@ name = "drover-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "blocks",
+ "blocks-core",
+ "blocks-html",
  "flate2",
  "serde_json",
  "sha2",

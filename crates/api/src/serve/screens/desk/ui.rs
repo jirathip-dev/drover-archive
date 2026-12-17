@@ -1,5 +1,5 @@
 use crate::serve::kit::{word, Kind};
-use blocks as k;
+use blocks_core as k;
 use serde_json::Value;
 
 pub(super) fn vals(kv: &[(&str, Value)]) -> k::Fields {

@@ -13,5 +13,40 @@
     "rule": "lint/placeholder",
     "at": "screen#thread-t4/card#m-98/text#m-98-t",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "render/contrast",
+    "at": "screen#thread-t4/row#who",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/overlap",
+    "at": "screen#thread-t4/row#who",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/tap-target",
+    "at": "screen#thread-t4/card#m-100/text#m-100-t",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#thread-t4/card#m-89",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#thread-t4/card#m-89/text#m-89-t",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#thread-t4/card#m-98",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#thread-t4/card#m-98/text#m-98-t",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
   }
 ]

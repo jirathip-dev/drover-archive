@@ -2,7 +2,7 @@ use super::kit::{titled, toned, typed, wire, Kind};
 use super::{mtime, shown, Auth, Config, Ctx, Refusal, Result, Server};
 use anyhow::Context;
 use area::{Answer, Area, Built, Call, Req, Who};
-use blocks as k;
+use blocks_core as k;
 use k::{Shown, Tile, Tone};
 use parts::{out, rows_list, section, tile, Q};
 use serde_json::Value;

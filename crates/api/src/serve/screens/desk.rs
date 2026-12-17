@@ -3,7 +3,7 @@ use super::parts::{list, Q};
 use super::{Kind, Reply};
 use crate::serve::{working, Config, Ctx, Result, Server};
 use anyhow::Context;
-use blocks as k;
+use blocks_core as k;
 use std::collections::BTreeMap;
 
 mod activity;
@@ -479,17 +479,17 @@ fn saved_links(ctx: &Ctx) -> Vec<k::NavItem> {
         .collect()
 }
 
-fn side_footer(s: &Server<'_>, ctx: &Ctx) -> Vec<k::NavLink> {
+fn side_footer(s: &Server<'_>, ctx: &Ctx) -> Vec<k::NavFooter> {
     MENU.iter()
-        .map(|(label, href)| k::NavLink {
+        .map(|(label, href)| k::NavFooter {
             label: (*label).into(),
-            href: (*href).into(),
+            href: Some((*href).into()),
             badge: if *label == "Load" {
                 badge(count(s, ctx, "load"))
             } else {
                 None
             },
-            ..k::NavLink::default()
+            ..k::NavFooter::default()
         })
         .collect()
 }
@@ -506,20 +506,24 @@ fn side(s: &Server<'_>, ctx: &Ctx) -> k::Block {
         k::NavGroup {
             title: None,
             links: views,
+            wide: None,
         },
         k::NavGroup {
             title: Some("Issues".into()),
             links: saved_links(ctx),
+            wide: None,
         },
         k::NavGroup {
             title: Some("Code".into()),
             links: Config::kept(ctx)
                 .map(|c| super::code::side_links(&c))
                 .unwrap_or_default(),
+            wide: None,
         },
         k::NavGroup {
             title: Some("Channels".into()),
             links: vec![nav_item("Threads", "#threads")],
+            wide: None,
         },
     ];
     let nav = k::Nav::new("drover", groups)

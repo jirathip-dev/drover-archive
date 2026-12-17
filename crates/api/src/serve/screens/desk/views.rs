@@ -5,7 +5,7 @@ use crate::gate::refused;
 use crate::serve::kit::{text, Kind};
 use crate::serve::screens::parts::Q;
 use crate::serve::{Ctx, Result};
-use blocks as k;
+use blocks_core as k;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

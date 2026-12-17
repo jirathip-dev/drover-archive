@@ -28,5 +28,10 @@
     "rule": "lint/placeholder",
     "at": "screen#issues-queued/list#issue-list/row#i-acme-web-50",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "render/contrast",
+    "at": "screen#issues-queued/section#age/list#age-list/row#age-row",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
   }
 ]

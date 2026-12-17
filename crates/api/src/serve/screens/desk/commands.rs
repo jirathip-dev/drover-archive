@@ -4,7 +4,7 @@ use crate::config::Config;
 use crate::serve::kit::{fields, label, text, titled, Kind};
 use crate::serve::screens::parts::{rows_list, Q};
 use crate::serve::Ctx;
-use blocks as k;
+use blocks_core as k;
 use k::Tone;
 
 pub(super) const PATH: &str = "/screens/desk/commands";

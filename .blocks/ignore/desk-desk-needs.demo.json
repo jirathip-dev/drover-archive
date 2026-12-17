@@ -23,5 +23,115 @@
     "rule": "lint/placeholder",
     "at": "screen#needs/card#nhc-acme-api-22/form#nhc-acme-api-22-desk",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "render/contrast",
+    "at": "screen#needs/section#age/list#age-list/row#age-row",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/overflow",
+    "at": "",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q2",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q2/text~0",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q2/choice#q2",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q2/form#ask-q2-desk",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q2/button#ask-q2-later",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q3",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q3/text~0",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q3/choice#q3",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q3/form#ask-q3-desk",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q3/button#ask-q3-later",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q33",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q33/text~0",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q33/choice#q33",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q33/form#ask-q33-desk",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#ask-q33/button#ask-q33-later",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#nhc-acme-api-22",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#nhc-acme-api-22/text~0",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#nhc-acme-api-22/choice#nh-acme-api-22",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#nhc-acme-api-22/form#nhc-acme-api-22-desk",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
+  },
+  {
+    "rule": "render/tree",
+    "at": "screen#needs/card#nhc-acme-api-22/button#nhc-acme-api-22-later",
+    "reason": "adopted at #3240: a folded card draws only its line but render/tree expects its children (a Blocks bug, handed to the blocks desk)"
   }
 ]

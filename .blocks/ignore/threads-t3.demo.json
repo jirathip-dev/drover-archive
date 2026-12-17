@@ -1,0 +1,7 @@
+[
+  {
+    "rule": "render/sticky-budget",
+    "at": "screen#thread-t3",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  }
+]

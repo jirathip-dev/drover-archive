@@ -11,7 +11,7 @@ use crate::serve::screens::area::Call;
 use crate::serve::screens::parts::{chip, chips, chips_block, rows_list, since, Q};
 use crate::serve::screens::queue::{card, epics::hot};
 use crate::serve::{Ctx, Event, Result};
-use blocks as k;
+use blocks_core as k;
 use k::{Act, Tone};
 use serde_json::Value;
 

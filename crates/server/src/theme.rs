@@ -1,6 +1,6 @@
 use crate::assets::{ASSETS, FILES};
 use crate::json::Json;
-use blocks::theme::Scheme;
+use blocks_core::theme::Scheme;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -249,7 +249,7 @@ pub(crate) fn schemes(dir: &Path) -> (BTreeMap<String, Scheme>, Vec<String>) {
         let misses = serde_json::from_slice::<Scheme>(&j)
             .map_err(|e| e.to_string())
             .and_then(|s| {
-                let m = blocks::theme::gate(&s, blocks::theme::Fills::Tint);
+                let m = blocks_core::theme::gate(&s, blocks_core::theme::Fills::Tint);
                 m.is_empty().then_some(s).ok_or_else(|| {
                     let m = m.iter().map(|m| format!("{} {:.2} < {}", m.what, m.got, m.min));
                     m.collect::<Vec<_>>().join("; ")

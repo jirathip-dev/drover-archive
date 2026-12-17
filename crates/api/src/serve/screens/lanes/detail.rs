@@ -5,7 +5,7 @@ use crate::lanes::Lane;
 use crate::serve::kit::{label, plain, text, titled, toned, Kind};
 use crate::serve::Ctx;
 use crate::shed::proto::{AcpStats, AcpUsage};
-use blocks as k;
+use blocks_core as k;
 use k::{Label, SectionFold, Shown, Tap, Tile, Tone};
 
 pub(in crate::serve) fn lane_usage(now: u64, l: &Lane) -> Option<LaneUsage> {

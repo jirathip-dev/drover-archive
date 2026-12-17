@@ -183,5 +183,10 @@
     "rule": "lint/placeholder",
     "at": "screen#settings/section#s-fleet-docs/config#cfg-fleet-docs",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "render/contrast",
+    "at": "screen#settings/section#age/list#age-list/row#age-row",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
   }
 ]

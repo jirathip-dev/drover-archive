@@ -1,0 +1,7 @@
+[
+  {
+    "rule": "render/contrast",
+    "at": "screen#lanes/section#age/list#age-list/row#age-row",
+    "reason": "adopted at #3240: drover's first blocks --render; today's finding, held until the screen is fixed"
+  }
+]

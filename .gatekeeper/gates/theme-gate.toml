@@ -1,0 +1,6 @@
+about = "#3240: `just theme-gate`, blocks theme gate on drover's pinned theme (.blocks/guard.json theme): its brand and variant pass the format and the contrast gate in both modes"
+fix = "pin a theme commit whose brand and variant pass (`blocks theme bump <commit>`), or fix the theme in its repo"
+budget_secs = 120
+setup = ["rust"]
+paths = [".blocks/guard.json", "tools/blocks/**", "Cargo.lock", "justfile", ".gatekeeper/gates/theme-gate.toml"]
+run = "just theme-gate"

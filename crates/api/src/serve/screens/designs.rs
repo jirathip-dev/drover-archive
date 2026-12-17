@@ -5,7 +5,7 @@ use crate::config::{Fleet, TrackerKind};
 use crate::events::{working, Event, Json};
 use crate::serve::kit::{plain, sheet, text, titled, url, Kind};
 use crate::serve::{Config, Ctx, Server};
-use blocks as k;
+use blocks_core as k;
 use std::collections::BTreeMap;
 
 pub(super) const AREA: Area = Area {

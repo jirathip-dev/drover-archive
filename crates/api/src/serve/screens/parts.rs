@@ -1,7 +1,7 @@
 use crate::access::{civil_month_day, civil_year};
 use crate::serve::kit::{fields, titled, Kind};
 use crate::serve::{BTreeMap, Event, JSON};
-use blocks as k;
+use blocks_core as k;
 use k::{Figure, Shown, Tap, Tile, Time, Tone};
 use serde_json::Value;
 

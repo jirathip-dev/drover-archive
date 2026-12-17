@@ -8,7 +8,7 @@ use crate::events::Log;
 use crate::serve::kit::{label, plain, titled, toned, Kind};
 use crate::serve::screens::parts::rows_list;
 use crate::serve::Ctx;
-use blocks as k;
+use blocks_core as k;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 

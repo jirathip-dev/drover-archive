@@ -3,7 +3,7 @@ use crate::serve::kit::{plain, sheet, titled, Kind};
 use crate::serve::screens::pages;
 use crate::serve::screens::parts::{chip, chips, chips_block, Q};
 use crate::serve::QueueCard;
-use blocks as k;
+use blocks_core as k;
 
 pub(super) fn done_screen(c: &QueueCard, q: &Q) -> k::Block {
     let f = &c.name;

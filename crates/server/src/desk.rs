@@ -1,11 +1,11 @@
 use crate::assets as built;
 
 pub(crate) const WEB: &[(&str, &str, &[u8])] = &[
-    ("blocks.js", "text/javascript", blocks::web::JS.as_bytes()),
-    ("blocks.css", "text/css", blocks::web::CSS.as_bytes()),
-    ("import.js", "text/javascript", blocks::web::IMPORT.as_bytes()),
-    ("scan.js", "text/javascript", blocks::web::SCAN.as_bytes()),
-    ("InterVariable.woff2", "font/woff2", blocks::web::INTER),
+    ("blocks.js", "text/javascript", blocks_html::web::JS.as_bytes()),
+    ("blocks.css", "text/css", blocks_html::web::CSS.as_bytes()),
+    ("import.js", "text/javascript", blocks_html::web::IMPORT.as_bytes()),
+    ("scan.js", "text/javascript", blocks_html::web::SCAN.as_bytes()),
+    ("InterVariable.woff2", "font/woff2", blocks_html::web::INTER),
 ];
 
 const LAYOUT: &str = include_str!("../assets/desk/layout.json");
@@ -15,11 +15,11 @@ pub(crate) fn page(root: &str) -> String {
     let look = serde_json::json!({ "clean": built::clean() })
         .to_string()
         .replace('<', "\\u003c");
-    let contract = blocks::layout::Contract {
+    let contract = blocks_core::layout::Contract {
         components: &[],
         locked: &[],
     };
-    let layout = blocks::layout::check(LAYOUT, &contract)
+    let layout = blocks_core::layout::check(LAYOUT, &contract)
         .ok()
         .and_then(|l| serde_json::to_string(&l).ok())
         .unwrap_or_default()

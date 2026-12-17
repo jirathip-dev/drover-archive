@@ -86,7 +86,7 @@ impl Server<'_> {
             }
             live.push(dev.clone());
         }
-        let hello = json!({"v": blocks::SCHEMA_VERSION, "sid": sid, "epoch": self.hub.epoch(), "keys": KEYS});
+        let hello = json!({"v": blocks_core::SCHEMA_VERSION, "sid": sid, "epoch": self.hub.epoch(), "keys": KEYS});
         let msg = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n".to_string()
             + &data(Some("hello"), &hello.to_string());
         let out = self.device_loop(s, head, &dev, msg);
@@ -184,7 +184,7 @@ impl Server<'_> {
         let Some(dev) = dev else {
             return line("404 Not Found", "no such stream");
         };
-        let Ok(sync) = serde_json::from_str::<blocks::wire::Sync>(body) else {
+        let Ok(sync) = serde_json::from_str::<blocks_core::wire::Sync>(body) else {
             return line(
                 "400 Bad Request",
                 "not a sync: {\"open\": [{\"k\", \"rev\"}], \"close\": [k]}",
@@ -194,7 +194,7 @@ impl Server<'_> {
         ("200 OK", JSON, json!({"keys": states}).to_string().into_bytes())
     }
 
-    fn sync(&self, ctx: &Ctx, dev: &Dev, sync: blocks::wire::Sync) -> Vec<serde_json::Value> {
+    fn sync(&self, ctx: &Ctx, dev: &Dev, sync: blocks_core::wire::Sync) -> Vec<serde_json::Value> {
         let mut keys = lock(&dev.keys);
         for k in &sync.close {
             if let Some(w) = keys.iter().find(|(_, o)| o.k == *k).map(|(w, _)| w.clone()) {

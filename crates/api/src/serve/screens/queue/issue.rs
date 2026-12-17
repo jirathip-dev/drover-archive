@@ -6,7 +6,7 @@ use crate::serve::kit::{button, confirm, fields, label, plain, sheet, text, thre
 use crate::serve::screens::parts::{ask_choice, chip, chips, chips_block, link, rows_list, section, since, Q};
 use crate::serve::screens::tap;
 use crate::serve::{Ctx, Event, QueueCard, QueueRow};
-use blocks as k;
+use blocks_core as k;
 use k::{Label, Tone, Toned};
 use serde_json::Value;
 

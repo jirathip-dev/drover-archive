@@ -1,0 +1,10 @@
+{
+  "guard": 19,
+  "known": [
+    {
+      "rule": "nav/missing-icon",
+      "at": "screen#side/nav#side-nav",
+      "reason": "tightened at guard v19"
+    }
+  ]
+}

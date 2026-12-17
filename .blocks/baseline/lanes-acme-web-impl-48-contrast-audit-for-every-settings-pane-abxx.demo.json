@@ -1,4 +1,10 @@
 {
-  "guard": 3,
-  "known": []
+  "guard": 19,
+  "known": [
+    {
+      "rule": "layout/hero-slop",
+      "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/section#details/stat#figures",
+      "reason": "tightened at guard v19"
+    }
+  ]
 }

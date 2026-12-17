@@ -5,7 +5,7 @@ use crate::pipelines::runs::{self, Run};
 use crate::serve::kit::{act, button, fields, label, open, plain, sheet, text, titled, url, Kind};
 use crate::serve::screens::parts::{chip, chips, chips_block, rows_list, since, tile, Q};
 use crate::serve::{gh, working, Ctx};
-use blocks as k;
+use blocks_core as k;
 use k::{Act, Tile, Tone};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};

@@ -1,4 +1,4 @@
-use blocks as k;
+use blocks_core as k;
 use k::{Act, Confirm, Label, Shown, Tap, Tone, Toned};
 use serde_json::{Map, Value};
 
