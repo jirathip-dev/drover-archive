@@ -121,38 +121,6 @@ fn parity_r5_a_slow_load_shows_the_strip_after_300ms_and_the_page_stays_tappable
 }
 
 #[test]
-#[ignore = "red until #1084: a live update repaints every node"]
-fn parity_2_a_live_update_never_moves_the_scroll_or_replaces_a_kept_node() {
-    if no_webkit() {
-        return;
-    }
-    let t = now();
-    let (c, url) = page("parity-2", |c| {
-        for n in 1..=60 {
-            ev(c, t - 7_200 + n * 60, Some(n), "merged", json!({"pr": 100 + n}));
-        }
-    });
-    std::thread::spawn(move || {
-        for n in 61..=90 {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            ev(c, now(), Some(n), "merged", json!({"pr": 100 + n}));
-        }
-    });
-    let js = "location.hash = '#events'; \
-        const rows = () => $$('main section:not([hidden]) .row'); \
-        await until(() => rows().length >= 40); \
-        scrollTo(0, 600); await w(300); \
-        const n0 = rows().length, kept = rows()[30], y0 = kept.getBoundingClientRect().top; \
-        await until(() => rows().length > n0); \
-        return [+(rows().length > n0), +kept.isConnected, Math.round(kept.getBoundingClientRect().top - y0)];";
-    assert_eq!(
-        late(&url, "parity-2-png", js),
-        [1.0, 1.0, 0.0],
-        "a row arrived, the kept row is the same node, and it did not move"
-    );
-}
-
-#[test]
 fn issue_1290_a_slow_queue_after_a_thread_keeps_the_strip_off_its_header_and_tiles_unbroken() {
     if no_webkit() {
         return;
@@ -271,33 +239,6 @@ fn parity_29_a_long_thread_shows_its_last_30_and_older_ones_load_on_scroll() {
         late(&url, "parity-29-png", js),
         [30.0, 40.0],
         "the last 30 messages, then all 40 once scrolled to the top"
-    );
-}
-
-#[test]
-fn parity_20_a_tapped_image_opens_fitted_in_the_viewer() {
-    if no_webkit() {
-        return;
-    }
-    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\0\x01\0\0\x05\0\x01\r\n-\xb4\0\0\0\0IEND\xaeB`\x82";
-    let (_, url) = page("parity-20", |c| {
-        let dir = c.state.with_file_name("orchestrator").join("t1/files");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("shot.png"), png).unwrap();
-        let path = dir.join("shot.png").to_string_lossy().into_owned();
-        thread(c, 2, &json!([{"name": "shot.png", "path": path, "size": png.len()}]));
-    });
-    let js = "location.hash = '#threads'; \
-        await until(() => $('.row[data-id^=\"t\"]')); $('.row[data-id^=\"t\"]').click(); \
-        await until(() => $('.cmp')); \
-        const img = await until(() => $('main img')) && $('main img'); \
-        if (img) img.click(); \
-        const big = () => $$('img').some(i => i !== img && i.getBoundingClientRect().width >= innerWidth * 0.9 && i.naturalWidth > 0); \
-        return [+!!img, +(await until(big))];";
-    assert_eq!(
-        late(&url, "parity-20-png", js),
-        [1.0, 1.0],
-        "the message's image is drawn, and a tap opens it fitted to the screen"
     );
 }
 

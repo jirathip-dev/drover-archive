@@ -532,25 +532,6 @@ fn an_action_no_screen_takes_is_refused_and_a_listed_one_runs() {
     );
 }
 
-#[test]
-fn parity_63_a_folded_cards_main_button_answers_its_ask() {
-    let (c, r) = recorded("screens-fold");
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let cards = req(&s, T, "GET", "/screens/cards", "", "").1;
-    let main = &find(&cards, "ask-q7")["fold"]["main"];
-    let tap = json!({"screen": "cards", "block": main["block"], "action": main["action"], "values": {"choice": main["value"]}});
-    let (status, v) = req(&s, T, "POST", "/action", &tap.to_string(), &ck);
-    assert_eq!(status, 200, "{v}");
-    let d = read(&c.state)
-        .unwrap()
-        .to_vec()
-        .into_iter()
-        .rfind(|e| e.kind == "decision")
-        .unwrap();
-    assert_eq!((d.str("id"), d.str("choice")), (Some("q7"), Some("move")));
-}
-
 fn apply(screen: &mut Value, ops: &[Value]) {
     fn at<'a>(v: &'a mut Value, id: &str) -> Option<&'a mut Value> {
         if v.get("id").and_then(Value::as_str) == Some(id) {

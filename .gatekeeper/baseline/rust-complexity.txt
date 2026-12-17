@@ -209,12 +209,10 @@ crates/serve/tests/sim/../common/large.rs: fn large: over 60 lines
 crates/serve/tests/sim/hunt.rs: fn parse: over 60 lines
 crates/serve/tests/sim/invariants.rs: fn after_step: over 60 lines
 crates/serve/tests/sim/invariants.rs: fn on_append: over 60 lines
-crates/serve/tests/sim/main.rs: fn a_fixture_db_replays_to_its_merge_order_and_counts: over 60 lines
 crates/serve/tests/sim/model.rs: fn gh: over 60 lines
 crates/serve/tests/sim/model.rs: fn git: over 60 lines
 crates/serve/tests/sim/model.rs: fn reply: over 60 lines
 crates/serve/tests/sim/model.rs: fn shed: over 60 lines
-crates/serve/tests/sim/replay.rs: fn build: over 60 lines
 crates/serve/tests/sim/scenario.rs: fn lane: over 60 lines
 crates/serve/tests/soak.rs: fn soak: over 60 lines
 crates/serve/tests/themes.rs: fn bush_draws_every_role_its_sign_and_farms_ascii_widths: over 60 lines

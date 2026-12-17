@@ -51,7 +51,7 @@ lessons = "off"
     )
 }
 
-/// `cfg` with no history baseline (the schedule-pinned runs: exact metrics and the hunt, q1779).
+/// `cfg` with no history baseline (the schedule-pinned runs: the hunt, q1779).
 pub fn unbaselined(cfg: &str) -> String {
     cfg.replace(&format!("baseline = \"{BASELINE}\"\n"), "")
 }

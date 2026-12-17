@@ -13,7 +13,5 @@ over budget: drover-serve::suite serve_load::eight_silent_live_streams_are_dropp
 over budget: drover-serve::suite serve_workers::two_hundred_reads_are_all_answered_while_four_writes_run
 over budget: drover-serve::suite stream_quiet::unrelated_events_send_no_stream_data_and_a_thread_read_reaches_only_the_threads_list
 over budget: drover-serve::sim a_broken_invariant_fails_with_seed_and_trace
-over budget: drover-serve::sim a_fixture_db_replays_to_its_merge_order_and_counts
 over budget: drover-serve::sim fixed_seeds_hold_every_invariant
 over budget: drover-serve::sim gate_scenarios_hold_always_and_reach_every_sometimes
-over budget: drover-serve::sim raising_a_serial_max_cuts_waits_without_a_new_invariant_failure

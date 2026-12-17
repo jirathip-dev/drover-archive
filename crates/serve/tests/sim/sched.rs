@@ -76,9 +76,6 @@ pub struct World {
     pub root: PathBuf,
     pub step: u64,
     next_pid: u32,
-    /// A replay records each violation (once per invariant and subject) with its step and runs on.
-    pub keep_going: bool,
-    pub violations: Vec<String>,
     /// Every `(agent, pane)` a spawn event logged (I5's index).
     pub spawned: std::collections::BTreeSet<(String, String)>,
     /// `(wrote, merges)` at the last full check of I4's merged sha and I6 (both read only those).
@@ -125,8 +122,6 @@ impl Sim {
                 root,
                 step: 0,
                 next_pid: 40_000,
-                keep_going: false,
-                violations: vec![],
                 spawned: std::collections::BTreeSet::default(),
                 checked: (usize::MAX, 0),
                 always: 0,
@@ -434,15 +429,6 @@ impl World {
         self.trace.push(line);
     }
     pub fn fail(&mut self, why: String) {
-        if self.keep_going {
-            let key: Vec<&str> = why.split_whitespace().take(4).collect();
-            if !(self.violations.iter()).any(|v| v.split_whitespace().skip(3).take(4).eq(key.iter().copied())) {
-                self.log(&format!("FAIL {why}"));
-                let at = format!("step {} t+{}:", self.step, self.now - crate::scenario::T0);
-                self.violations.push(format!("{at} {why}"));
-            }
-            return;
-        }
         if self.failure.is_none() {
             self.log(&format!("FAIL {why}"));
             self.failure = Some(why);

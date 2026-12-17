@@ -18,7 +18,7 @@ rows; each of them names it. A UI PR's body carries a `## Parity` section naming
 | row | feature | test | status |
 |---|---|---|---|
 | 1 | Home Screen app: icon, full-screen, no zoom, offline paint | parity_1 | kept |
-| 2 | Live stream, sync dot, gapless reconnect, scroll never jumps (#65) | parity_2 | open #1084 |
+| 2 | Live stream, sync dot, gapless reconnect, scroll never jumps (#65) | parity_2 | dropped q3678 |
 | 3 | Themed loading strip with "as of Xm ago" | parity_3 | kept |
 | 4 | Short self-clearing toasts; no text runs off screen | — | open |
 | 5 | Pull to refresh and ↻ refresh, reload on resume | — | open |
@@ -36,7 +36,7 @@ rows; each of them names it. A UI PR's body carries a `## Parity` section naming
 | 17 | Swipe to archive, 5 s undo, restore | — | open |
 | 18 | Message blocks: colours, markdown, system lines, folded tool runs | parity_18 | kept |
 | 19 | Fenced code blocks with a copy button | parity_19 | kept |
-| 20 | Several attachments per message, thumbnails, image viewer (#406) | parity_20 | kept |
+| 20 | Several attachments per message, thumbnails, image viewer (#406) | parity_20 | dropped q3678 |
 | 21 | Instant send: sending…/✓, red retry on failure | parity_21 | page-only |
 | 22 | Growing composer, pinned send, smart follow-scroll | — | open |
 | 23 | iOS keyboard: composer sits on keyboard, page never jumps | parity_r4 | kept |
@@ -79,7 +79,7 @@ rows; each of them names it. A UI PR's body carries a `## Parity` section naming
 | 60 | Lane figures animated by state (sprite, ascii, glyph) | parity_60 | kept |
 | 61 | Herd scene: per-repo ranch, state bands, queued at gate | — | open #1092 |
 | 62 | Scene weather from host load, day/night, repo switching | — | open #1092 |
-| 63 | Needs-you cards above every tab: options, free text, count badge | parity_63 | kept |
+| 63 | Needs-you cards above every tab: options, free text, count badge | parity_63 | dropped q3678 |
 | 64 | Routine vs owner tag, default-answer countdown | — | open |
 | 65 | Answer a blocked lane's menu by tap (stale-menu guard) | — | open |
 | 66 | Permission-prompt card: reason, command, auto-deny countdown | — | open |

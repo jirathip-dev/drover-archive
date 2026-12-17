@@ -1,5 +1,12 @@
 # test diet: the twelve issues, as they are to be filed (#1760)
 
+Re-checked by #3256 on 2026-12-17. Moot: 1 (the keep check; `core/pr-speed` refuses coverage on a PR head, and the nightly
+`local/coverage` and `core/test-health` hold the line) and 11 (one `suite` binary, held by `rust/build-shape`). Done in
+#3256: 5's remaining parts (the sim owner tools and parity rows 2, 20 and 63; the pre-rename move and the form route
+were already gone). Filed: 2 as #3292, 3 as #3293, 4 as #3294, 6 as #3295, 7 to 10 as #3296 to #3299, and 12 as #3300.
+Suite wall time (`cargo nextest run -p drover-serve --test suite --test sim --profile ci`, on a loaded main host):
+499 s before (1,942 s summed) and 516 s after (2,014 s summed); the 23 s of deleted tests is inside the noise.
+
 The orchestrator files them on approval, in this order. Each names this folder as its ADR. `N` stands for the
 number an issue gets. Estimates are the audit's; every PR states what it measured.
 

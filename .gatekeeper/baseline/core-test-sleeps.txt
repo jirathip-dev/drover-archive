@@ -104,7 +104,6 @@ crates/serve/tests/overloaded.rs: Instant::now( #1
 crates/serve/tests/overloaded.rs: thread::sleep( #1
 crates/serve/tests/page_drafts.rs: thread::sleep( #1
 crates/serve/tests/parity_webkit.rs: SystemTime::now( #1
-crates/serve/tests/parity_webkit.rs: thread::sleep( #1
 crates/serve/tests/pass_profile.rs: Instant::now( #1
 crates/serve/tests/readme.rs: Instant::now( #1
 crates/serve/tests/readme.rs: Instant::now( #2
@@ -156,7 +155,6 @@ crates/serve/tests/service.rs: thread::sleep( #4
 crates/serve/tests/settled_snapshot.rs: Instant::now( #1
 crates/serve/tests/sim/main.rs: Instant::now( #1
 crates/serve/tests/sim/main.rs: Instant::now( #2
-crates/serve/tests/sim/main.rs: Instant::now( #3
 crates/serve/tests/sim/main.rs: SystemTime::now( #1
 crates/serve/tests/spawn.rs: Instant::now( #1
 crates/serve/tests/spawn.rs: thread::sleep( #1
