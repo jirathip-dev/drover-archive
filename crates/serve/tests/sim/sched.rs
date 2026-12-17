@@ -249,19 +249,36 @@ impl Sim {
     }
 
     fn yield_now(&self, me: usize, secs: u64) {
+        let left = drover::clock::left().map(|d| d.as_secs());
         {
             let mut w = self.lock();
             if w.abort {
                 drop(w);
                 return Self::unwind();
             }
-            w.procs[me].wake = w.now + secs;
+            w.procs[me].wake = w.now + left.map_or(secs, |l| l.min(secs));
             w.turn = None;
         }
         self.cv.notify_all();
         if self.wait_turn(me).is_err() {
             Self::unwind();
         }
+        if drover::clock::left().is_some_and(|d| d.is_zero()) {
+            self.past_deadline(me);
+        }
+    }
+
+    fn past_deadline(&self, me: usize) {
+        {
+            let mut w = self.lock();
+            w.procs[me].killed = true;
+            w.turn = None;
+            let name = w.procs[me].name.clone();
+            w.log(&format!("deadline {name}: ended at its pass_max_secs, exit 124"));
+        }
+        self.cv.notify_all();
+        self.wait_turn(me).ok();
+        Self::unwind();
     }
 
     fn unwind() {
@@ -334,7 +351,7 @@ impl Sim {
         Ok(())
     }
 
-    fn call(self: &Arc<Sim>, me: usize, prog: &str, args: &[String]) -> Out {
+    fn call(self: &Arc<Sim>, me: usize, prog: &str, args: &[String], limit: u64) -> Out {
         if !atomic(prog) {
             let slow = {
                 let w = self.lock();
@@ -344,8 +361,8 @@ impl Sim {
                     .fault(now, |f| matches!(f, crate::model::Fault::ShedSlow { .. }));
                 let forge = w.model.fault(now, |f| *f == crate::model::Fault::ForgeTimeout);
                 match (prog, shed, forge) {
-                    ("shed", Some(crate::model::Fault::ShedSlow { secs }), _) => secs.min(crate::model::SLOW_LIMIT),
-                    ("gh", _, Some(_)) => crate::model::SLOW_LIMIT,
+                    ("shed", Some(crate::model::Fault::ShedSlow { secs }), _) => secs.min(limit),
+                    ("gh", _, Some(_)) => limit,
                     _ => 0,
                 }
             };
@@ -358,7 +375,7 @@ impl Sim {
                 ..Out::default()
             };
         }
-        let o = crate::model::answer(self, &mut w, me, prog, args);
+        let o = crate::model::answer(self, &mut w, me, prog, args, limit);
         let root = w.root.display().to_string();
         let line = format!("{prog} {}", args.join(" ")).replace(&root, "$D");
         let short: String = line.chars().take(160).collect();
@@ -454,12 +471,16 @@ pub struct SimRunner {
 
 impl Runner for SimRunner {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        Ok(self.sim.call(self.me, prog, args))
+        self.run_in(prog, args, "")
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.run_for(prog, args, input, drover::runner::limit(prog, args))
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
         use drover::shed::proto::{ErrorCode, Hello, Response, RpcError};
+        let limit = limit.as_secs();
         if prog != "shed" {
-            return self.run(prog, args);
+            return Ok(self.sim.call(self.me, prog, args, limit));
         }
         let mut stdout = String::new();
         for q in input
@@ -472,7 +493,7 @@ impl Runner for SimRunner {
                     stdout: serde_json::json!(Hello::ours()).to_string(),
                     ..Out::default()
                 },
-                _ => self.sim.call(self.me, "shed", &[m, q["params"].to_string()]),
+                _ => self.sim.call(self.me, "shed", &[m, q["params"].to_string()], limit),
             };
             let code = if o.stderr == "NAME_TAKEN" {
                 ErrorCode::NameTaken

@@ -8,7 +8,7 @@ use std::io::Write;
 
 /// Sandboxed threads' folders' stale harness files, listed or removed with their emptied folder (#3250; remove-by: 2027-03-01).
 pub fn stale_files((ctx, cfg, r): (&Ctx, &Config, &dyn Runner), out: &mut dyn Write, remove: bool) -> Result<()> {
-    let events = crate::events::read(&ctx.state)?;
+    let events = crate::events::working(&ctx.state)?;
     for t in orchestrator::threads(&events) {
         let Some(id) = t.str("thread").filter(|id| id.starts_with('t')) else {
             continue;

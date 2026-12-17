@@ -16,3 +16,14 @@ over budget: drover-serve::suite service::a_service_killed_mid_spawn_leaves_no_s
 over budget: drover-serve::suite ui_audit_hang::a_view_that_never_settles_is_retried_twice_then_flaky_and_ui_stays_green
 over budget: drover-serve::sim breaking_the_head_sha_check_fails_always
 over budget: drover-serve::sim the_incident_seed_records_the_verdict_with_one_supersede
+over budget: drover-serve::suite local::mise::a_part_killed_by_a_signal_is_an_infra_try_held_after_three_and_never_red
+over budget: drover-serve::suite local::pipelines::sweep::a_cleanup_open_through_3_red_sweeps_holds_other_first_starts_until_it_merges_and_its_merge_asks_a_sweep
+over budget: drover-serve::suite hygiene::check_passes_on_this_repos_tracked_files
+over budget: drover-serve::suite local::mirror::a_merge_starts_the_mirror_step_which_pushes_main_staging_and_tags_then_fast_forwards
+over budget: drover-serve::suite local::pipelines::a_head_with_a_green_heads_tree_reuses_its_parts_and_a_red_one_rerun_or_changed_file_runs
+over budget: drover-serve::suite local::pipelines::sweep::runners_nightly_sweep_targets_configured_runners_tag
+over budget: drover-serve::suite local::pipelines::sweep::sweep_red_max_0_never_holds
+over budget: drover-serve::suite local::premerge::an_infra_error_during_premerge_refuses_checks_down_with_no_premerge_failed_and_no_fail
+over budget: drover-serve::suite local::release::a_release_tag_run_off_a_version_tag_or_red_publishes_nothing
+over budget: drover-serve::suite local::results::a_red_part_is_never_a_row_and_the_next_ask_at_its_tree_runs_it_again_and_only_it
+over budget: drover-serve::suite release::full_release_patch_bumps_all_targets_lands_through_gates_promotes_and_tags

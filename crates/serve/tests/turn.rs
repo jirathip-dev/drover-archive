@@ -458,8 +458,7 @@ fn working_gets_one_continue_prompt_after_the_idle_threshold_never_a_respawn() {
     turn(&c, &r, &["working", "--why", "two tests left"]);
     drive(&c, &r);
     let (w, st) = texts(&at(&c, 300), &r);
-    let line =
-        "the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes (5m)";
+    let line = "the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes, a card if it stays quiet (5m)";
     assert!(w.contains(line), "{w}");
     assert!(
         st.contains("reported working (two tests left)") && !st.contains("idle without"),

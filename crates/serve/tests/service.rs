@@ -59,6 +59,20 @@ struct Proc(std::process::Child, std::path::PathBuf);
 
 impl Drop for Proc {
     fn drop(&mut self) {
+        let pid = self.0.id().to_string();
+        let sh = |args: &[&str]| {
+            std::process::Command::new(args[0])
+                .args(&args[1..])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default()
+        };
+        sh(&["kill", "-STOP", &pid]);
+        for job in sh(&["pgrep", "-P", &pid]).split_whitespace() {
+            sh(&["kill", "-9", "--", &format!("-{job}")]);
+            sh(&["kill", "-9", job]);
+        }
         self.0.kill().ok();
         self.0.wait().ok();
         let mut quiet = 0;

@@ -280,14 +280,14 @@ fn err(code: i32, stderr: &str) -> Out {
     }
 }
 
-/// Process `me`'s call `prog args`, answered from (and applied to) the world.
-pub fn answer(_sim: &Arc<Sim>, w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
-    reply(w, me, prog, args)
+/// Process `me`'s call `prog args` under drover's `limit` seconds, answered from (and applied to) the world.
+pub fn answer(_sim: &Arc<Sim>, w: &mut World, me: usize, prog: &str, args: &[String], limit: u64) -> Out {
+    reply(w, me, prog, args, limit)
 }
 
-fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
+fn reply(w: &mut World, me: usize, prog: &str, args: &[String], limit: u64) -> Out {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let Some(o) = faulted(w, prog, &a) {
+    if let Some(o) = faulted(w, prog, &a, limit) {
         return o;
     }
     let o = match prog {
@@ -314,7 +314,7 @@ fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
             for l in a[1].lines() {
                 let l = l.trim_end_matches(" </dev/null 2>/dev/null; printf '\\036%s\\036' \"$?\"");
                 let words: Vec<String> = l.trim_matches('\'').split("' '").map(String::from).collect();
-                let o = reply(w, me, &words[0], &words[1..]);
+                let o = reply(w, me, &words[0], &words[1..], limit);
                 out += &format!("{}\x1e{}\x1e", o.stdout, o.code);
             }
             ok(out)
@@ -370,7 +370,7 @@ const GIT_WRITES: [&str; 9] = [
     "push", "commit", "merge", "reset", "worktree", "fetch", "add", "stash", "clean",
 ];
 
-fn faulted(w: &mut World, prog: &str, a: &[&str]) -> Option<Out> {
+fn faulted(w: &mut World, prog: &str, a: &[&str], limit: u64) -> Option<Out> {
     let now = w.now;
     let m = &w.model;
     match prog {
@@ -379,16 +379,16 @@ fn faulted(w: &mut World, prog: &str, a: &[&str]) -> Option<Out> {
                 return Some(err(1, "shed: cannot connect to the shed server: Connection refused (os error 61)"));
             }
             match m.fault(now, |f| matches!(f, Fault::ShedSlow { .. })) {
-                Some(Fault::ShedSlow { secs }) if secs >= SLOW_LIMIT => Some(err(
+                Some(Fault::ShedSlow { secs }) if secs >= limit => Some(err(
                     124,
-                    &format!("shed {}: timed out after {SLOW_LIMIT} s", a.first().unwrap_or(&"")),
+                    &format!("shed {}: timed out after {limit} s", a.first().unwrap_or(&"")),
                 )),
                 _ => None,
             }
         }
         "gh" => m
             .fault(now, |f| *f == Fault::ForgeTimeout)
-            .map(|_| err(124, &format!("gh {}: timed out after {SLOW_LIMIT} s", a.join(" ")))),
+            .map(|_| err(124, &format!("gh {}: timed out after {limit} s", a.join(" ")))),
         "git" => {
             let (dir, rest) = match a {
                 ["-C", d, rest @ ..] => (*d, rest),
@@ -417,9 +417,6 @@ fn faulted(w: &mut World, prog: &str, a: &[&str]) -> Option<Out> {
         _ => None,
     }
 }
-
-/// A slow shed reply or a forge call past this many seconds is answered with the runner's timeout.
-pub const SLOW_LIMIT: u64 = 120;
 
 fn unmodelled() -> Out {
     err(127, "unmodelled")

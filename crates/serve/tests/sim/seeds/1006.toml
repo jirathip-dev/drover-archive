@@ -1,0 +1,4 @@
+plan = "seed=1006"
+found = "I7 clock: drive#15 wrote drive-pass #0 ts=t+348 at true t+832 (lag 484 s > 60 s): the sim held forge calls 120 s and armed no pass deadline"
+issue = 3325
+state = "active"

@@ -102,11 +102,11 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `done-no-pr` | | up, loaded | none | none | none | done | | nudge | lane | `stall_minutes` |  |  |  | turn done with no PR: open one |
 | `need-input` | | up, loaded | | none, FAIL | none | need-input | | nudge | lane | `stall_minutes` |  |  |  | the lane needs input with no ask: file one |
 | `round-start` | none | up, loaded | | none, FAIL | none | none, working | | spawn-build | drive | `act_minutes` |  |  |  | start this round's lane |
-| `working-reported` | running | up | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge |  |  | the lane reported working: a continue prompt once it is quiet for stall_minutes, never a respawn |
+| `working-reported` | running | up | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge, raise-card |  |  | the lane reported working: a continue prompt once it is quiet for stall_minutes, a card if it stays quiet, never a respawn |
 | `working` | running | up | | none, FAIL | none | none, working | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | | none, FAIL | none | none, working | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
 | `limited` | limited | up, loaded | | none, FAIL | none | none, working | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
-| `lane-ended-working` | done, asleep | up, loaded | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge |  |  | the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes |
+| `lane-ended-working` | done, asleep | up, loaded | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge, raise-card |  |  | the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes, a card if it stays quiet |
 | `lane-ended` | done, asleep | up, loaded | | none, FAIL | none | none | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane ended its turn with no report |
 | `lane-lost` | exited, gone | up, loaded | | none, FAIL | none | none, working | | respawn | drive | `act_minutes` |  |  |  | the lane is gone: respawn it |
 

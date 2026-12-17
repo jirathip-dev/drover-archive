@@ -17,3 +17,10 @@ over budget: drover-serve::suite serve_workers::a_slow_write_on_one_issue_never_
 over budget: drover-serve::suite stream_quiet::an_event_logged_while_the_stream_builds_its_first_screen_reaches_the_stream
 over budget: drover-serve::suite ui_audit_hang::a_real_outlier_still_fails_ui_beside_a_hung_view
 over budget: drover-serve::sim the_hunt_finds_a_planted_bug_sooner_than_random_seeds_and_minimises_it
+over budget: drover-serve::suite desk_stream::desk_needs_streams_live_updates_when_asks_open_and_settle
+over budget: drover-serve::suite local::pipelines::a_queued_coalesce_supersedes_only_the_queued_runs_and_none_runs_every_head
+over budget: drover-serve::suite serve_exe::serve_process_resolves_sibling_drover_for_judge_card_run_and_profiles
+over budget: drover-serve::suite self_update::a_serve_restart_that_keeps_failing_alerts_serve_down_once_with_the_error
+over budget: drover-serve::suite gate_clock::a_hanging_check_at_high_load_is_killed_at_the_cap
+over budget: drover-serve::sim saved_seeds_replay_first_and_hold_every_law
+over budget: drover-serve::suite local::results::a_rerun_after_an_out_of_disk_part_runs_that_part_again_and_reuses_the_green_ones

@@ -1,4 +1,4 @@
 plan = "seed=18"
 found = "I11 stuck: drover-impl-102 quiet since t+3586, no card or respawn by t+8086 (a random Working lane: turn working, stall, two nudges, then nothing)"
-issue = 3014
-state = "parked"
+issue = 3325
+state = "active"

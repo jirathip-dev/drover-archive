@@ -34,15 +34,24 @@ impl Deadline {
     }
 }
 
+impl Drop for Deadline {
+    fn drop(&mut self) {
+        crate::clock::end_never();
+    }
+}
+
 pub(super) fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) -> Deadline {
     let (end, rx) = std::sync::mpsc::channel::<()>();
     let (state, fleet, secs) = (ctx.state.clone(), fleet.to_string(), cfg.limits.pass_max_secs);
     let hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = hit.clone();
-    if crate::sim::now().is_some() {
+    let sim = crate::sim::now().is_some();
+    if !sim || crate::sim::virtual_now().is_some() {
+        crate::clock::end_in(std::time::Duration::from_secs(secs));
+    }
+    if sim {
         return Deadline { _end: end, hit, secs };
     }
-    crate::clock::end_in(std::time::Duration::from_secs(secs));
     std::thread::spawn(move || {
         let late = rx.recv_timeout(std::time::Duration::from_secs(secs));
         if late != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
@@ -93,6 +102,33 @@ mod tests {
         set(None);
         assert_eq!(crate::clock::left(), None);
         assert!(end.over(Ok(())).is_ok());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_pass_on_the_sims_own_clock_holds_its_deadline_until_it_ends() {
+        let dir = std::env::temp_dir().join(format!("drover-deadline-virtual-{}", crate::runner::pid()));
+        let ctx = Ctx {
+            config: dir.join("fleet.toml"),
+            state: dir.join("events.jsonl"),
+            worktrees: dir.join("w"),
+            exe: "drover".into(),
+            now: 1,
+            home: dir.clone(),
+        };
+        set(Some(Hooks {
+            now: Box::new(|| 1),
+            pid: 1,
+            point: Box::new(|_| Ok(())),
+            sleep: Some(Box::new(|_| {})),
+        }));
+        let end = super::deadline(&ctx, &Config::default(), "f", None);
+        let held = crate::clock::left();
+        drop(end);
+        let after = crate::clock::left();
+        set(None);
+        let secs = Config::default().limits.pass_max_secs;
+        assert_eq!((held, after), (Some(std::time::Duration::from_secs(secs)), None));
         assert!(!dir.exists());
     }
 }

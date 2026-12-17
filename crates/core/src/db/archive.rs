@@ -122,6 +122,7 @@ pub(super) fn last(c: &Connection) -> Result<u64> {
 
 /// One event, numbered next, with the rows it changes: one transaction.
 pub fn append(state: &Path, ev: &Event) -> Result<()> {
+    let ev = &stamped(ev);
     super::sim_point(&crate::sim::Point::Append(ev))?;
     with(state, true, (), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -140,8 +141,16 @@ pub fn archive_events(ctx: &crate::Ctx, rebuild: bool, out: &mut dyn std::io::Wr
     Ok(writeln!(out, "{}", crate::housekeep::retention(ctx, &cfg)?)?)
 }
 
+fn stamped(ev: &Event) -> Event {
+    Event {
+        ts: crate::clock::logged_at(ev.ts),
+        ..ev.clone()
+    }
+}
+
 /// `evs`, each numbered next, in one transaction.
 pub fn append_all(state: &Path, evs: &[Event]) -> Result<()> {
+    let evs: Vec<Event> = evs.iter().map(stamped).collect();
     with(state, true, (), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         evs.iter().try_for_each(|ev| log(&tx, ev))?;
@@ -151,6 +160,9 @@ pub fn append_all(state: &Path, evs: &[Event]) -> Result<()> {
 
 /// `evs` in one transaction, each `needs-decision` under the highest `q<n>` logged plus 1; none if an ask keyed `once` is logged.
 pub fn ask(state: &Path, mut evs: Vec<Event>, once: Option<&str>) -> Result<Option<Vec<Event>>> {
+    for ev in &mut evs {
+        ev.ts = crate::clock::logged_at(ev.ts);
+    }
     for ev in &evs {
         super::sim_point(&crate::sim::Point::Append(ev))?;
     }
@@ -234,7 +246,8 @@ pub(crate) fn append_if(
     kinds: &str,
     allow: impl FnOnce(&[Event]) -> bool,
 ) -> Result<bool> {
-    for ev in evs {
+    let evs: Vec<Event> = evs.iter().map(stamped).collect();
+    for ev in &evs {
         super::sim_point(&crate::sim::Point::Append(ev))?;
     }
     with(state, true, false, |c| {

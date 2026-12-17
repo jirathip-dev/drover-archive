@@ -175,11 +175,11 @@ say = "start this round's lane"
 id = "working-reported"
 when = { lane = ["running"], host = ["up"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["working"], fast = "*" }
 do = "wait"
-then = ["nudge"]
+then = ["nudge", "raise-card"]
 owner = "lane"
 timeout = "stall_minutes"
 since = "heard"
-say = "the lane reported working: a continue prompt once it is quiet for stall_minutes, never a respawn"
+say = "the lane reported working: a continue prompt once it is quiet for stall_minutes, a card if it stays quiet, never a respawn"
 
 [[row]]
 id = "working"
@@ -215,11 +215,11 @@ say = "rate-limited: continue at the reset"
 id = "lane-ended-working"
 when = { lane = ["done", "asleep"], host = ["up", "loaded"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["working"], fast = "*" }
 do = "wait"
-then = ["nudge"]
+then = ["nudge", "raise-card"]
 owner = "lane"
 timeout = "stall_minutes"
 since = "heard"
-say = "the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes"
+say = "the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes, a card if it stays quiet"
 
 [[row]]
 id = "lane-ended"

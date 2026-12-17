@@ -15,3 +15,6 @@ over budget: drover-serve::suite stream_quiet::unrelated_events_send_no_stream_d
 over budget: drover-serve::sim a_broken_invariant_fails_with_seed_and_trace
 over budget: drover-serve::sim fixed_seeds_hold_every_invariant
 over budget: drover-serve::sim gate_scenarios_hold_always_and_reach_every_sometimes
+over budget: drover-serve::suite drive::board_drive::drive_now_runs_in_the_background_and_the_board_keeps_answering
+over budget: drover-serve::suite screen_blocks::the_queue_stream_updates_rows_in_place_and_the_strip_count
+over budget: drover-serve::suite local::checks::held::three_infra_tries_hold_a_run_and_ten_held_runs_of_one_place_send_one_checks_down

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 const WORDS: [&str; 4] = ["jirathip", "sendmeter", "claude-accounts", "tail8c3301"];
 
-const EXCEPTIONS: [(&str, &str, &str); 8] = [
+const EXCEPTIONS: [(&str, &str, &str); 9] = [
     (
         "assets/packs/farm/sprites.svg",
         "(c) 2026 jirathip-dev, MIT",
@@ -37,6 +37,11 @@ const EXCEPTIONS: [(&str, &str, &str); 8] = [
         "crates/core/src/design.rs",
         "jirathip-dev/blocks",
         "#1628: a pinned `blocks` dependency marks a Blocks repo",
+    ),
+    (
+        "docs/ui.md",
+        "@jirathip-dev/blocks",
+        "#3268: the published npm package the board's guard and shots run",
     ),
     (
         "crates/core/src/orchestrator/brief.rs",

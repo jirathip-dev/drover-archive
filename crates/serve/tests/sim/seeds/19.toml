@@ -1,4 +1,4 @@
 plan = "seed=19"
 found = "I7 clock: turn:drover:102:impl#228 wrote turn-end #102 ts=t+4827 at true t+4948 (lag 121 s > 60 s): a process stamps its start time on events written after a slow shed or forge call (fault windows, #3014)"
-issue = 3014
-state = "parked"
+issue = 3325
+state = "active"

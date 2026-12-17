@@ -414,7 +414,7 @@ fn fact_fixed_an_approved_design_stage_whose_lane_respawned_is_read_as_queued_fo
 }
 
 #[test]
-fn row_fixed_a_running_lane_that_reported_working_is_prompted_once_never_respawned() {
+fn row_fixed_a_running_lane_that_reported_working_is_prompted_once_then_carded_never_respawned() {
     let c = Cond {
         lane: Lane::Running,
         turn: Turn::Working,
@@ -429,6 +429,9 @@ fn row_fixed_a_running_lane_that_reported_working_is_prompted_once_never_respawn
     ep.ran.insert(first.row.clone(), 1);
     let again = step("impl", c, &ep, quiet);
     assert_ne!(again.now.due(), Some(Action::Respawn), "{again:?}");
+    ep.tries.insert(first.row.clone(), 2);
+    let unanswered = step("impl", c, &ep, quiet);
+    assert_ne!(unanswered.level, drover::flow::episode::Level::Auto, "{unanswered:?}");
     let silent = step("impl", Cond { turn: Turn::None, ..c }, &Episode::default(), quiet);
     assert_eq!(
         silent.row, "issue/build/working",

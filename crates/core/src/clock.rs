@@ -42,11 +42,41 @@ pub fn sleep(d: Duration) {
     }
 }
 
+thread_local!(static BEGAN: std::cell::Cell<Option<(u64, Instant)>> = const { std::cell::Cell::new(None) });
+
+/// This thread's command, begun at its `Ctx.now`, until dropped.
+#[must_use]
+pub struct Begun;
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        BEGAN.set(None);
+    }
+}
+
+/// This thread's command began at `now` (its `Ctx.now`) and runs until the guard drops.
+pub fn began(now: u64) -> Begun {
+    BEGAN.set(Some((now, instant())));
+    Begun
+}
+
+/// An event stamped `ts` as it is logged: its command's start moved on by the time it has run, but under a pass's deadline.
+pub fn logged_at(ts: u64) -> u64 {
+    let ran = (BEGAN.get().filter(|b| b.0 == ts && left().is_none()))
+        .map_or(0, |b| instant().saturating_duration_since(b.1).as_secs());
+    ts.saturating_add(ran)
+}
+
 thread_local!(static DEADLINE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
 
 /// This thread's work ends in `d` (a pass's or a kick's `pass_max_secs`).
 pub fn end_in(d: Duration) {
     DEADLINE.set(Some(instant() + d));
+}
+
+/// This thread's work has no deadline any more (its pass or kick ended).
+pub fn end_never() {
+    DEADLINE.set(None);
 }
 
 /// The time left before this thread's deadline, if it has one.
@@ -141,5 +171,27 @@ mod tests {
         let (now, gone) = (super::now(), i0.elapsed());
         set(None);
         assert!(now == 7 && gone >= Duration::from_millis(20), "{now} {gone:?}");
+    }
+
+    #[test]
+    fn an_event_is_stamped_when_it_is_logged_unless_a_deadline_bounds_its_work() {
+        let t = Rc::new(Cell::new(1_000_u64));
+        let (a, b) = (t.clone(), t.clone());
+        set(Some(Hooks {
+            now: Box::new(move || a.get()),
+            pid: 1,
+            point: Box::new(|_| Ok(())),
+            sleep: Some(Box::new(move |d| b.set(b.get() + d.as_secs()))),
+        }));
+        let command = super::began(1_000);
+        super::sleep(Duration::from_secs(90));
+        let free = (super::logged_at(1_000), super::logged_at(990));
+        super::end_in(Duration::from_secs(60));
+        let bound = super::logged_at(1_000);
+        super::end_never();
+        drop(command);
+        let after = super::logged_at(1_000);
+        set(None);
+        assert_eq!((free, bound, after), ((1_090, 990), 1_000, 1_000));
     }
 }

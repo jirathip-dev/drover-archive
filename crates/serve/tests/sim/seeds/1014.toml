@@ -1,0 +1,4 @@
+plan = "seed=1014"
+found = "I11 stuck: drover-impl-101 quiet since t+822, no card or respawn by t+5322 (turn working, nudged, then a dead wait rung before the card)"
+issue = 3325
+state = "active"

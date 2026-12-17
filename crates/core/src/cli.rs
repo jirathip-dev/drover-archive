@@ -1152,6 +1152,7 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
 
 /// Entry point used by main and tests. Returns the process exit code.
 pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read) -> i32 {
+    let _command = crate::clock::began(ctx.now);
     let cli = match Cli::try_parse_from(args) {
         Ok(c) => c,
         Err(e) => {

@@ -309,7 +309,7 @@ fn stuck(w: &World) -> Option<String> {
             if cleared.is_empty() {
                 let target = on.strip_prefix('#').and_then(|n| n.parse::<u64>().ok());
                 let clear = target.and_then(|n| w.model.closed_at.get(&n).copied());
-                if let Some(c) = clear.filter(|c| w.now > c + SPAN) {
+                if let Some(c) = clear.filter(|c| w.now > (*c).max(te.ts) + SPAN) {
                     return Some(format!(
                         "I11 wait-uncleared: {a} waiting on {on}, closed at t+{}, no wait-cleared by t+{}",
                         c - t0,

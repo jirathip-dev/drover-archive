@@ -1,4 +1,4 @@
 plan = "seed=3120 cfg=2,2 steps=4000 | +1 T 300 drive | +2 T 60 drive | +3 T 300 check | +10 R queue drover add 106 | impl K 600"
 found = "I11 stuck: drover-impl-106 quiet since t+680, no card or respawn by t+5180 (turn working, stall, two nudges, then nothing)"
-issue = 3014
-state = "parked"
+issue = 3325
+state = "active"

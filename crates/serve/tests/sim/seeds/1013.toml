@@ -1,0 +1,4 @@
+plan = "seed=1013"
+found = "I7 clock: kick#75 wrote kick #103 ts=t+1497 at true t+1590 (lag 93 s > 60 s): no pass deadline in the sim, then check and the dispatcher stamped their start on events logged after slow calls"
+issue = 3325
+state = "active"
