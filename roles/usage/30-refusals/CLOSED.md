@@ -1,1 +1,1 @@
-- CLOSED: spawn (#3091): the issue is closed; `drover issue reopen` it first, drive never starts a lane for a closed issue
+- CLOSED: spawn (#3091), park (#3352): the issue is closed; `drover issue reopen` it first, drive never starts a lane for a closed issue

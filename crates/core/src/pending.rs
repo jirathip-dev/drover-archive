@@ -54,7 +54,7 @@ impl Pending {
     }
 }
 
-/// `fleet` #`n`'s pending action, if any: no spawn of the issue after it, nor after its tap's `after` seq (the kick a decision fires may spawn before the record is logged).
+/// `fleet` #`n`'s pending action, if any: no spawn after it or its tap's `after` seq (the kick may spawn first), nor a park, close, merge or `queue rm` after it.
 pub fn of(events: &[Event], fleet: &str, n: u64) -> Option<Pending> {
     let all = crate::events::of_issue_if(events, &["pending-action"], fleet, n);
     let mine = || all.iter().copied().enumerate();
@@ -62,7 +62,7 @@ pub fn of(events: &[Event], fleet: &str, n: u64) -> Option<Pending> {
     let num = |k| e.data.get(k).and_then(serde_json::Value::as_u64);
     let (since, after) = (num("since").unwrap_or(e.ts), num("after").unwrap_or(u64::MAX));
     let started = mine().any(|(j, s)| s.kind == "spawn" && (j > i || s.seq > after) || j > i && s.kind == REQUEUED);
-    (!started).then(|| Pending {
+    (!started && !crate::queue::ends_pending(events, (fleet, n), e.seq)).then(|| Pending {
         action: e.str("action").unwrap_or_default().into(),
         role: e.str("role").unwrap_or_default().into(),
         since,

@@ -162,3 +162,27 @@ fn a_start_held_by_host_load_alone_never_goes_back_to_the_owner_and_starts_once_
     assert_eq!(started(&sh), 1, "{out}");
     assert_eq!((spawns(&c), pending(&c)), (1, None));
 }
+
+#[test]
+fn a_pending_answer_ends_once_its_issue_is_parked_or_unqueued() {
+    for (name, end) in [
+        ("pending-parked", &["park", "sendmeter", "12"][..]),
+        ("pending-unqueued", &["queue", "sendmeter", "rm", "12"]),
+    ] {
+        let c = ctx(&tmpdir(name), CONFIG);
+        let _sh = FakeShed::attached(&c);
+        assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
+        let ask = json!({"id": "q1", "question": "Which DB?", "options": ["sqlite", "postgres"], "kind": "owner",
+            "agent": "sendmeter-impl-12"});
+        ev(&c, 20, "needs-decision", ask);
+        let busy = fake("4");
+        let (code, out) = run(&c, &busy, &["answer", "sendmeter", "q1", "1"]);
+        assert!(code == 0 && out.contains("asking agent gone"), "{out}");
+        assert!(pending(&c).is_some(), "{name}");
+        let (code, out) = run(&c, &busy, end);
+        assert_eq!(code, 0, "{name}: {out}");
+        assert_eq!(pending(&c), None, "{name}");
+        assert_eq!(run(&c, &fake("1"), &["drive"]).0, 0);
+        assert_eq!(spawns(&c), 0, "{name}");
+    }
+}

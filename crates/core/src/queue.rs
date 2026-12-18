@@ -331,6 +331,15 @@ pub fn playbook(events: &[Event], fleet: &str, n: u64) -> Option<String> {
         .clone()
 }
 
+/// A later event than seq `after` ends `fleet` #`n`'s pending action: a park, close or merge of it, or a `queue rm` naming it.
+pub fn ends_pending(events: &[Event], (fleet, n): (&str, u64), after: u64) -> bool {
+    let rm = |e: &Event| e.kind == "queue" && e.str("op") == Some("rm") && nums(e.val("issues")).contains(&n);
+    let closes = |e: &Event| e.issue == Some(n) && matches!(e.kind.as_str(), "parked" | "closed" | "merged");
+    events
+        .iter()
+        .any(|e| e.fleet == fleet && e.seq > after && (closes(e) || rm(e)))
+}
+
 pub(crate) fn replay_arc(events: &[Event], fleet: &str) -> std::sync::Arc<Vec<Item>> {
     let all = crate::events::of_kind(events, &["queue"]);
     let mine: Vec<&Event> = all.into_iter().filter(|e| e.fleet == fleet).collect();
@@ -536,7 +545,11 @@ pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &st
             || !crate::events::held_on(events, s).is_empty()
             || crate::respawn::held(events, &s.fleet, s.issue).is_some()
     };
-    let parked = |s: &IssueState| matches!(s.state.as_str(), "queued" | "blocked" | "needs-human");
+    let queue = replay_arc(events, fleet);
+    let parked = |s: &IssueState| {
+        matches!(s.state.as_str(), "blocked" | "needs-human")
+            || s.state == "queued" && queue.iter().any(|i| i.issue == s.issue)
+    };
     let flies = |s: &&IssueState| {
         if !(in_flight(&s.state) || parked(s)) {
             return false;

@@ -618,7 +618,7 @@ pub fn orchestrator_answer(
         h
     } else if owner_topic(&asked) {
         "it names an owner topic"
-    } else if ask.data.get("extend").is_some() && text == "park" {
+    } else if parks(ask, text) {
         "parking is the owner's"
     } else if quote.is_empty() {
         "no --basis"
@@ -653,7 +653,7 @@ fn gated(
         w
     } else if crate::design::is_ask(ask) {
         "a design or architect review is the owner's unless the spec settles it (--basis)".into()
-    } else if ask.data.get("extend").is_some() && text == "park" {
+    } else if parks(ask, text) {
         "parking is the owner's".into()
     } else if rationale.is_empty() {
         "--gate needs the rationale".into()
@@ -953,7 +953,12 @@ pub(crate) fn answer_with(
         Some(n) => !gate::past_extend(ctx, fleet, n)?,
         None => false,
     };
-    if let Some(n) = extend.filter(|_| acts && text == "park") {
+    let row = ask
+        .issue
+        .filter(|_| ask.str("row").is_some() && text == "park" && !orchestrator(by));
+    if let Some(n) = row.filter(|n| gate::parkable(ctx, fleet, *n).is_ok()) {
+        gate::park(ctx, cfg, r, out, (fleet, n), by, ask.str("row"))?;
+    } else if let Some(n) = extend.filter(|_| acts && text == "park") {
         gate::park(ctx, cfg, r, out, (fleet, n), by, None)?;
     } else if let Some(n) = extend.filter(|_| acts && last.is_none()) {
         let spawn = *ask.val("spawn") != json!(false);
@@ -984,7 +989,7 @@ pub(crate) fn answer_with(
         let d = json!({"thread": t, "from": "system", "text": text, "change": id});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "thread-msg", d))?;
     }
-    if extend.is_some() || queue.is_some() {
+    if extend.is_some() || queue.is_some() || row.is_some() {
         return Ok(writeln!(out, "{fleet} {id}: {text}")?);
     }
     let why = via.map_or("answer", |_| "board");
@@ -1029,6 +1034,10 @@ pub(crate) fn answer_with(
         return Ok(writeln!(out, "{fleet} {id}: {text} {gone}")?);
     };
     Ok(writeln!(out, "{fleet} {id}: {text} -> {agent}")?)
+}
+
+fn parks(ask: &Event, text: &str) -> bool {
+    text == "park" && (ask.data.get("extend").is_some() || ask.str("row").is_some())
 }
 
 fn finished_turn(events: &[Event], ask: &Event) -> bool {

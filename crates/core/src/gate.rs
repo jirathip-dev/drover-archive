@@ -1791,7 +1791,7 @@ fn close_with(
     Ok(Ok(()))
 }
 
-/// A needs-human card's `override` (a plain merge: every gate still applies) / `extend` / `park`; `drover extend|park` (`spawn: false` = `--no-spawn`). `why` is `park --why`, stored on the `parked` event.
+/// A needs-human card's `override` (a plain merge: every gate still applies) / `extend` / `park` (any open issue); `drover extend|park` (`spawn: false` = `--no-spawn`). `why` is `park --why`, stored on the `parked` event.
 pub fn needs_human(
     ctx: &Ctx,
     cfg: &Config,
@@ -1807,12 +1807,16 @@ pub fn needs_human(
             format!("{fleet}#{n} is a release bump PR: fix and run `drover release {fleet} resume`, never `extend`"),
         );
     }
-    let state = held(ctx, fleet, n)?;
-    let state = state.as_str();
     match op {
-        "override" => merge(ctx, cfg, r, out, fleet, n)?,
-        "extend" => extended(ctx, cfg, (fleet, n), (spawn, by), state)?,
-        _ => return park(ctx, cfg, r, out, (fleet, n), by, why),
+        "override" => {
+            held(ctx, fleet, n)?;
+            merge(ctx, cfg, r, out, fleet, n)?;
+        }
+        "extend" => extended(ctx, cfg, (fleet, n), (spawn, by), &held(ctx, fleet, n)?)?,
+        _ => {
+            parkable(ctx, fleet, n)?;
+            return park(ctx, cfg, r, out, (fleet, n), by, why);
+        }
     }
     writeln!(out, "#{n}: {op}")?;
     Ok(())
@@ -1901,7 +1905,17 @@ pub fn held(ctx: &Ctx, fleet: &str, n: u64) -> Result<String> {
     Ok(state.into())
 }
 
-/// `park`: log `parked` (`why`, if any), end the issue's live lanes as `kill --yes` does (a failed snapshot keeps its pane and is named) and reap what its closed lanes left.
+/// Issue `n` can be parked: open, not terminal and not parked already (`MERGED`, `CLOSED`, `PARKED`).
+pub fn parkable(ctx: &Ctx, fleet: &str, n: u64) -> Result<()> {
+    match issue_state(ctx, fleet, n)?.map(|s| s.state).as_deref() {
+        Some("merged") => refused("MERGED", format!("#{n} is merged; a merged issue never parks")),
+        Some("closed") => refused("CLOSED", format!("#{n} is closed; `drover issue reopen` it first")),
+        Some("parked") => refused("PARKED", format!("#{n} is parked already; `drover unpark` it")),
+        _ => Ok(()),
+    }
+}
+
+/// `park`: log `parked` (`why`, if any) unless parked already, end the issue's live lanes as `kill --yes` does (a failed snapshot keeps its pane and is named) and reap what its closed lanes left.
 pub fn park(
     ctx: &Ctx,
     cfg: &Config,
@@ -1911,13 +1925,16 @@ pub fn park(
     by: &str,
     why: Option<&str>,
 ) -> Result<()> {
-    let mut e = Event::new(ctx.now, fleet, Some(n), "parked", json!({"by": by}));
-    if let Some(w) = why.filter(|w| !w.trim().is_empty()) {
-        e.data.insert("why".into(), json!(w));
+    let st = issue_state(ctx, fleet, n)?;
+    if st.as_ref().is_none_or(|s| s.state != "parked") {
+        let mut e = Event::new(ctx.now, fleet, Some(n), "parked", json!({"by": by}));
+        if let Some(w) = why.filter(|w| !w.trim().is_empty()) {
+            e.data.insert("why".into(), json!(w));
+        }
+        crate::events::append(&ctx.state, &e)?;
     }
-    crate::events::append(&ctx.state, &e)?;
     if let Ok(a) = crate::session::live_on(r) {
-        let lanes = issue_state(ctx, fleet, n)?.map(|s| s.lanes).unwrap_or_default();
+        let lanes = st.map(|s| s.lanes).unwrap_or_default();
         for agent in lanes
             .values()
             .filter(|l| a.iter().any(|s| s.running() && s.name == **l))

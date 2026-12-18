@@ -378,3 +378,22 @@ fn a_gate_extend_grants_one_round_at_r3_and_at_r4_or_later_too() {
     assert_eq!((r.len(), r[0].str("by")), (1, Some("orchestrator-t1 (gate)")));
     assert!(kinds(&c, "ask-owner").is_empty(), "no owner card");
 }
+
+#[test]
+fn an_orchestrator_never_parks_on_a_table_rows_ask() {
+    let _env = env();
+    let (c, _sh) = setup("orch-row-park");
+    let d = json!({"id": "q1", "kind": "owner", "row": "issue/build/lane-blocked", "options": ["retry", "park"],
+        "question": "issue/build/lane-blocked: blocked", "routed": "t1"});
+    log(&c, NOW - 100, "sendmeter", Some(36), "needs-decision", d);
+    let basis = ["answer", "sendmeter", "q1", "2", "--basis", QUOTE];
+    let gate = ["answer", "sendmeter", "q1", "2", "--gate", "a flaky gate, retried once"];
+    for args in [&basis[..], &gate] {
+        let (code, out) = by(&c, Some("t1"), NOW, args);
+        assert!(
+            code == 3 && out.contains("REFUSED OWNER_ASK: parking is the owner's"),
+            "{args:?}: {out}"
+        );
+    }
+    assert!(kinds(&c, "parked").is_empty() && kinds(&c, "decision").is_empty());
+}

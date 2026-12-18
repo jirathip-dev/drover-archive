@@ -237,9 +237,13 @@ fn card_ops_need_needs_human_and_a_refused_extend_logs_nothing() {
     assert_eq!(failed, 0);
 
     append(&c.state, &Event::new(40, "sendmeter", Some(12), "merged", json!({}))).unwrap();
-    for op in ["park", "extend", "override"] {
+    for (op, why) in [
+        ("park", "\"code\":\"MERGED\""),
+        ("extend", "not needs"),
+        ("override", "not needs"),
+    ] {
         let res = post(op);
-        assert!(res.contains("not needs"), "{op}: {res}");
+        assert!(res.contains(why), "{op}: {res}");
     }
     assert_eq!(
         fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)].state,

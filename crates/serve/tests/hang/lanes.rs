@@ -165,3 +165,26 @@ fn a_working_lane_whose_cpu_is_busy_is_never_nudged_by_the_stall_ladder() {
     assert_eq!(quiet_nudges(&b), 0);
     assert!(logged(&c, "supersede").is_empty());
 }
+
+#[test]
+fn a_hung_lane_on_a_needs_human_or_asked_issue_is_never_cancelled_or_respawned() {
+    let ask = json!({"id": "q1", "kind": "owner", "row": "issue/build/lane-blocked", "options": ["retry", "park"],
+        "question": "issue/build/lane-blocked: blocked"});
+    let held = [
+        ("lane-hang-nh", "needs-human", json!({"code": "STUCK"})),
+        ("lane-hang-ask", "needs-decision", ask),
+    ];
+    for (name, kind, d) in held {
+        let (c, b, f, wt) = hung_lane(name);
+        let e = Event::new(c.now, "sendmeter", Some(12), kind, d);
+        drover::events::append(&c.state, &e).unwrap();
+        let cli = Push(b.cli(&f), wt.clone());
+        for m in [1, 16, 32, 48] {
+            drive_at(&c, &cli, m * 60);
+        }
+        assert!(!b.cancelled(LANE), "{name}");
+        assert!(logged(&c, "lane-hung").is_empty(), "{name}");
+        assert!(logged(&c, "supersede").is_empty(), "{name}");
+        assert_eq!(logged(&c, "spawn").len(), 1, "{name}");
+    }
+}

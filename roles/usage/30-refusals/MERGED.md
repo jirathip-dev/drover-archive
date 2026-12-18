@@ -1,1 +1,1 @@
-- MERGED: spawn/adopt: the issue is merged; a merged issue never reopens
+- MERGED: spawn/adopt/park: the issue is merged; a merged issue never reopens

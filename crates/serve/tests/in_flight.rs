@@ -370,3 +370,18 @@ fn waiting_marks_an_open_pr_issue_with_no_live_lane_as_holding_an_in_flight_slot
         "{waiting}"
     );
 }
+
+#[test]
+fn a_queued_issue_taken_out_of_the_queue_holds_no_slot_though_its_old_pr_is_open() {
+    let c = setup("inflight-unqueued", "max_in_flight = 1", &["1", "2"]);
+    building(&c, 1..=1);
+    ev(&c, 1, drover::pending::REQUEUED, json!({"by": "owner"}));
+    open_pr(&c, 1);
+    assert_eq!(state_of(&c, 1), "queued");
+    assert!(status(&c).contains("sendmeter: in flight 1/1"), "{}", status(&c));
+    assert_eq!(run(&c, &fake(NONE), &["queue", "sendmeter", "rm", "1"]).0, 0);
+    let s = status(&c);
+    assert!(s.contains("sendmeter: in flight 0/1"), "{s}");
+    let (_, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "2", "impl"]);
+    assert!(!out.contains("IN_FLIGHT_CAP"), "{out}");
+}

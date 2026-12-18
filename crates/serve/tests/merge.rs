@@ -498,7 +498,6 @@ fn extend_no_spawn_records_one_round_and_the_next_pass_merges() {
     for args in [
         &["extend", "sendmeter", "12", "--no-spawn"][..],
         &["extend", "sendmeter", "12"],
-        &["park", "sendmeter", "12"],
     ] {
         let (exit, out) = run(&c, &r, args);
         assert!(exit == 3 && out.contains("REFUSED NOT_NEEDS_HUMAN"), "{args:?}: {out}");
@@ -525,27 +524,64 @@ fn extend_no_spawn_records_one_round_and_the_next_pass_merges() {
 }
 
 #[test]
-fn extend_and_park_refuse_outside_needs_human_and_park_clears_it() {
+fn extend_refuses_outside_needs_human_while_park_parks_any_open_issue_until_unparked() {
     let (_d, c) = setup("cli-not-nh", CONFIG, &OVER[..1]);
     let r = Fake::default();
-    for args in [&["extend", "sendmeter", "12"][..], &["park", "sendmeter", "12"]] {
-        let (exit, out) = run(&c, &r, args);
-        assert!(
-            exit == 3 && out.contains("REFUSED NOT_NEEDS_HUMAN: #12 is fix(1)"),
-            "{out}"
-        );
-    }
-    assert!(read(&c.state)
-        .unwrap()
-        .iter()
-        .all(|e| e.kind != "round-extended" && e.kind != "parked"));
+    let (exit, out) = run(&c, &r, &["extend", "sendmeter", "12"]);
+    assert!(
+        exit == 3 && out.contains("REFUSED NOT_NEEDS_HUMAN: #12 is fix(1)"),
+        "{out}"
+    );
+    assert!(read(&c.state).unwrap().iter().all(|e| e.kind != "round-extended"));
+    let (exit, out) = run(&c, &r, &["park", "sendmeter", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    assert_eq!(st(&c).state, "parked");
+    let (exit, out) = run(&c, &r, &["park", "sendmeter", "12"]);
+    assert!(
+        exit == 3 && out.contains("REFUSED PARKED: #12 is parked already"),
+        "{out}"
+    );
+    let (exit, out) = run(&c, &r, &["unpark", "sendmeter", "12"]);
+    assert_eq!((exit, out.as_str()), (0, "#12: unparked, back to fix(1)\n"));
 
     let (_d, c) = needs_human("cli-park");
     let (exit, out) = run(&c, &r, &["park", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
     assert_eq!(st(&c).state, "parked");
-    let (exit, out) = run(&c, &r, &["park", "sendmeter", "12"]);
-    assert!(exit == 3 && out.contains("is parked, not needs-human"), "{out}");
+}
+
+#[test]
+fn park_parks_a_queued_or_building_issue_and_unpark_restores_it_but_never_a_merged_or_closed_one() {
+    let (_d, c) = setup("cli-park-any", CONFIG, &OVER[..1]);
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "5", "7"]).0, 0);
+    let ev = |n, kind, d| append(&c.state, &Event::new(50, "sendmeter", Some(n), kind, d)).unwrap();
+    ev(
+        7,
+        "spawn",
+        json!({"role": "impl", "agent": "sendmeter-impl-7", "branch": "issue-7"}),
+    );
+    ev(8, "merged", json!({"pr": 80}));
+    ev(9, "closed", json!({}));
+    let state = |n| {
+        fold(&read(&c.state).unwrap())
+            .get(&("sendmeter".to_string(), n))
+            .map_or("queued".into(), |s| s.state.clone())
+    };
+    for (n, was) in [(5, "queued"), (7, "impl")] {
+        let (exit, out) = run(&c, &r, &["park", "sendmeter", &n.to_string()]);
+        assert_eq!(exit, 0, "#{n}: {out}");
+        assert_eq!(state(n), "parked", "#{n}");
+        let (exit, out) = run(&c, &r, &["unpark", "sendmeter", &n.to_string()]);
+        assert_eq!((exit, out), (0, format!("#{n}: unparked, back to {was}\n")));
+        assert_eq!(state(n), was, "#{n}");
+    }
+    for (n, code) in [(8, "MERGED"), (9, "CLOSED")] {
+        let (exit, out) = run(&c, &r, &["park", "sendmeter", &n.to_string()]);
+        assert!(exit == 3 && out.contains(&format!("REFUSED {code}")), "#{n}: {out}");
+    }
+    let parked = read(&c.state).unwrap().iter().filter(|e| e.kind == "parked").count();
+    assert_eq!(parked, 2);
 }
 
 #[test]

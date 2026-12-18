@@ -141,7 +141,7 @@ enum Cmd {
         about = "An impl, design or architect lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once (a design lane's `done` hands off its head)"
     )]
     Turn(turn::Args),
-    #[command(about = "Owner only: park a needs-human issue (its card's [park]); the card clears")]
+    #[command(about = "Owner only: park any open issue (a card's [park]) and kill its live lanes; the card clears")]
     Park {
         fleet: String,
         issue: u64,

@@ -73,11 +73,22 @@ pub fn tag(text: &str) -> Option<&str> {
     rest.get(..rest.find(')')?)
 }
 
-/// Each of `fleet`'s lanes `working` with an unchanged screen, ~0% CPU and no child process for `hang_minutes` since its quiet start or last step.
+/// Each of `fleet`'s lanes `working` with an unchanged screen whose issue waits on no owner (needs-human, parked, done or asked), ~0% CPU and no child process for `hang_minutes` since its quiet start or last step.
 pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents: &[Session], fleet: &str) -> Vec<Hung> {
     let limit = cfg.limits.hang_minutes * 60;
     let idle =
         |a: &&Session| a.status() == Some(Status::Working) && a.cpu_pct.is_some_and(|c| c < crate::stall::BUSY_CPU_PCT);
+    let waits = |s: &&crate::events::IssueState| {
+        s.fleet == fleet && matches!(s.state.as_str(), "needs-human" | "parked" | "merged" | "closed")
+    };
+    let mut held: Vec<u64> =
+        crate::events::with_states(events, |st| st.values().filter(waits).map(|s| s.issue).collect());
+    held.extend(
+        crate::events::open_asks(events)
+            .into_iter()
+            .filter(|e| e.fleet == fleet)
+            .filter_map(|e| e.issue),
+    );
     let mut out = vec![];
     for a in agents.iter().filter(idle) {
         let open = |sp: &&Event| sp.fleet == fleet && !crate::lanes::closed(events, sp);
@@ -87,6 +98,9 @@ pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents: &[
         let (Some(issue), Some(role), Some(h)) = (sp.issue, sp.str("role"), episode(ctx, events, &a.name)) else {
             continue;
         };
+        if held.contains(&issue) {
+            continue;
+        }
         let step = match h.steps.len() {
             0 => Step::Cancel,
             1 => Step::Respawn,
