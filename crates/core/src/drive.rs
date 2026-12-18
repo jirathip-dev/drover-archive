@@ -1955,7 +1955,9 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     }) {
         crate::pending::refused(ctx, (fleet, n), k, why.unwrap_or_default())?;
     }
-    if let Some((n, k)) = spawn.zip(code) {
+    let own =
+        |n, k| step == "respawn" && matches!(k, "LANE_LIVE" | "LANE_PROGRESSING") && crate::turn_done(ev, fleet, n);
+    if let Some((n, k)) = spawn.zip(code).filter(|&(n, k)| !own(n, k)) {
         crate::pending::stuck(ctx, cfg, out, ev, (fleet, n, step), (k, why.unwrap_or_default()))?;
     }
     let polled = |k: &&str| matches!(crate::flow::table::class(k), "held" | "failed");

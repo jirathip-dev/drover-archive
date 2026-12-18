@@ -1005,7 +1005,14 @@ pub(crate) fn answer_with(
     if design {
         return Ok(writeln!(out, "{fleet} {id}: {text}")?);
     }
-    let Some(agent) = deliver(ctx, cfg, r, ask, &msg, true)? else {
+    let finished = finished_turn(&events, ask);
+    let Some(agent) = deliver(ctx, cfg, r, ask, &msg, !finished)? else {
+        if finished {
+            return Ok(writeln!(
+                out,
+                "{fleet} {id}: {text} recorded; its lane finished its turn, not prompted"
+            )?);
+        }
         let merged = events::closed(&events, ask) == Some("closed: merged");
         let open = ask
             .issue
@@ -1022,6 +1029,25 @@ pub(crate) fn answer_with(
         return Ok(writeln!(out, "{fleet} {id}: {text} {gone}")?);
     };
     Ok(writeln!(out, "{fleet} {id}: {text} -> {agent}")?)
+}
+
+fn finished_turn(events: &[Event], ask: &Event) -> bool {
+    let table = ask.str("row").is_some() && ask.str("agent").is_none();
+    ask.issue.is_some_and(|n| table && turn_done(events, &ask.fleet, n))
+}
+
+pub(crate) fn turn_done(events: &[Event], fleet: &str, n: u64) -> bool {
+    let mine = events::of_issue(events, fleet, n);
+    let Some(at) = mine.iter().rposition(|e| e.kind == "spawn" && !events::checks(e)) else {
+        return false;
+    };
+    let round = mine.get(at..).unwrap_or_default();
+    let role = round.first().and_then(|sp| sp.str("role"));
+    let said = |e: &&&Event| e.kind == "verdict" || e.kind == "turn-end" && e.str("role") == role;
+    round
+        .iter()
+        .rfind(said)
+        .is_some_and(|e| e.kind == "turn-end" && e.str("state") == Some("done"))
 }
 
 fn answer_lane<'a>(events: &'a [Event], ask: &Event) -> Option<&'a Event> {

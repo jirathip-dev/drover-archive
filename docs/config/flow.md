@@ -12,7 +12,9 @@ tried again only after `fast_secs`, doubling to `stall_minutes` (#3059). After t
 thread gets one ask with [retry] and [park]; #3045: it stays the desk's at any round (unanswered after
 `escalate_minutes` the desk is reminded once), and the owner gets the card only when no desk can be reached. Once
 [retry] was answered for a row, the same cause (its code) at the same head retries again by itself (`row-retry` by
-drive), never a second ask. A verdict recorded at the head is the row's verdict, never its worktree file read again. A
+drive), never a second ask. #3364: an answer to a row's ask on an issue whose lane reported its turn done is typed
+into that lane while it is open; with none it is only recorded and starts no lane, and a respawn refused `LANE_LIVE`
+or `LANE_PROGRESSING` after such a turn raises no card. A verdict recorded at the head is the row's verdict, never its worktree file read again. A
 card today's paths raise (`needs-human` with no row,
 keeping its code and reason) pages nobody when the issue has an orchestrator thread: the `needs-human/no-card` row takes
 it to the thread; with no thread it is the owner's card at once and the row raises
