@@ -18,3 +18,4 @@ over budget: drover-serve::suite done_gate::a_quiet_lane_refused_only_for_slotte
 over budget: drover-serve::suite local::fast::a_pr_that_moves_a_gate_to_daily_in_its_own_diff_still_runs_that_gate
 over budget: drover-serve::suite local::pipelines::sweep::a_clean_sweep_closes_the_cleanup_issue_and_the_next_red_names_the_prs_since
 over budget: drover-serve::suite release::a_bump_resumed_after_red_ci_and_an_answered_halt_gets_its_rev_lane_once_green
+over budget: drover-serve::suite local::mirror::a_mirror_that_fails_never_fails_the_merge_and_the_next_step_pushes

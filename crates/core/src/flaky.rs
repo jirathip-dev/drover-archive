@@ -253,7 +253,12 @@ fn fold_quarantined(events: &[Event], fleet: &str) -> Vec<Quarantined> {
 
 /// Active quarantined tests of `fleet` (each skipped until its linked `flaky:` issue merges).
 pub fn quarantined(ctx: &Ctx, fleet: &str) -> Result<Vec<Quarantined>> {
-    let evs = since(&ctx.state, &["flaky-quarantined", "flaky-unquarantined", "merged"], 0)?;
+    let mut evs = since(&ctx.state, &["flaky-quarantined", "flaky-unquarantined"], 0)?;
+    let linked: BTreeSet<u64> = fold_quarantined(&evs, fleet).iter().map(|q| q.issue).collect();
+    for n in linked {
+        evs.extend(crate::events::issue(&ctx.state, (fleet, n), &["merged"])?);
+    }
+    evs.sort_by_key(|e| e.seq);
     Ok(fold_quarantined(&evs, fleet))
 }
 

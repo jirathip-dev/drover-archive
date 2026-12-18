@@ -523,3 +523,30 @@ fn findings_keeps_failing_test_names_above_tail_cutoff() {
         "long log must keep failing test name in findings: {body}"
     );
 }
+
+#[test]
+fn a_pr_rollup_reads_its_quarantines_and_their_merges_not_every_merge_in_the_log() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let w = world("flaky-rollup-reads", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let merged = |fleet: &str, n: u64| Event::new(w.c.now, fleet, Some(n), "merged", json!({"pr": n}));
+    for n in 1..=500 {
+        append(&w.c.state, &merged("elsewhere", n)).unwrap();
+    }
+    for (test, n) in [("test_kept", 2301), ("test_fixed", 2302)] {
+        let d = json!({"test": test, "part": "gates", "issue": n, "count": 3, "sha": head});
+        let e = Event::new(w.c.now, "sendmeter", Some(n), "flaky-quarantined", d);
+        append(&w.c.state, &e.passive()).unwrap();
+    }
+    append(&w.c.state, &merged("sendmeter", 2302)).unwrap();
+
+    let r0 = drover::db::ROWS.load(Relaxed);
+    let rollup = checks::rollup(&w.c, "sendmeter", &head).unwrap();
+    let rows = drover::db::ROWS.load(Relaxed) - r0;
+
+    assert_eq!(rollup[0]["quarantined"], json!([{"test": "test_kept", "issue": 2301}]));
+    assert!(rows < 50, "a rollup read {rows} rows of a log with 500 other merges");
+}
