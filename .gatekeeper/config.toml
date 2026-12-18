@@ -96,10 +96,10 @@ allow = [
   { gate = "release-check", rule = "max-budget", why = "#2875: a cold release build of drover-serve's lib needs up to 900s; it runs only when crates/ or the lockfile change" },
 ]
 
-[pin]
-version = "1.14.0"
-aarch64-apple-darwin = "f4a9419c9ca5dcf3481c6606ffebb89d0d5f28e8607c094ad61a6c3bf4f74848"
-x86_64-unknown-linux-gnu = "da09dda6f8d2c86908a6c37bb1b85684507238e4e8f7563f134157c23853bc87"
-
 [rust.fuzz]
 targets = ["hook", "pr_body", "verdict"]
+
+[pin]
+version = "1.15.0"
+aarch64-apple-darwin = "206186c44e8645f6d61eb081f19c65ea4027fd099aed282ac05e5b2075ce2c44"
+x86_64-unknown-linux-gnu = "0c3e4b319c380b1040a3919752c93dbe2826221c82b6d22701998e7f7fe89fc4"
