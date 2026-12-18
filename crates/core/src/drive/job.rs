@@ -61,14 +61,12 @@ fn idle(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, n): (&str, u64)) -> b
             .filter(move |e| e.fleet == fleet && e.issue == Some(n) && !own(&e.kind))
     };
     let fresh = |e: &Event| ctx.now < e.ts + cfg.limits.stall_minutes * 60;
-    let nothing = mine()
-        .next()
-        .is_some_and(|e| e.kind == "kick" && e.str("result") == Some(&format!("{fleet}: nothing due")) && fresh(e));
+    let Some(last) = mine().next().filter(|e| fresh(e)) else {
+        return false;
+    };
+    let nothing = last.kind == "kick" && last.str("result") == Some(&format!("{fleet}: nothing due"));
     let capped = mine().find(|e| e.kind != "kick").is_some_and(|e| {
-        e.kind == "driven"
-            && e.str("step") == Some("start")
-            && e.str("code").is_some_and(|c| !crate::starts::room(c))
-            && fresh(e)
+        e.kind == "driven" && e.str("step") == Some("start") && e.str("code").is_some_and(|c| !crate::starts::room(c))
     });
     nothing || capped
 }

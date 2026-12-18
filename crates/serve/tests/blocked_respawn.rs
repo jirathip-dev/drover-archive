@@ -578,3 +578,41 @@ fn an_approved_design_held_at_the_in_flight_cap_gets_no_plan_kick() {
     }
     assert_eq!(plan_kicks(&r, 16), first, "a pass kicked a start the cap refused");
 }
+
+#[test]
+fn a_start_held_at_the_in_flight_cap_past_the_stall_window_gets_one_plan_kick_per_window() {
+    let (c, r, _sh) = plan_setup("plan-capped-stale");
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let capped = cfg.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nmax_in_flight = 1",
+    );
+    std::fs::write(&c.config, capped).unwrap();
+    ok(&c, &r, &["queue", "sendmeter", "add", "16"]);
+    let d = json!({"role": "design", "by": "owner", "id": "q1", "design_sha": "abc"});
+    ev(&c, c.now, 16, "design-approved", d);
+    let d =
+        json!({"action": "approve", "after": null, "failed": false, "reason": null, "role": "impl", "since": c.now});
+    ev(&c, c.now, 16, "pending-action", d);
+    passes(&c, &r);
+    let stale = at(&c, 31 * 60);
+    let first = plan_kicks(&r, 16);
+    let (code, out) = passes(&stale, &r);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        plan_kicks(&r, 16),
+        first + 1,
+        "a stale cap refusal is retried once: {out}"
+    );
+    let d = json!({"why": "plan", "result": "sendmeter: told #14"});
+    ev(&c, stale.now, 16, "kick", d);
+    for i in 32..40 {
+        let (code, out) = passes(&at(&c, i * 60), &r);
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(
+        plan_kicks(&r, 16),
+        first + 1,
+        "a pass kicked again a start the cap still refuses"
+    );
+}
