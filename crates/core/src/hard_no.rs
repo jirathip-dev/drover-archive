@@ -9,7 +9,7 @@ pub struct HardNo {
 pub(crate) const HARD_NOS: &[HardNo] = &[
     HardNo {
         topic: "spend",
-        words: "spend spends spending spent cost costs costly billing",
+        words: "spend spends spending spent billing paid pricing subscription subscriptions",
         codes: &["OWNER_ASK"],
         says: "a new paid service, account or plan, or a raised budget cap (CI VMs inside runners' cap are routine)",
     },
@@ -41,12 +41,16 @@ pub(crate) const HARD_NOS: &[HardNo] = &[
 
 pub(crate) const REPO_FILE: &str = ".drover/orchestrator.md";
 
-/// The hard-no topic `text` names, which `--gate` never decides; a `$` names spend.
+const CAPS: &str = "budget budgets cap caps";
+const RAISES: &str = "raise raises raised raising increase increases increased increasing";
+
+/// The hard-no topic `text` names, which `--gate` never decides; a `$` or a raised budget or cap names spend.
 pub fn named(text: &str) -> Option<&'static str> {
     let text = text.to_lowercase();
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
-    let hit = |h: &&HardNo| h.words.split_whitespace().any(|w| words.contains(&w));
-    let spend = text.contains('$').then_some("spend");
+    let any = |list: &str| list.split_whitespace().any(|w| words.contains(&w));
+    let hit = |h: &&HardNo| any(h.words);
+    let spend = (text.contains('$') || any(CAPS) && any(RAISES)).then_some("spend");
     spend.or_else(|| HARD_NOS.iter().find(hit).map(|h| h.topic))
 }
 
@@ -82,5 +86,9 @@ mod tests {
         assert_eq!(named("Promote staging to MAIN?"), Some("main"));
         assert_eq!(named("rotate the API token"), Some("secrets"));
         assert_eq!(named("one PR or two?"), None);
+        assert_eq!(named("raise the runners budget cap"), Some("spend"));
+        assert_eq!(named("a new paid plan"), Some("spend"));
+        assert_eq!(named("the cost-code mapping and purchase-cost route"), None);
+        assert_eq!(named("the perf budget"), None);
     }
 }

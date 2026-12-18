@@ -191,18 +191,27 @@ fn sh_export(name: &str, value: &str) -> String {
 }
 
 pub(crate) fn env_prefix(only: &[String], skip: &[Quarantined]) -> String {
+    let unset = format!("unset {ONLY_ENV} {NEXTEST_ONLY_ENV} {SKIP_ENV} {NEXTEST_SKIP_ENV}; ");
     if !only.is_empty() {
         let joined = only.join(",");
         let expr = nextest_filter(only);
-        return format!("{}{}", sh_export(ONLY_ENV, &joined), sh_export(NEXTEST_ONLY_ENV, &expr));
+        return format!(
+            "{unset}{}{}",
+            sh_export(ONLY_ENV, &joined),
+            sh_export(NEXTEST_ONLY_ENV, &expr)
+        );
     }
     if !skip.is_empty() {
         let names: Vec<String> = skip.iter().map(|q| q.test.clone()).collect();
         let joined = names.join(",");
         let expr = nextest_filter(&names);
-        return format!("{}{}", sh_export(SKIP_ENV, &joined), sh_export(NEXTEST_SKIP_ENV, &expr));
+        return format!(
+            "{unset}{}{}",
+            sh_export(SKIP_ENV, &joined),
+            sh_export(NEXTEST_SKIP_ENV, &expr)
+        );
     }
-    String::new()
+    unset
 }
 
 pub(crate) fn skip_line(skip: &[Quarantined]) -> Option<String> {

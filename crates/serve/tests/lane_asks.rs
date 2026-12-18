@@ -548,3 +548,75 @@ fn the_owner_changes_a_orchestrator_answer_within_30_minutes_only() {
     assert!(code == 3 && out.contains("REFUSED ALREADY_ANSWERED"), "{out}");
     assert_eq!(sh.sent(LANE), typed_before, "the refused answer reaches no lane");
 }
+
+const MANGO: &str = "Map the Mango cost-code mapping onto the existing /api/v1 reads.\n\n## AC\n\n- [ ] The cost-code mapping reads from the purchase-cost route.\n- [ ] Delete the old purchase-cost stub once the mapping lands.\n- [ ] Do not raise the runners budget cap for it.";
+
+fn mango() -> Fake {
+    let issue = json!({"title": "Mango cost codes", "body": MANGO, "updatedAt": "t1", "comments": []});
+    let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]}]);
+    Fake::default()
+        .reply("shed agents --json", &agents.to_string())
+        .reply("gh issue view 36", &issue.to_string())
+        .reply(&format!("{FORGE} issue edit"), "")
+}
+
+#[test]
+fn a_cost_code_ask_is_no_spend_and_a_spec_quote_settles_it() {
+    let _env = env();
+    let (c, sh) = setup("lane-ask-cost-code", "", &["Run"]);
+    let answer =
+        |id: &str, how: &str, why: &str| gate(&c, &sh, &mango(), "t1", &["answer", "sendmeter", id, "1", how, why]);
+    let q = "Which /api/v1 reads satisfy the Mango cost-code mapping and the purchase-cost route?";
+    legacy_ask(&c, "q1", q);
+    let (code, out) = answer("q1", "--gate", "the spec names the reads");
+    assert_eq!((code, out.as_str()), (0, "sendmeter q1: yes -> sendmeter-impl-36\n"));
+    legacy_ask(&c, "q2", q);
+    let quote = "The cost-code mapping reads from the purchase-cost route.";
+    let (code, out) = answer("q2", "--basis", quote);
+    assert_eq!((code, out.as_str()), (0, "sendmeter q2: yes -> sendmeter-impl-36\n"));
+    legacy_ask(&c, "q3", "Delete the old purchase-cost stub now?");
+    let quote = "Delete the old purchase-cost stub once the mapping lands.";
+    let (code, out) = answer("q3", "--basis", quote);
+    assert_eq!((code, out.as_str()), (0, "sendmeter q3: yes -> sendmeter-impl-36\n"));
+    legacy_ask(&c, "q4", "Delete the old purchase-cost stub now?");
+    let (code, out) = answer(
+        "q4",
+        "--basis",
+        "The cost-code mapping reads from the purchase-cost route.",
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (3, "REFUSED OWNER_ASK: it names an owner topic; ask the owner\n")
+    );
+    assert!(kinds(&c, "ask-owner").iter().all(|e| e.str("id") == Some("q4")));
+
+    let spend = [
+        ("q5", "Move it to a $20/month paid plan?"),
+        ("q6", "Raise the runners budget cap for it?"),
+    ];
+    for (id, q) in spend {
+        legacy_ask(&c, id, q);
+        let (code, out) = answer(id, "--gate", "it is reversible");
+        let want = "REFUSED OWNER_ASK: spend stays the owner's, whatever the Owner Gate says; ask the owner\n";
+        assert_eq!((code, out.as_str()), (3, want), "{q}");
+        let (code, out) = answer(id, "--basis", "Do not raise the runners budget cap for it.");
+        assert_eq!(
+            (code, out.as_str()),
+            (3, "REFUSED OWNER_ASK: it names an owner topic; ask the owner\n"),
+            "{q}"
+        );
+    }
+
+    as_lane();
+    let args = [
+        "ask",
+        "sendmeter",
+        "36",
+        "Name the cost code column cost_code?",
+        "--option",
+        "a",
+    ];
+    let (code, out) = run(&c, &sh.cli(&mango()), &args);
+    assert!(code == 3 && out.starts_with("REFUSED IN_SCOPE:"), "{out}");
+    as_owner();
+}

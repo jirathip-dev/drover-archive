@@ -142,7 +142,8 @@ fn the_key_set_sends_the_check_through_runners_on_its_tag_with_no_mini_slot_and_
             .with_file_name(format!("check-sendmeter-{id}-0-{}", std::process::id()));
     let want = format!(
         "run --tag macos --shared --wait 5 --dir {} --env DROVER_PRIVATE_NAMES --status {} --out target/gatekeeper/files -- sh -c DROVER_BASE_SHA=''; export DROVER_BASE_SHA; \
-         DROVER_HEAD_SHA='{head}'; export DROVER_HEAD_SHA; ./check.sh",
+         DROVER_HEAD_SHA='{head}'; export DROVER_HEAD_SHA; \
+         unset DROVER_ONLY_TESTS DROVER_NEXTEST_ONLY DROVER_SKIP_TESTS DROVER_NEXTEST_SKIP; ./check.sh",
         checkout.display(),
         status.display()
     );

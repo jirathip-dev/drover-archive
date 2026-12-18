@@ -452,13 +452,19 @@ pub fn pause(ctx: &Ctx, out: &mut dyn Write, fleet: &str, paused: bool, via: Opt
     Ok(())
 }
 
-const OWNER_WORDS: &str = "main production prod prods secret secrets token tokens delete deleted deletes deleting \
-    deletion spend spends spending spent cost costs costly dependency dependencies scope scopes";
+const OWNER_WORDS: &str = "delete deleted deletes deleting deletion dependency dependencies scope scopes";
+
+fn owner_words(text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    words
+        .filter(|w| OWNER_WORDS.split_whitespace().any(|o| o == *w))
+        .map(String::from)
+        .collect()
+}
 
 fn owner_topic(text: &str) -> bool {
-    let text = text.to_lowercase();
-    let mut words = text.split(|c: char| !c.is_alphanumeric());
-    text.contains('$') || words.any(|w| OWNER_WORDS.split_whitespace().any(|o| o == w))
+    hard_no::named(text).is_some() || !owner_words(text).is_empty()
 }
 
 /// `drover ask`: log a `needs-decision` for the asking lane (`DROVER_LANE`, else none), print its id; a lane's ask (not an orchestrator's) that names no owner topic is refused `IN_SCOPE`, one that does goes to its repo's orchestrator thread (else to the owner).
@@ -574,7 +580,7 @@ pub enum Basis<'a> {
     Gate(&'a str),
 }
 
-/// `drover answer --basis|--gate`, run by thread `t`'s conductor: a `--basis` answer (`by: conductor-<t>`) only if the ask is a lane ask on its repo, names no owner topic, and `basis` quotes the issue's spec (3 words or more, verbatim) or names an answered decision; a `--gate` one (`by: conductor-<t> (gate)`, its rationale a `## Decisions` line) unless it names spend, secrets, merge overrides, prod data or main; else `OWNER_ASK`, and a lane ask on its repo is put to the owner in the thread.
+/// `drover answer --basis|--gate`, run by thread `t`'s conductor: a `--basis` answer (`by: conductor-<t>`) only if the ask is a lane ask on its repo, names no hard no nor an owner word its spec quote lacks, and `basis` quotes the issue's spec (3 words or more, verbatim) or names an answered decision; a `--gate` one (`by: conductor-<t> (gate)`, its rationale a `## Decisions` line) unless it names spend, secrets, merge overrides, prod data or main; else `OWNER_ASK`, and a lane ask on its repo is put to the owner in the thread.
 pub fn orchestrator_answer(
     ctx: &Ctx,
     cfg: &Config,
@@ -616,7 +622,7 @@ pub fn orchestrator_answer(
     let held = callers::asked(&events, t).map(|a| format!("{a} wrote last in {t}"));
     let why = if let Some(h) = &held {
         h
-    } else if owner_topic(&asked) {
+    } else if hard_no::named(&asked).is_some() || !owner_words(&asked).iter().all(|w| owner_words(&quote).contains(w)) {
         "it names an owner topic"
     } else if parks(ask, text) {
         "parking is the owner's"
