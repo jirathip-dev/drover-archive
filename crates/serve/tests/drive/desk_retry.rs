@@ -127,3 +127,91 @@ fn an_answered_lane_blocked_retry_with_no_lane_on_a_conflicting_pr_spawns_an_upd
     );
     assert!(state(&c).ends_with("+u1"), "{}", state(&c));
 }
+
+const READY: &str = "issue/ready/decided";
+
+fn passed(name: &str, ask: serde_json::Value, choice: &str) -> (drover::Ctx, String) {
+    let c = setup(name);
+    lane(&c, 10, "impl", "sendmeter-impl-12", "gone-12");
+    std::fs::remove_dir_all(c.worktrees.join("sendmeter/gone-12")).unwrap();
+    let head = sha("abc");
+    ev(
+        &c,
+        30,
+        "verdict",
+        json!({"verdict": "PASS", "sha": head, "body": "PASS"}),
+    );
+    ev(&c, 40, "needs-decision", ask);
+    ev(&c, 50, "decision", json!({"id": "q1", "choice": choice, "by": "owner"}));
+    let d = json!({"id": "q1", "agent": null, "reason": "no open lane for this ask", "text": format!("DECISION q1: {choice}")});
+    ev(&c, 51, "answer-undelivered", d);
+    assert_eq!(state(&c), "ready");
+    (c, head)
+}
+
+fn green(head: &str) -> Fake {
+    fake(NONE)
+        .reply("gh pr view issue-12", &pr(head, "green"))
+        .reply("gh pr merge 100", "")
+        .reply("gh pr view 100", r#"{"mergeCommit":{"oid":"m3rg3"}}"#)
+        .reply("gh issue", "")
+        .reply("git -C", "")
+}
+
+fn charged(c: &drover::Ctx) -> Vec<String> {
+    let all = read(&c.state).unwrap();
+    let timeout = |e: &&Event| e.kind == "row-tried" && e.str("code") == Some("TIMEOUT");
+    let tried = all.iter().filter(|e| timeout(e) || e.kind == "needs-human");
+    tried.map(|e| format!("{} {:?}", e.kind, e.data)).collect()
+}
+
+fn merged_within_two_passes(c: &drover::Ctx, r: &Fake) -> Vec<String> {
+    let mut steps = drive(c, r).1;
+    if state(c) != "merged" {
+        steps.extend(drive(c, r).1);
+    }
+    steps
+}
+
+#[test]
+fn a_ready_pass_with_its_owner_approve_answered_merges_with_no_timeout_or_card() {
+    let ask = json!({"id": "q1", "kind": "owner", "question": "PR #100 changes AGENTS.md: approve it to merge?",
+        "options": ["approve", "reject"], "owner_file": sha("abc")});
+    let (c, head) = passed("ready-decided-approve", ask, "approve");
+    let r = green(&head);
+    let steps = merged_within_two_passes(&c, &r);
+    assert_eq!(steps, ["merge"], "{:?}", r.calls.borrow());
+    assert_eq!(state(&c), "merged");
+    assert_eq!(charged(&c), Vec::<String>::new());
+}
+
+#[test]
+fn a_ready_pass_whose_row_card_is_answered_retry_merges() {
+    let ask = json!({"id": "q1", "kind": "owner", "row": READY, "options": ["retry", "park"],
+        "question": format!("{READY}: TIMEOUT deadline passed")});
+    let (c, head) = passed("ready-decided-retry", ask, "retry");
+    let r = green(&head);
+    let steps = merged_within_two_passes(&c, &r);
+    assert_eq!(steps, ["merge"], "{:?}", r.calls.borrow());
+    assert_eq!(state(&c), "merged");
+    let all = read(&c.state).unwrap();
+    assert!(all.iter().any(|e| e.kind == "row-retry" && e.str("row") == Some(READY)));
+}
+
+#[test]
+fn a_ready_row_card_answered_with_an_unknown_choice_logs_why_and_stays_decided() {
+    let ask = json!({"id": "q1", "kind": "owner", "row": READY, "options": ["retry", "park"],
+        "question": format!("{READY}: TIMEOUT deadline passed")});
+    let (c, head) = passed("ready-decided-unknown", ask, "maybe later");
+    let r = green(&head);
+    drive(&c, &r);
+    assert!(!r.called("gh pr merge"), "{:?}", r.calls.borrow());
+    let all = read(&c.state).unwrap();
+    let tried = all.iter().rfind(|e| e.kind == "row-tried").unwrap();
+    assert_eq!(tried.str("row"), Some(READY), "{tried:?}");
+    assert_eq!(tried.str("code"), Some("NOT_APPLIED"), "{tried:?}");
+    assert!(
+        tried.str("why").unwrap().contains("no action of its row card"),
+        "{tried:?}"
+    );
+}

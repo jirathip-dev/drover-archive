@@ -1066,9 +1066,14 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, msg: &str, 
     Ok(why.is_empty().then(|| agent.into()))
 }
 
-/// Answers whose last delivery failed, newest first (one per ask).
+/// Answers whose last delivery failed and that no row applied since, newest first (one per ask).
 pub fn undelivered<'a>(events: &'a [Event], fleet: &str) -> Vec<&'a Event> {
-    let kinds = ["answer-undelivered", "answer-delivered", "answer-delivered-live"];
+    let kinds = [
+        "answer-undelivered",
+        "answer-delivered",
+        "answer-delivered-live",
+        "answer-applied",
+    ];
     let mut seen = std::collections::BTreeSet::new();
     let tries = events::of_kind(events, &kinds)
         .into_iter()

@@ -203,7 +203,7 @@ fn run(fx: &mut dyn Effects, s: &IssueState, step: &str, args: &[String]) -> Res
     fx.run(s, step, &args)
 }
 
-/// Applies the owner's or the thread's answer to issue `s`'s row card ([retry], [park], [one more round]); an answer to any other ask applied itself when it was given.
+/// Applies the owner's or the thread's answer to issue `s`'s row card ([retry], [park], [one more round]), then marks its answers applied so the row moves on; an answer to any other ask applied itself when it was given.
 pub fn apply(
     pass: &Pass,
     cfg: &crate::config::Config,
@@ -212,17 +212,29 @@ pub fn apply(
     it: &Item,
 ) -> Result<Option<&'static str>> {
     let s = &it.s;
-    let Some(d) = last(events, s, "decision") else {
-        return Ok(None);
-    };
-    let id = d.str("id").unwrap_or_default();
-    let ask = crate::events::ask_event(events, "needs-decision", &s.fleet, id);
-    let Some(row) = ask.and_then(|a| a.str("row")) else {
-        return Ok(None);
-    };
-    let (choice, by) = (d.str("choice").unwrap_or_default(), d.str("by").unwrap_or("owner"));
-    let done = super::escalate::settle(pass, cfg, r, out, s, (row, choice, by))?;
-    Ok((!done).then_some("NOT_APPLIED"))
+    let d = last(events, s, "decision");
+    let ask = d.and_then(|d| crate::events::ask_event(events, "needs-decision", &s.fleet, d.str("id")?));
+    if let Some((d, row)) = d.zip(ask.and_then(|a| a.str("row"))) {
+        let (choice, by) = (d.str("choice").unwrap_or_default(), d.str("by").unwrap_or("owner"));
+        if !super::escalate::settle(pass, cfg, r, out, s, (row, choice, by))? {
+            return Ok(Some("NOT_APPLIED"));
+        }
+    }
+    let ctx = pass.ctx();
+    for u in crate::undelivered(events, &s.fleet)
+        .into_iter()
+        .filter(|u| u.issue == Some(s.issue))
+    {
+        let e = Event::new(
+            ctx.now,
+            &s.fleet,
+            Some(s.issue),
+            "answer-applied",
+            serde_json::json!({"id": u.str("id")}),
+        );
+        crate::events::append(&ctx.state, &e.passive())?;
+    }
+    Ok(None)
 }
 
 pub(crate) fn raise(

@@ -32,6 +32,7 @@ pub(crate) const FACTS: &[&str] = &[
     "answer-undelivered",
     "answer-delivered",
     "answer-delivered-live",
+    "answer-applied",
     "self-update-paused",
     "self-update-resumed",
     "auto-update-failed",

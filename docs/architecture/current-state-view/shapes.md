@@ -150,7 +150,7 @@ a pass, a job run) is something that happened; the live view holds reports only 
 | `root-eject`, `root-gone`, `root-back` | `roots::state` |
 | `host-on`, `host-off`, `usage-limit`, `signed-out` | `hosts::login_hold`, from the link's poll |
 | `orchestrator-start`, `orchestrator-attached`, `orchestrator-detached`, `thread-new`, `thread-archive`, `thread-restore`, `thread-facts` | `lanes::join` in every lane listing; thread routing |
-| `answer-undelivered`, `answer-delivered`, `answer-delivered-live` | `undelivered` |
+| `answer-undelivered`, `answer-delivered`, `answer-delivered-live`, `answer-applied` | `undelivered` |
 | `self-update-paused`, `self-update-resumed`, `auto-update-failed`, `compacted`, `compact-undone` | `update::paused_line`, `drive::catch_up`, `reroot::Shas` |
 
 A kind logged under an older name (`conductor-start`) is listed under both. The list is short on purpose:

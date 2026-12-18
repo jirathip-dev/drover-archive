@@ -1,7 +1,7 @@
 use drover::events::STATES;
 use drover::flow::chart::{edges, markdown};
-use drover::flow::facts::Fact;
-use drover::flow::table::{parse, parse_codes, table, Kind, Limit, Releases, Then, Timeout};
+use drover::flow::facts::{Ask, Fact};
+use drover::flow::table::{parse, parse_codes, table, Action, Kind, Limit, Releases, Then, Timeout};
 use drover::flow::Cond;
 
 const OUTSIDE: [(&str, &str, &str); 4] = [
@@ -132,6 +132,33 @@ fn a_row_with_no_owner_or_timeout_or_an_unknown_value_does_not_load() {
     )])
     .is_ok());
     assert!(refused(&ROW.replace("ignores = [\"lane\", ", "ignores = [")).contains("every fact once"));
+}
+
+#[test]
+fn every_issue_row_that_applies_a_decision_moves_on_once_the_ask_is_applied() {
+    let issue = table().unwrap().flow("issue").unwrap();
+    let mut rows = vec![];
+    for f in &issue.files {
+        for c in Cond::every() {
+            let Some(r) = f.row(&c).filter(|r| r.act == Action::ApplyDecision) else {
+                continue;
+            };
+            assert_eq!(c.ask, Ask::Answered, "{}: applies a decision with no answer", r.id);
+            let applied = Cond { ask: Ask::None, ..c };
+            let next = f.row(&applied).unwrap();
+            assert_ne!(next.act, Action::ApplyDecision, "{}: pinned at {c}", r.id);
+            rows.push(r.id.clone());
+        }
+    }
+    rows.dedup();
+    assert_eq!(
+        rows,
+        [
+            "issue/design-review/decided",
+            "issue/needs-human/decided",
+            "issue/ready/decided"
+        ]
+    );
 }
 
 #[test]
