@@ -47,7 +47,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "swapout_rate",
         "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
     ),
-    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try"),
+    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try; housekeeping's first pass under it alerts `disk-low` once per episode and trims the pipeline cache at once"),
     (
         "worktree_budget_gb",
         "over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET",
@@ -58,7 +58,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run",
+        "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots, each fleet's newest last; the old per-pipeline keys and build-folder slots always go, a running run's slot stays and is named with its size; drive's pipeline runs trim it too, before taking a slot and after, whenever the last total (which each run's slot growth updates) is over it",
     ),
     (
         "pipeline_cache_idle_days",

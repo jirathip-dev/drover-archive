@@ -76,7 +76,13 @@ fn clone(
             },
         };
         if !dry {
-            git(&["branch", "-D", b])?;
+            if let Err(e) = git(&["branch", "-D", b]) {
+                if git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok() {
+                    return Err(e);
+                }
+                writeln!(out, "branch {b} (#{n}): already gone, skipped")?;
+                continue;
+            }
         }
         gone += 1;
         if listed || saved.is_some() {

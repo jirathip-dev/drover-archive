@@ -296,7 +296,7 @@ mod pipeline_cache {
         assert!(held.exists(), "a running step's key stays: {out}");
         assert!(out.contains("held by a running run"), "{out}");
         assert!(!stale.exists(), "a key whose step died is trimmed: {out}");
-        assert!(new.exists(), "{out}");
+        assert!(!new.exists(), "over budget its fleet's newest goes too: {out}");
     }
 
     #[test]
@@ -337,7 +337,7 @@ mod pipeline_cache {
         assert!(old.exists() && new.exists(), "a dry run removes nothing: {out}");
         let (code, out) = run(&c, &Fake::default(), &["clean", "--yes"]);
         assert_eq!(code, 0, "{out}");
-        assert!(!old.exists() && new.exists(), "{out}");
+        assert!(!old.exists() && !new.exists(), "over a 0 GB budget both go: {out}");
     }
 }
 
@@ -422,4 +422,41 @@ mod pipeline_files {
         assert_eq!(left(&all), vec![1, 4, 5, 6, 7], "{out}");
         assert!(all.iter().all(|(_, log)| log.exists()), "logs stay: {out}");
     }
+}
+
+#[test]
+fn free_disk_under_min_free_gb_alerts_once_per_episode_naming_the_biggest_folders_and_trims_the_cache() {
+    let c = ctx(&tmpdir("housekeep-disk-low"), CONFIG);
+    let slot = c.state.with_file_name("pipelines").join("cache/sendmeter/slot-0/co");
+    std::fs::create_dir_all(&slot).unwrap();
+    let df = |avail: u64| format!("Filesystem 1024-blocks Used Available\n/dev/disk3 100000000 1 {avail}\n");
+    let pass = |at: u64, avail: u64| {
+        let c = drover::Ctx {
+            now: c.now + at,
+            ..c.clone()
+        };
+        let r = host(Fake::default().reply("df -k /", &df(avail)));
+        let (code, out) = run(&c, &r, &["housekeep", "--only", "cache"]);
+        assert_eq!(code, 0, "{out}");
+        out.contains("pipeline cache: ")
+    };
+    let lows = || {
+        let all = drover::events::read(&c.state).unwrap();
+        all.iter().filter(|e| e.kind == "disk-low").cloned().collect::<Vec<_>>()
+    };
+    let (plenty, low) = (50_000_000, 1_048_576);
+    assert!(pass(0, plenty), "the first pass walks");
+    assert!(lows().is_empty());
+    assert!(pass(60, low), "under min_free_gb the cache is trimmed at once");
+    assert!(!pass(120, low), "still low: no walk until it is due");
+    let ev = lows();
+    assert_eq!(ev.len(), 1, "one alert per episode: {ev:?}");
+    let why = ev[0].data["reason"].as_str().unwrap();
+    assert!(why.contains("1.0 GB free on / < min_free_gb 10"), "{why}");
+    for folder in ["pipeline cache", "lane build folders", "worktrees"] {
+        assert!(why.contains(folder), "{folder} in {why}");
+    }
+    pass(180, plenty);
+    assert!(pass(240, low));
+    assert_eq!(lows().len(), 2, "a new episode alerts again");
 }

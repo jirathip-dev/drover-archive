@@ -122,7 +122,7 @@
               "value": ""
             },
             {
-              "doc": "spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try",
+              "doc": "spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try; housekeeping's first pass under it alerts `disk-low` once per episode and trims the pipeline cache at once",
               "keyboard": "number",
               "label": "min_free_gb",
               "name": "limits.min_free_gb",
@@ -149,7 +149,7 @@
               "value": ""
             },
             {
-              "doc": "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run",
+              "doc": "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots, each fleet's newest last; the old per-pipeline keys and build-folder slots always go, a running run's slot stays and is named with its size; drive's pipeline runs trim it too, before taking a slot and after, whenever the last total (which each run's slot growth updates) is over it",
               "keyboard": "number",
               "label": "pipeline_cache_gb",
               "name": "limits.pipeline_cache_gb",

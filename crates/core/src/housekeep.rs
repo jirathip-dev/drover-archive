@@ -69,7 +69,9 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
                 crate::check::sweep(ctx, cfg, r, "local", out, crate::check::Sweep::Tick).map(drop)
             }
         }
-        "cache" if !walk()? => crate::pipelines::kept::prune(ctx, cfg, out, false).map(drop),
+        "cache" if !disk_low(ctx, cfg, r, out)? && !walk()? => {
+            crate::pipelines::kept::prune(ctx, cfg, out, false).map(drop)
+        }
         "hogs" => crate::check::hogs(ctx, cfg, r, out),
         "backlog" => backlog(ctx, cfg, r, out),
         "cache" => crate::pipelines::cache::trim(ctx, cfg, r, out, false)
@@ -79,6 +81,38 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
         "backup" => crate::backup::chore(ctx, cfg, r, out),
         _ => compact(ctx, cfg, out),
     }
+}
+
+fn disk_low(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<bool> {
+    let (file, min) = (ctx.state.with_file_name("disk-low.at"), cfg.limits.min_free_gb);
+    let Some(free) = crate::host::free_gb(r).filter(|g| *g < min) else {
+        std::fs::remove_file(&file).ok();
+        return Ok(false);
+    };
+    if file.exists() {
+        return Ok(false);
+    }
+    std::fs::write(&file, ctx.now.to_string())?;
+    let du = |dirs: Vec<std::path::PathBuf>| crate::check::gb(dirs.iter().map(|d| crate::check::du(d)).sum());
+    let builds = crate::roots::answering(ctx, cfg)
+        .into_iter()
+        .map(|r| r.join(crate::roots::BUILD));
+    let mut big = [
+        ("pipeline cache", du(vec![crate::pipelines::cache_root(ctx)])),
+        ("lane build folders", du(builds.collect())),
+        ("worktrees", crate::check::worktree_gb(ctx).unwrap_or(0.0)),
+    ];
+    big.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let list: Vec<String> = big.iter().map(|(what, gb)| format!("{what} {gb:.1} GB")).collect();
+    let why = format!(
+        "{free:.1} GB free on / < min_free_gb {min}; biggest: {}",
+        list.join(", ")
+    );
+    writeln!(out, "disk-low: {why}")?;
+    let d = json!({"free_gb": free, "reason": why});
+    let ev = crate::Event::new(ctx.now, "all", None, "disk-low", d).push();
+    crate::events::emit(&ctx.state, cfg, ev)?;
+    Ok(true)
 }
 
 fn backlog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {

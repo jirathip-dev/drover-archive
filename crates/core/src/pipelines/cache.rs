@@ -42,6 +42,7 @@ struct Key {
     idle: bool,
     aged: bool,
     old: bool,
+    newest: bool,
     used: u64,
     path: PathBuf,
 }
@@ -65,7 +66,7 @@ fn used(path: &Path) -> u64 {
 fn keys(root: &Path, idle_since: u64, born_since: u64) -> Vec<Key> {
     let mut out = vec![];
     for fleet in dirs(root) {
-        let mut group: Vec<Key> = dirs(&fleet)
+        let group: Vec<Key> = dirs(&fleet)
             .map(|path| {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let old = !name.starts_with(SLOT) || !path.join(CO).is_dir();
@@ -75,16 +76,19 @@ fn keys(root: &Path, idle_since: u64, born_since: u64) -> Vec<Key> {
                     idle: used < idle_since,
                     aged: !old && born < born_since,
                     old,
+                    newest: false,
                     used,
                     path,
                 }
             })
             .collect();
         let newest = (group.iter().filter(|k| !k.old).max_by_key(|k| k.used)).map(|k| k.path.clone());
-        group.retain(|k| k.idle || k.aged || k.old || Some(&k.path) != newest.as_ref());
-        out.extend(group);
+        out.extend(group.into_iter().map(|k| Key {
+            newest: Some(&k.path) == newest.as_ref(),
+            ..k
+        }));
     }
-    out.sort_by_key(|k| (!k.old, !(k.idle || k.aged), k.used));
+    out.sort_by_key(|k| (!k.old, !(k.idle || k.aged), k.newest, k.used));
     out
 }
 
@@ -194,7 +198,7 @@ fn take(r: &dyn Runner, key: &Path) -> bool {
     ok
 }
 
-/// Trim this host's pipeline cache: the old per-pipeline keys and build-folder slots first, then slots unused `pipeline_cache_idle_days` or made over `pipeline_cache_max_age_days` ago, then under `pipeline_cache_gb` the least recently used slots; each fleet's newest slot (unless idle or aged) and a slot a running run holds stay. Bytes freed, or that `dry` would free.
+/// Trim this host's pipeline cache: the old per-pipeline keys and build-folder slots first, then slots unused `pipeline_cache_idle_days` or made over `pipeline_cache_max_age_days` ago, then under `pipeline_cache_gb` the least recently used slots, each fleet's newest last; a slot a running run holds stays, named with its size. Bytes freed, or that `dry` would free.
 pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: bool) -> Result<u64> {
     let root = super::cache_root(ctx);
     if !root.is_dir() {
@@ -218,7 +222,12 @@ pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: b
         }
         let keep = if dry || k.old { busy(r, &k) } else { !take(r, &k.path) };
         if keep {
-            writeln!(out, "pipeline cache: keep {}: held by a running run", k.path.display())?;
+            let size = gb(du(&k.path));
+            writeln!(
+                out,
+                "pipeline cache: keep {} ({size:.2} GB, held by a running run)",
+                k.path.display()
+            )?;
             continue;
         }
         let size = du(&k.path);
@@ -246,6 +255,13 @@ pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: b
             (total, freed) = (total.saturating_sub(size), freed + size);
         }
     }
+    if gb(total) > budget {
+        writeln!(
+            out,
+            "pipeline cache: still {:.2} GB of {budget} GB: the slots kept are held by running runs",
+            gb(total)
+        )?;
+    }
     if !dry {
         std::fs::write(stamp(ctx), format!("{total} {}", ctx.now))?;
     }
@@ -254,10 +270,20 @@ pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: b
 
 pub(super) fn trim_due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<u64> {
     let every = cfg.limits.disk_walk_minutes.saturating_mul(60);
-    if !super::cache_root(ctx).is_dir() || !crate::timer::due(ctx, "cache-walk", every)? {
+    let over = total(ctx).is_some_and(|(gb, _)| gb > cfg.limits.pipeline_cache_gb);
+    if !super::cache_root(ctx).is_dir() || !(over || crate::timer::due(ctx, "cache-walk", every)?) {
         return Ok(0);
     }
     trim(ctx, cfg, r, out, false)
+}
+
+pub(super) fn grew(ctx: &Ctx, before: u64, after: u64) {
+    let last = std::fs::read_to_string(stamp(ctx)).ok();
+    let Some(bytes) = last.and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok()) else {
+        return;
+    };
+    let now = bytes.saturating_add(after).saturating_sub(before);
+    std::fs::write(stamp(ctx), format!("{now} {}", ctx.now)).ok();
 }
 
 fn stamp(ctx: &Ctx) -> PathBuf {

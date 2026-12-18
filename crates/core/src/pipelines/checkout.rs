@@ -52,6 +52,7 @@ struct Slot {
     dir: PathBuf,
     first: bool,
     born: u64,
+    bytes: u64,
 }
 
 /// A run's working copy: a held slot moved to its tree, or (`Start::Alone`) a checkout of its own.
@@ -113,13 +114,15 @@ impl Checkout {
                 cold: cold.is_some(),
                 note: None,
             };
+            let bytes = crate::check::du(&t.dir);
             match co.moved((ctx, cfg), r, run, (&t.dir, t.new), cold.as_deref()) {
                 Ok(slot) => {
-                    co.slot = Some(slot);
+                    co.slot = Some(Slot { bytes, ..slot });
                     return Ok(Made::Held(co));
                 }
                 Err(e) => {
                     drop_slot(ctx, r, home, &t.dir, (run.id, &e));
+                    cache::grew(ctx, bytes, 0);
                     cache::free(&t.dir);
                     last = e;
                 }
@@ -195,6 +198,7 @@ impl Checkout {
             dir: dir.to_path_buf(),
             first: fresh,
             born,
+            bytes: 0,
         })
     }
 
@@ -388,6 +392,7 @@ impl Checkout {
             Used::Keep | Used::Wait => cache::mark(&slot.dir, &marker(run, (slot.born, ctx.now))),
             Used::Drop(why) => drop_slot(ctx, r, &self.home, &slot.dir, (run.id, &why)),
         }
+        cache::grew(ctx, slot.bytes, crate::check::du(&slot.dir));
         cache::free(&slot.dir);
     }
 }

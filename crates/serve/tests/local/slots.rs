@@ -562,3 +562,66 @@ fn a_tracked_file_gone_from_a_warm_slot_before_a_part_is_checked_out_again_and_t
     );
     assert!(kinds(&w, "pipeline-failed").is_empty());
 }
+
+fn cache_gb(w: &World, gb: &str) {
+    let conf = std::fs::read_to_string(&w.c.config).unwrap();
+    let conf = conf.replacen("[limits]\n", &format!("[limits]\npipeline_cache_gb = {gb}\n"), 1);
+    std::fs::write(&w.c.config, conf).unwrap();
+}
+
+fn newest_of(w: &World, fleet: &str) -> PathBuf {
+    let dir = drover::pipelines::cache_root(&w.c).join(fleet).join("slot-0");
+    std::fs::create_dir_all(dir.join("co/target")).unwrap();
+    std::fs::write(dir.join("co/target/blob"), vec![7u8; 200 * 1024]).unwrap();
+    dir
+}
+
+#[test]
+fn a_run_taking_a_slot_trims_three_fleets_newest_slots_over_budget_and_names_the_held_one_it_keeps() {
+    let w = world("sl-over");
+    cache_gb(&w, "0.0001");
+    let me = std::process::id();
+    let fake = Fake::default().reply(&format!("kill -0 {me}"), "");
+    let r = Host::new(&fake);
+    let (shed, blocks, berth) = (newest_of(&w, "shed"), newest_of(&w, "blocks"), newest_of(&w, "berth"));
+    hold(&berth, me);
+    commit_on(&w, "staging", &[("step.sh", "echo ran\n")]);
+    pipeline(&w, "build", BUILD);
+    let (_, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !shed.exists() && !blocks.exists(),
+        "each fleet's newest slot goes over budget: {out}"
+    );
+    assert!(berth.join("co").exists(), "a held slot stays: {out}");
+    let kept = format!(
+        "pipeline cache: keep {} (0.00 GB, held by a running run)",
+        berth.display()
+    );
+    assert!(out.contains(&kept), "{kept} in {out}");
+}
+
+#[test]
+fn the_cache_total_top_prints_matches_a_fresh_walk_after_a_run_grows_its_slot() {
+    let w = world("sl-grow");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let root = drover::pipelines::cache_root(&w.c);
+    std::fs::create_dir_all(&root).unwrap();
+    let grow = "mkdir -p target && head -c 2000000 /dev/zero > target/blob\n";
+    commit_on(&w, "staging", &[("step.sh", grow)]);
+    pipeline(&w, "build", BUILD);
+    let (_, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let _sh = FakeShed::attached(&w.c);
+    let (code, top) = run(&w.c, &r, &["top", "--json"]);
+    assert_eq!(code, 0, "{top}");
+    let v: serde_json::Value = serde_json::from_str(&top).unwrap();
+    let shown = v["pipeline_cache"][0].as_f64().unwrap_or_else(|| panic!("{v}"));
+    let walked = drover::check::gb(drover::check::du(&root));
+    assert!(walked > 0.0015, "the run grew its slot: {walked} GB");
+    assert!(
+        (shown - walked).abs() < 0.0001,
+        "top shows {shown} GB, a fresh walk {walked} GB: {out}"
+    );
+}

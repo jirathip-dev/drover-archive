@@ -1250,6 +1250,45 @@ fn clean_deletes_done_lanes_branches_with_no_worktree_and_keeps_the_rest() {
     assert_eq!(kinds(&c, "wip-saved"), 1);
 }
 
+struct GoneFirst(Fake, std::path::PathBuf, &'static str);
+
+impl drover::runner::Runner for GoneFirst {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        if prog != "git" {
+            return self.0.run(prog, args);
+        }
+        if args.join(" ").ends_with(&format!("branch -D {}", self.2)) {
+            git(&self.1, &["update-ref", "-d", &format!("refs/heads/{}", self.2)]);
+        }
+        drover::runner::Real.run(prog, args)
+    }
+}
+
+#[test]
+fn clean_yes_skips_a_lane_branch_deleted_on_origin_and_gone_before_its_delete_with_no_error() {
+    let d = tmpdir("clean-branch-gone");
+    let (c, _origin, local, _) = done_lane_branches(&d);
+    let _sh = shed(&c, &[]);
+    let r = GoneFirst(Fake::default(), local.clone(), "issue-12");
+    let (code, out) = run(&c, &r, &["clean", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !out.contains("branch sweep failed") && !out.contains("not found"),
+        "{out}"
+    );
+    assert!(
+        out.matches("branch issue-12 ").count() <= 1,
+        "logged at most once: {out}"
+    );
+    assert!(out.contains("sendmeter: 3 lane branch(es)"), "the sweep goes on: {out}");
+    let left = git(&local, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"]);
+    assert_eq!(
+        left.lines().collect::<Vec<_>>(),
+        ["forge-local", "issue-14", "main"],
+        "{out}"
+    );
+}
+
 #[test]
 fn the_lane_view_reads_logged_lanes_worktrees_never_a_legacy_alias_or_a_cleaned_folder() {
     let d = tmpdir("view-legacy");

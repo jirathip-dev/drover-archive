@@ -1,0 +1,1 @@
+- `disk-low` (housekeeping, #3362): free space on `/` under `min_free_gb`, once per episode until it is back over, naming the free GB and the biggest folders (pipeline cache, lane build folders, worktrees) with their sizes; the same pass trims the pipeline cache to `pipeline_cache_gb`.
