@@ -1783,8 +1783,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     let taken = |n: &String| n.parse().is_ok_and(table::taken);
     let queued =
         (queue::startable_at(&events, fleet, ctx.now).into_iter()).filter(|n| one(n) && !tried(n) && !taken(n));
-    let flying = crate::events::with_states(&events, |st| queue::flying(ctx, &events, st, fleet));
-    let new_slot = |n: &String| n.parse().is_ok_and(|n| crate::schedule::takes_slot(&flying, n));
+    let free = crate::events::with_states(&events, |st| queue::takes_no_slot(ctx, &events, st, fleet));
+    let new_slot = |n: &String| n.parse().is_ok_and(|n| crate::schedule::takes_slot(&free, n));
     let mut firsts = true;
     for n in queued {
         let again = n.parse().is_ok_and(|n| crate::pending::requeued(&events, fleet, n));
@@ -1795,7 +1795,7 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
             continue;
         }
         let at = (fleet, n.parse().ok(), "start");
-        let (role, replaces) = table::first(&events, cfg, (fleet, n.parse().unwrap_or_default()))?;
+        let (role, replaces) = table::first(ctx, &events, cfg, (fleet, n.parse().unwrap_or_default()))?;
         let c = ["spawn", fleet, &n, &role, "--supersede"];
         let code = match act(
             ctx,

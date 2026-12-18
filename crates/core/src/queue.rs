@@ -556,7 +556,7 @@ pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &st
         }
         match crate::gh::cached_pr(ctx, fleet, s.issue).at("state").as_str() {
             Some("MERGED" | "CLOSED") => false,
-            Some("OPEN") => true,
+            Some("OPEN") => !(parked(s) && dequeued(events, fleet, s.issue)),
             _ => (in_flight(&s.state) && !is_stuck(s)) || crate::pending::unreviewed(events, fleet, s.issue),
         }
     };
@@ -567,6 +567,44 @@ pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &st
         .collect()
 }
 
+/// `fleet` #`n` was taken off the queue: its last queue change naming it is a `rm`.
+pub fn dequeued(events: &[Event], fleet: &str, n: u64) -> bool {
+    let names = |e: &&Event| e.fleet == fleet && nums(e.val("issues")).contains(&n);
+    let last = crate::events::of_kind(events, &["queue"]).into_iter().rfind(names);
+    last.is_some_and(|e| e.str("op") == Some("rm"))
+}
+
+/// Why queued `fleet` #`n`'s first start passes the in-flight cap: it is the open sweep cleanup issue, or an issue in flight waits on it or is blocked by it.
+pub fn past_cap(events: &[Event], st: &States, fleet: &str, n: u64) -> Option<String> {
+    if let Some(h) = crate::sweep::held(events, st, fleet).filter(|h| h.issue == Some(n)) {
+        return Some(format!("the sweep's cleanup issue, {}", crate::sweep::hold_line(h)));
+    }
+    let names = [format!("#{n}"), format!("{fleet}#{n}")];
+    let on = |s: &IssueState| {
+        let t = crate::waiting::open_wait(events, s).and_then(|t| t.str("on"));
+        t.is_some_and(|t| names.iter().any(|x| x == t))
+    };
+    let q = view(events, st, fleet);
+    let blocked = |s: &IssueState| q.iter().any(|i| i.issue == s.issue && i.blockers.contains(&n));
+    let waiter = st
+        .range((fleet.to_string(), 0)..=(fleet.to_string(), u64::MAX))
+        .map(|(_, s)| s)
+        .find(|s| s.issue != n && in_flight(&s.state) && (on(s) || blocked(s)))?;
+    Some(format!("#{} in flight waits on it", waiter.issue))
+}
+
+/// The issues of `fleet` whose start takes no new in-flight slot: those in flight and the queued ones past the cap.
+pub fn takes_no_slot(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
+    let past = |n: &u64| past_cap(events, st, fleet, *n).is_some();
+    let queued = startable_at(events, fleet, ctx.now)
+        .into_iter()
+        .filter_map(|n| n.parse().ok());
+    flying(ctx, events, st, fleet)
+        .into_iter()
+        .chain(queued.filter(past))
+        .collect()
+}
+
 pub(crate) fn pr_holders(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
     let open = |n: &u64| crate::gh::cached_pr(ctx, fleet, *n).at("state") == "OPEN";
     flying(ctx, events, st, fleet).into_iter().filter(open).collect()
@@ -574,9 +612,25 @@ pub(crate) fn pr_holders(ctx: &crate::Ctx, events: &[Event], st: &States, fleet:
 
 pub(crate) fn slot_mark(
     w: &crate::waiting::Waiting,
+    events: &[Event],
     (cfg, st, agents): (&crate::config::Config, &States, &[crate::session::Session]),
     holders: &BTreeMap<&str, Vec<u64>>,
-) -> &'static str {
+) -> String {
+    let mine = crate::events::issue_events(events, &w.fleet, w.issue);
+    let mut starts = mine
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "spawn" || e.kind == "cap-passed");
+    let past = starts.next().filter(|e| e.kind == "spawn").and(starts.next());
+    if let Some(why) = past.filter(|e| e.kind == "cap-passed").and_then(|e| e.str("reason")) {
+        return format!(" · started past the in-flight cap: {why}");
+    }
+    let state = st
+        .get(&(w.fleet.clone(), w.issue))
+        .map_or("queued", |s| s.state.as_str());
+    if dequeued(events, &w.fleet, w.issue) && !in_flight(state) {
+        return " · held off the queue: holds no in-flight slot".into();
+    }
     let pipe = cfg.fleet.get(&w.fleet).map(Fleet::flow);
     let lane = (st.get(&(w.fleet.clone(), w.issue))).and_then(|s| s.lanes.iter().find(|l| *l.1 == w.lane));
     let role = lane.map_or(pipe.map_or("impl", |p| p.start()), |l| l.0.as_str());
@@ -584,9 +638,9 @@ pub(crate) fn slot_mark(
         && !agents.iter().any(|a| a.name == w.lane);
     let held = (holders.get(w.fleet.as_str())).is_some_and(|v| !crate::schedule::takes_slot(v, w.issue));
     if idle && held {
-        " · holds an in-flight slot"
+        " · holds an in-flight slot".into()
     } else {
-        ""
+        String::new()
     }
 }
 
@@ -826,6 +880,10 @@ fn cap_held(
     let (v, starts, cap) = f
         .filter(|_| free)
         .and_then(|f| flight_full(ctx, events, st, f, (fleet, n)))?;
+    if let Some(why) = past_cap(events, st, fleet, n) {
+        let say = crate::promise::Say::Starts(format!("past the in-flight cap ({why});")).line();
+        return Some(("past the in-flight cap".into(), say));
+    }
     let say = crate::promise::Say::InFlightCap(v.len() + starts, cap).line();
     Some((format!("in-flight cap {}/{cap}", v.len() + starts), say))
 }

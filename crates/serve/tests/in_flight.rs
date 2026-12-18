@@ -222,18 +222,15 @@ fn an_issue_held_on_its_blocker_with_no_pr_holds_no_slot_so_the_blocker_starts()
 }
 
 #[test]
-fn an_issue_held_on_its_blocker_with_an_open_pr_still_holds_its_slot() {
+fn an_issue_held_on_its_blocker_with_an_open_pr_still_holds_its_slot_but_its_blocker_starts() {
     let c = held_on_its_blocker("inflight-held-pr");
     open_pr(&c, 1);
     let s = status(&c);
     assert!(s.contains("sendmeter: in flight 1/1"), "{s}");
     let (code, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "2", "impl"]);
-    assert_eq!(code, 3, "{out}");
-    assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 PRs in flight in sendmeter (#1)"),
-        "{out}"
-    );
-    assert_eq!(state_of(&c, 2), "queued");
+    assert_eq!((code, state_of(&c, 2)), (0, "impl".into()), "{out}");
+    let passed = logged(&c, "cap-passed");
+    assert_eq!(passed[0].str("reason"), Some("#1 in flight waits on it"), "{out}");
 }
 
 fn starting(c: &drover::Ctx, n: u64, age: u64) {

@@ -540,7 +540,7 @@ pub(crate) fn hold_line(h: &Event) -> String {
 }
 
 pub(crate) fn wait_line(h: &Event) -> String {
-    format!("waits for the cleanup to land: {}", hold_line(h))
+    format!("SWEEP_RED: waits for the cleanup to land: {}", hold_line(h))
 }
 
 /// Before `fleet` #`n`'s first impl start: refuse `SWEEP_RED` while the cleanup issue holds new starts; `--force` starts it, logged `override`.

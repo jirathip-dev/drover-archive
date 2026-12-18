@@ -277,8 +277,10 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
                 }
                 s.flying.insert(g.clone(), flying);
                 let weight = f.weight.unwrap_or(1).max(1);
-                s.candidates
-                    .extend(firsts(ctx, (ev, st, live), (g, f), entered.get(g.as_str())));
+                let firsts = firsts(ctx, (ev, st, live), (g, f), entered.get(g.as_str()));
+                let past = firsts.iter().filter(|c| queue::past_cap(ev, st, g, c.n).is_some());
+                s.past_cap.extend(past.map(|c| (g.clone(), c.n)));
+                s.candidates.extend(firsts);
                 let rounds = rounds(ctx, cfg, ev, st, (g, weight)).into_iter();
                 s.candidates.extend(rounds.filter(|c| !leased(g, c.n)));
             }
@@ -287,6 +289,9 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
                 .map(|cap| cap.saturating_sub(used));
             if let Some(me) = me {
                 place_me(ctx, cfg, &mut s, me);
+                if queue::past_cap(ev, st, me.0, me.1).is_some() {
+                    s.past_cap.insert((me.0.into(), me.1));
+                }
             }
             s
         })

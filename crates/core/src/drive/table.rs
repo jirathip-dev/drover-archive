@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::{fold, working, Event, IssueState};
+use crate::events::{fold, working, Event, IssueState, Json};
 use crate::flow::act::{act, apply, order, Effects, Item};
 use crate::runner::Runner;
 use crate::session::Session;
@@ -26,8 +26,9 @@ pub(super) fn take(items: &[Item]) {
     TAKEN.with_borrow_mut(|t| t.extend(items.iter().map(|it| it.s.issue)));
 }
 
-pub(super) fn first(events: &[Event], cfg: &Config, (fleet, n): (&str, u64)) -> Result<(String, bool)> {
-    let again = crate::pending::requeued(events, fleet, n);
+pub(super) fn first(ctx: &Ctx, events: &[Event], cfg: &Config, (fleet, n): (&str, u64)) -> Result<(String, bool)> {
+    let open = crate::gh::cached_pr(ctx, fleet, n).at("state") == "OPEN";
+    let again = crate::pending::requeued(events, fleet, n) || open;
     let design = crate::queue::wants_design(events, fleet, n);
     let own = crate::jobs::role(events, fleet, n);
     let review = again && crate::pending::unreviewed(events, fleet, n);
@@ -172,7 +173,7 @@ impl Effects for Fx<'_> {
     }
 
     fn start(&mut self, s: &IssueState) -> Result<Option<&'static str>> {
-        let (role, again) = first(self.events, self.cfg, (&s.fleet, s.issue))?;
+        let (role, again) = first(self.ctx, self.events, self.cfg, (&s.fleet, s.issue))?;
         let n = s.issue.to_string();
         let c = ["spawn", s.fleet.as_str(), &n, &role, "--supersede"];
         let args = c.get(..4 + usize::from(again)).unwrap_or(&c[..]);

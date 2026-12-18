@@ -1646,6 +1646,19 @@ pub(crate) fn lane_admit(
     if fam != "impl" || admitted {
         return Ok(());
     }
+    if let Some(past) = crate::queue::past_cap(events, &st, fleet, issue) {
+        let total = crate::queue::total(ctx, events, &lanes, cfg)
+            .is_some_and(|(v, cap)| v.len() >= cap && !v.contains(&(fleet.to_string(), issue)));
+        if full().is_none() && !total {
+            return Ok(());
+        }
+        let d = json!({"code": "IN_FLIGHT_CAP", "reason": past, "role": role});
+        return emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, Some(issue), "cap-passed", d).passive(),
+        );
+    }
     let why = if let Some((v, starting, cap)) = full() {
         let count = v.len() + starting;
         format!(

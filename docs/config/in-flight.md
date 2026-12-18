@@ -7,6 +7,12 @@ slot until its lane comes or `spawn_pending_max_secs` passes; the refusal names 
 counts those starting. Drive gives the free slots to the queue in order; the kicks it launched count no cap again.
 #3237: a start of an issue that already counts (one held or adopted with an open PR) takes no new slot, so it is
 never held `IN_FLIGHT_CAP`, by the fleet cap or the total; drive, `spawn` and the plan share that rule.
+#3366: a start that frees a stuck slot is never held `IN_FLIGHT_CAP` either: the sweep's open cleanup issue
+(`SWEEP_RED` holds every other first start) and a queued issue an in-flight issue waits on (`turn waiting --on #N`, or
+`queue block --on N`). `queue::past_cap` is the one decision drive, `spawn`, the plan, `status` and `waiting` share; the
+start logs `cap-passed` with its reason and its `waiting` row says `started past the in-flight cap: <why>`. An issue
+taken off the queue (`queue rm`) with an open PR and no lane holds no slot; `waiting` shows it held off the queue. A
+queued issue with an open PR and no lane is started as a review when its head has no verdict.
 
 ## One total for all fleets (#1801)
 

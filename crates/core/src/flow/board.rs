@@ -136,9 +136,13 @@ fn second<'a>(
     if !first {
         return None;
     }
-    let (g, h) = crate::queue::serial_full(ev, st, f, (fleet, s.issue))?;
-    let on = h.iter().map(|x| format!("#{}", x.issue)).collect();
-    Some(("SERIAL_BUSY", crate::queue::holds(&g, &h), Release::Lands(on)))
+    if let Some((g, h)) = crate::queue::serial_full(ev, st, f, (fleet, s.issue)) {
+        let on = h.iter().map(|x| format!("#{}", x.issue)).collect();
+        return Some(("SERIAL_BUSY", crate::queue::holds(&g, &h), Release::Lands(on)));
+    }
+    let h = crate::sweep::holds(ev, st, fleet, s.issue)?;
+    let on = vec![format!("#{}", h.issue?)];
+    Some(("SWEEP_RED", crate::sweep::hold_line(h), Release::Lands(on)))
 }
 
 fn entry<'a>(

@@ -48,6 +48,7 @@ pub struct Snapshot {
     pub total_free: Option<usize>,
     pub flight_free: BTreeMap<String, usize>,
     pub flying: BTreeMap<String, Vec<u64>>,
+    pub past_cap: BTreeSet<(String, u64)>,
     pub hosts: Vec<Host>,
     pub fleet_start_max: usize,
 }
@@ -149,10 +150,11 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
             .collect()
     };
     let takes = c.first && takes_slot(s.flying.get(&c.fleet).map_or(&[], Vec::as_slice), c.n);
-    if takes && free.flight.get(&c.fleet) == Some(&0) {
+    let capped = takes && !s.past_cap.contains(&(c.fleet.clone(), c.n));
+    if capped && free.flight.get(&c.fleet) == Some(&0) {
         return Decision::Held(Refusal::new("IN_FLIGHT_CAP", format!("{} max_in_flight full", c.fleet)));
     }
-    if takes && free.total == 0 {
+    if capped && free.total == 0 {
         return Decision::Wait(Refusal::new("IN_FLIGHT_CAP", admitted(true, None).join(", ")));
     }
     let hosts = hosts_for(s, ahead, c);
@@ -185,7 +187,7 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
     if takes {
         free.total = free.total.saturating_sub(1);
         if let Some(f) = free.flight.get_mut(&c.fleet) {
-            *f -= 1;
+            *f = f.saturating_sub(1);
         }
     }
     Decision::Admit(h.name.clone())
@@ -287,6 +289,7 @@ mod tests {
             total_free: None,
             flight_free: BTreeMap::new(),
             flying: BTreeMap::new(),
+            past_cap: BTreeSet::new(),
             hosts,
             fleet_start_max: 2,
             starting: BTreeSet::new(),

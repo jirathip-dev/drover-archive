@@ -253,6 +253,8 @@ mod hung_root;
 mod hygiene;
 #[path = "in_flight.rs"]
 mod in_flight;
+#[path = "in_flight_recovery.rs"]
+mod in_flight_recovery;
 #[path = "in_flight_total.rs"]
 mod in_flight_total;
 #[path = "issue_sheet_webkit.rs"]

@@ -448,6 +448,14 @@ fn partial_flake_records_passing_test_and_keeps_real_failure_red() {
 
 #[test]
 fn scoped_gatekeeper_part_reruns_failed_test_and_passes_skip_list() {
+    for k in [
+        "DROVER_ONLY_TESTS",
+        "DROVER_SKIP_TESTS",
+        "DROVER_NEXTEST_ONLY",
+        "DROVER_NEXTEST_SKIP",
+    ] {
+        std::env::set_var(k, "an-outer-checks-list");
+    }
     let w = world("flaky-scoped", "");
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
