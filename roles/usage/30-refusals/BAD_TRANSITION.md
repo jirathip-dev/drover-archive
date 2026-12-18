@@ -1,0 +1,1 @@
+- BAD_TRANSITION: interactive (#3340): the requested interactive action is not valid from the draft's current phase (`reserved`, `review`, `approved`, `invalidated`); check `drover interactive status` and run a valid transition

@@ -1,4 +1,4 @@
-use super::frame::{Body, Frame, V};
+use super::frame::{Body, Frame, Verdict, V};
 use super::view::HostSeen;
 use crate::config::Config;
 use crate::events::{append, fold, last_spawn, working, Event};
@@ -19,12 +19,18 @@ pub fn lane_of(events: &[Event], wt: &str) -> Option<(Event, String)> {
     Some((sp.clone(), lane))
 }
 
-fn seen(events: &[Event], sp: &Event, lane: &str, mtime: u64) -> bool {
+fn hash_of(text: &str) -> String {
+    crate::devices::sha256(text.as_bytes()).chars().take(16).collect()
+}
+
+fn seen(events: &[Event], sp: &Event, lane: &str, v: &Verdict, hash: &str) -> bool {
     let seen = |e: &Event| {
         e.kind == "verdict-seen"
             && e.seq > sp.seq
             && e.str("lane") == Some(lane)
-            && e.val("mtime").as_u64() == Some(mtime)
+            && e.val("mtime").as_u64() == Some(v.mtime)
+            && e.val("mtime_ms").as_u64().is_none_or(|m| m == v.mtime_ms)
+            && e.str("hash").is_none_or(|h| h == hash)
     };
     events.iter().any(seen)
 }
@@ -102,10 +108,22 @@ pub fn apply(ctx: &Ctx, cfg: &Config, host: &str, (got, live): (Result<Frame>, b
         let Some((sp, lane)) = lane_of(&events, &w.path) else {
             continue;
         };
-        if let Some(v) = w.verdict.as_ref().filter(|v| !seen(&events, &sp, &lane, v.mtime)) {
+        if let Some((v, hash)) = w
+            .verdict
+            .as_ref()
+            .map(|v| (v, hash_of(&v.text)))
+            .filter(|(v, h)| !seen(&events, &sp, &lane, v, h))
+        {
             let first = v.text.split_whitespace().next().unwrap_or_default();
             let head = crate::waiting::reviewed_head(&v.text).or(w.head.as_ref().map(|h| h.0.as_str()));
-            let d = json!({"lane": lane, "head": head, "first": first, "mtime": v.mtime});
+            let d = json!({
+                "lane": lane,
+                "head": head,
+                "first": first,
+                "mtime": v.mtime,
+                "mtime_ms": v.mtime_ms,
+                "hash": hash,
+            });
             append(
                 &ctx.state,
                 &Event::new(ctx.now, &sp.fleet, sp.issue, "verdict-seen", d).passive(),

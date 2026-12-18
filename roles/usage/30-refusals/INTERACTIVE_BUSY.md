@@ -1,0 +1,1 @@
+- INTERACTIVE_BUSY: interactive / spawn / adopt (#3340): another reservation update or lane start holds the per-issue lock; retry once it finishes

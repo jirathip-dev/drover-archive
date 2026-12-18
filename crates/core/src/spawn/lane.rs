@@ -135,6 +135,36 @@ pub(super) fn contract(role: &str, local: bool, base: &str, branch: &str, text: 
         Branch, evidence and safety rules (separate PR commands and `turn done` are the manual fallback):\n{text}")
 }
 
+pub(super) fn adopt_inner(
+    ctx: &crate::Ctx,
+    cfg: &crate::config::Config,
+    r: &dyn crate::runner::Runner,
+    out: &mut dyn std::io::Write,
+    (fleet, issue, role): (&str, u64, &str),
+    pane: &str,
+    extra: &serde_json::Value,
+) -> anyhow::Result<()> {
+    use crate::events::Json as _;
+    use anyhow::Context as _;
+    let p = super::plan(ctx, cfg, fleet, issue, role)?;
+    crate::session::get(r, pane)?
+        .filter(|s| s.running() && s.labels.contains_key("harness"))
+        .with_context(|| format!("no harness running in pane {pane}"))?;
+    let mut d = super::lane_data(&p, pane, &serde_json::Value::Null);
+    d.put("adopted", serde_json::json!(true));
+    extra.as_object().into_iter().flatten().for_each(|(k, v)| {
+        d.put(k, v.clone());
+    });
+    writeln!(
+        out,
+        "adopted {pane} as {} ({} @ {})",
+        p.agent,
+        p.branch,
+        d.at("worktree")
+    )?;
+    crate::events::emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "spawn", d))
+}
+
 #[test]
 fn local_impl_distinguishes_fetched_draft_from_integration() {
     let render = |role, local, base| contract(role, local, base, "custom", "rules");

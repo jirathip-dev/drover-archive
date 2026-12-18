@@ -1,0 +1,1 @@
+- NOT_QUEUED: interactive (#3340): the target issue is not an idle queued local issue (it is unqueued, active, closed, merged, parked or starting); reserve only idle queued local issues

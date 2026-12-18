@@ -1135,6 +1135,7 @@ pub fn spawn(
     who: (&str, u64, &str),
     o: &Opts,
 ) -> Result<bool> {
+    let _guard = crate::reservation::admit(ctx, cfg, r, who.0, who.1, o.dry_run)?;
     let mut intent = None;
     let res = start(ctx, cfg, r, out, who, o, &mut intent);
     if let (Err(e), Some(i)) = (&res, intent.take()) {
@@ -1263,7 +1264,7 @@ fn start(
         }
     }
     if let Some(pane) = orphan(&agents, &events, &p).filter(|_| live.len() == 1 && !supersede) {
-        return adopt(ctx, cfg, r, out, (fleet, issue, role), &pane, &json!({})).map(|()| true);
+        return lane::adopt_inner(ctx, cfg, r, out, (fleet, issue, role), &pane, &json!({})).map(|()| true);
     }
     if let Some((code, msg)) = dup.first().filter(|_| !supersede) {
         return refused(
@@ -1380,11 +1381,7 @@ fn start(
             _ => crate::design::Recipe::of("", body, &|_| None),
         };
         crate::design::tools(ctx, cfg, r, (fleet, issue, &p.agent), &recipe)?;
-        let spec = refspec(&p.branch);
-        let pushed = || crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &spec]).is_ok();
-        if crate::pr_adopt::on_origin(ctx, f, r, &p) && pushed() {
-            p.base = format!("origin/{}", p.branch);
-        }
+        repo::draft_base(ctx, r, f, (fleet, issue), &mut p, &local, o.dry_run)?;
         let make = || -> Result<()> {
             if !reopen {
                 add_worktree(r, &local, &p, &cfg.hygiene(fleet))?;
@@ -1826,27 +1823,12 @@ pub fn adopt(
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    (fleet, issue, role): (&str, u64, &str),
+    who: (&str, u64, &str),
     pane: &str,
     extra: &Value,
 ) -> Result<()> {
-    let p = plan(ctx, cfg, fleet, issue, role)?;
-    crate::session::get(r, pane)?
-        .filter(|s| s.running() && s.labels.contains_key("harness"))
-        .with_context(|| format!("no harness running in pane {pane}"))?;
-    let mut d = lane_data(&p, pane, &Value::Null);
-    d.put("adopted", json!(true));
-    extra.as_object().into_iter().flatten().for_each(|(k, v)| {
-        d.put(k, v.clone());
-    });
-    writeln!(
-        out,
-        "adopted {pane} as {} ({} @ {})",
-        p.agent,
-        p.branch,
-        d.at("worktree")
-    )?;
-    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "spawn", d))
+    let _guard = crate::reservation::admit(ctx, cfg, r, who.0, who.1, false)?;
+    lane::adopt_inner(ctx, cfg, r, out, who, pane, extra)
 }
 
 pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<bool> {

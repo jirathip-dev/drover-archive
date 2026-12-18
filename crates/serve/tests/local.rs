@@ -17,6 +17,8 @@ mod forge_run;
 mod head_check;
 #[path = "local/hook.rs"]
 mod hook;
+#[path = "local/interactive.rs"]
+mod interactive;
 #[path = "local/mirror.rs"]
 mod mirror;
 #[path = "local/mirror_ci.rs"]

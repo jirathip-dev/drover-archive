@@ -659,13 +659,20 @@ pub fn view(events: &[Event], st: &States, fleet: &str) -> Vec<Item> {
 
 /// `drover next`: (exit code, line) for the first unblocked queued issue with no lane.
 pub fn next(events: &[Event], fleet: &str) -> (i32, String) {
+    next_at(events, fleet, crate::now())
+}
+
+/// `next` evaluated at timestamp `now`.
+pub fn next_at(events: &[Event], fleet: &str, now: u64) -> (i32, String) {
+    let reservations = crate::reservation::holds(events, now);
     let st = fold(events);
     let free: Vec<Item> = view(events, &st, fleet)
         .into_iter()
         .filter(|i| state(&st, fleet, i.issue) == "queued" && crate::respawn::held(events, fleet, i.issue).is_none())
         .filter(|i| crate::overlap::held(events, &st, fleet, i.issue).is_none())
+        .filter(|i| !reservations.contains_key(&format!("{fleet}#{}", i.issue)))
         .collect();
-    if let Some(n) = startable(events, fleet).into_iter().next() {
+    if let Some(n) = startable_at(events, fleet, now).into_iter().next() {
         return (0, n);
     }
     match free.first() {
@@ -681,10 +688,17 @@ pub fn hashes(ns: &[u64]) -> String {
 
 /// Every unblocked queued issue with no lane and no quiet hold, in queue order: drive tries each, `next` is the first.
 pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
+    startable_at(events, fleet, crate::now())
+}
+
+/// `startable` evaluated at timestamp `now`.
+pub fn startable_at(events: &[Event], fleet: &str, now: u64) -> Vec<String> {
+    let reservations = crate::reservation::holds(events, now);
     crate::events::with_states(events, |st| {
         let sweep = crate::sweep::held(events, st, fleet);
         let held = |n: u64| {
-            crate::respawn::held(events, fleet, n).is_some()
+            reservations.contains_key(&format!("{fleet}#{n}"))
+                || crate::respawn::held(events, fleet, n).is_some()
                 || crate::overlap::held(events, st, fleet, n).is_some()
                 || (sweep.is_some() && crate::sweep::holds(events, st, fleet, n).is_some())
         };
@@ -725,6 +739,9 @@ pub(crate) fn waiting_listed(events: &[Event], cfg: &crate::config::Config) -> V
 }
 
 fn quiet(events: &[Event], st: &States, fleet: &str, (n, ctx): (u64, &crate::Ctx)) -> Option<(String, String)> {
+    if let Some(h) = crate::reservation::holds(events, ctx.now).remove(&format!("{fleet}#{n}")) {
+        return Some(("reserved".into(), h));
+    }
     if let Some(h) = crate::respawn::held(events, fleet, n) {
         return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
     }
@@ -895,7 +912,14 @@ pub fn notes(
         .iter()
         .any(|i| i.issue == n && i.fast)
         .then(|| "fast".to_string());
-    parked.into_iter().chain(held).chain(overlap).chain(fast).collect()
+    let draft = crate::reservation::holds(events, now).remove(&format!("{fleet}#{n}"));
+    parked
+        .into_iter()
+        .chain(held)
+        .chain(overlap)
+        .chain(fast)
+        .chain(draft)
+        .collect()
 }
 
 pub fn ls_json(events: &crate::events::Log, bundles: &[Event], fleet: &str) -> Value {

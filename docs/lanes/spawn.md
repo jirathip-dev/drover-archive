@@ -206,6 +206,46 @@ the normal done and UI gates. Success queues CI and records a done turn
 with phase `validate`. Review, fix rounds and landing still run as usual.
 Other roles and GitHub fleets keep their existing turn commands.
 
+## Interactive drafts on the local forge
+
+Run these commands on the host. The CLI assumes trusted local access and coordinates with #1627's
+scoped access boundary: lanes and orchestrators are refused (`OWNER_ONLY`), remote/MCP access uses
+`drover serve keys` (#1627) rather than `--by`, and `--by` labels a local session (disallowing
+internal actor names and `mcp-*`). Owner decisions (`approve`, `revise`, `revoke`) are host-owner
+only without `--by`.
+
+```sh
+drover interactive reserve lib#42 app#17 --by pairing-3 --minutes 240
+drover interactive status
+drover interactive renew lib#42 app#17 --by pairing-3
+```
+
+The reservation takes every idle queued local issue together or none (`NOT_QUEUED`, `RESERVED`,
+`INTERACTIVE_BUSY`). Reserved issues are skipped by `drover next`, automatic `drive` starts and
+manual `spawn`/`adopt` while keeping their queue order and blockers. Work privately until ready,
+push the draft on the issue's adopted branch or `issue-N`, and submit each commit separately
+before expiry with its exact full `--head` and `--evidence`.
+
+```sh
+drover interactive submit app#17 --by pairing-3 --head "$sha" --evidence "$results"
+```
+
+Review holds survive lease expiry. `drover interactive status` (or `list`) shows the evidence,
+exact draft commit, live branch head and whether they match. The owner chooses one decision:
+
+```sh
+drover interactive approve app#17 --head "$sha"
+drover interactive revise app#17 --minutes 240
+drover interactive revoke app#17
+```
+
+Approval lets the normal impl lane start once queue order and blockers allow it, retiring the
+approval once that lane registers. If the branch head changes or disappears after approval, the
+start is refused (`DRAFT_CHANGED`) and approval is invalidated (held in `invalidated` until the
+owner runs `revise` to re-submit or `revoke`). Release an unsubmitted lease with
+`drover interactive release lib#42 --by pairing-3`. Expiry, release and revocation restore normal
+scheduling. Approval never skips `drover turn validate`, CI or independent review.
+
 ## Cross-repository guidance and dependencies (#3341)
 
 Every `impl` and `rev` lane brief carries a default `## Cross-repository changes`
@@ -227,4 +267,3 @@ compatibility commands; a producer brief lists dependent fleets without exposing
 the consumer's private compatibility command. An invalid declaration warns only
 its own fleet's brief without failing spawn, and a PR modifying
 `.drover/dependencies.toml` is flagged to reviewers like other `.drover/` files.
-

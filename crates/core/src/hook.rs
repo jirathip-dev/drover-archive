@@ -1129,6 +1129,9 @@ fn release_verb(r: &[&str], p: &Policy) -> Option<String> {
 }
 
 fn owner_only_verb(r: &[&str]) -> Option<String> {
+    if r.first() == Some(&"interactive") {
+        return Some("REFUSED OWNER_ONLY: interactive handoff is outside lane work".into());
+    }
     if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
         return Some("REFUSED OWNER_ONLY: only the owner prunes wip branches (a run card), never a lane (#646)".into());
     }

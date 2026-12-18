@@ -94,6 +94,11 @@ impl Episode {
     fn fold_row(&mut self, e: &Event, agent: Option<&str>, limited: &str) {
         match e.kind.as_str() {
             "row-tried" => self.tried(e),
+            "verdict-seen" => {
+                self.tries.remove("issue/review/record");
+                self.last.remove("issue/review/record");
+                self.ran.remove("issue/review/record");
+            }
             "limit-continued" if e.val("sent") == &json!(true) && agent.is_some_and(|a| e.str("agent") == Some(a)) => {
                 self.ran.insert(limited.to_string(), 1);
                 self.last.insert(limited.to_string(), e.ts);

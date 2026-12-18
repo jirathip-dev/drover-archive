@@ -353,7 +353,7 @@ fn admitted(
         .map(|p| (p.fleet, p.issue))
         .collect();
     let counts = |p: &&Event| !full.iter().any(|f| f.0 == p.fleet && f.1 == p.issue);
-    let first = start || queue::startable(ev, fleet).contains(&n.to_string());
+    let first = start || queue::startable_at(ev, fleet, ctx.now).contains(&n.to_string());
     let by = || {
         Some(held_by(ctx, cfg, r))
             .filter(|b| !b.is_empty())
@@ -394,6 +394,7 @@ fn admitted(
     if let Some((code, why)) = skip(&all, host) {
         return crate::gate::refused(code, why + &by());
     }
+    let _reserved = crate::reservation::admit(ctx, cfg, r, fleet, n, false)?;
     let mut d = json!({"role": role, "check": cfg.fleet(fleet)?.flow().is_check(role), "first": start});
     if let Some(p) = placed {
         d.put("host", p.name.into());
@@ -1780,7 +1781,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     let stop = crate::starts::stops;
     let (mut res, mut go) = (Ok(()), !acts(&|a| a["step"] == "start" && stop(a["code"].as_str())));
     let taken = |n: &String| n.parse().is_ok_and(table::taken);
-    let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n) && !taken(n));
+    let queued =
+        (queue::startable_at(&events, fleet, ctx.now).into_iter()).filter(|n| one(n) && !tried(n) && !taken(n));
     let flying = crate::events::with_states(&events, |st| queue::flying(ctx, &events, st, fleet));
     let new_slot = |n: &String| n.parse().is_ok_and(|n| crate::schedule::takes_slot(&flying, n));
     let mut firsts = true;

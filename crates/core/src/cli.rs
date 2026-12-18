@@ -28,6 +28,8 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    #[command(about = "Reserve queued local issues or submit a draft for owner handoff")]
+    Interactive(crate::reservation::Args),
     #[command(about = "Local issue or PR JSON with private board links and optional patch")]
     ForgeLink {
         fleet: String,
@@ -1373,7 +1375,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 writeln!(out, "{fleet}: paused")?;
                 return Ok(1);
             }
-            let (code, line) = queue::next(&crate::view::open(&ctx.state)?.1, &fleet);
+            let (code, line) = queue::next_at(&crate::view::open(&ctx.state)?.1, &fleet, ctx.now);
             writeln!(out, "{line}")?;
             return Ok(code);
         }
@@ -1856,6 +1858,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
                 Cmd::Security(a) => return crate::security::cli(ctx, &cfg, r, out, a),
                 Cmd::Explore(a) => return crate::explore::cli(ctx, &cfg, r, out, a),
+                Cmd::Interactive(a) => crate::reservation::command(ctx, &cfg, r, out, &a)?,
                 Cmd::ForgeLink {
                     fleet,
                     kind,

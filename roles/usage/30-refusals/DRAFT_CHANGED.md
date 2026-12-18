@@ -1,0 +1,1 @@
+- DRAFT_CHANGED: interactive / spawn (#3340): the local forge branch head is missing or differs from the submitted/approved `--head` commit (invalidating any prior approval on start); push the draft, then have the owner `drover interactive revise` (to re-submit) or `revoke` it

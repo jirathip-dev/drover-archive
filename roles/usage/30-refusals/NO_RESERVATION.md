@@ -1,0 +1,1 @@
+- NO_RESERVATION: interactive (#3340): the issue has no active (unexpired) interactive reservation or pending review hold; reserve it first with `drover interactive reserve`

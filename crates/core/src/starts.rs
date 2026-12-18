@@ -309,7 +309,7 @@ fn firsts(
         .map(|(_, s)| s)
         .filter(|s| s.state == "impl" || s.state.starts_with("fix"))
         .count();
-    let queued = queue::startable(ev, g)
+    let queued = queue::startable_at(ev, g, ctx.now)
         .into_iter()
         .filter_map(|m| m.parse::<u64>().ok())
         .filter(|m| !leased(*m));

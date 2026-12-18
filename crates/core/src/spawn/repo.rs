@@ -10,6 +10,26 @@ pub(super) fn origin(r: &dyn Runner, f: &Fleet, local: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn draft_base(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    (fleet, issue): (&str, u64),
+    p: &mut Plan,
+    local: &str,
+    dry_run: bool,
+) -> Result<()> {
+    let spec = super::refspec(&p.branch);
+    let pushed = || crate::clone::fetch(ctx, r, Path::new(local), &["origin", &spec]).is_ok();
+    if crate::pr_adopt::on_origin(ctx, f, r, p) && pushed() {
+        p.base = format!("origin/{}", p.branch);
+    }
+    if p.family == "impl" {
+        crate::reservation::verify_base(ctx, r, (fleet, issue), Path::new(local), &p.base, dry_run)?;
+    }
+    Ok(())
+}
+
 pub(super) fn reopened(
     ctx: &Ctx,
     cfg: &Config,
@@ -27,6 +47,8 @@ pub(super) fn reopened(
             &["-C", &p.worktree.to_string_lossy(), "reset", "--hard", &p.base],
         )?;
         crate::hosts::remove(&p.worktree.join("verdict.md")).ok();
+    } else if p.family == "impl" {
+        crate::reservation::verify_base(ctx, on, (fleet, issue), &p.worktree, "HEAD", false)?;
     }
     Ok(())
 }

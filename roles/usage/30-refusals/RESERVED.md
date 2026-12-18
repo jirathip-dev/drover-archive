@@ -1,0 +1,1 @@
+- RESERVED: interactive / spawn / adopt (#3340): the issue is reserved or awaiting owner decision for an interactive draft (or held by another session's `--by`); release it with the holding `--by`, approve it on its exact head, or have the owner `drover interactive revoke` it
