@@ -24,3 +24,5 @@ over budget: drover-serve::suite self_update::a_serve_restart_that_keeps_failing
 over budget: drover-serve::suite gate_clock::a_hanging_check_at_high_load_is_killed_at_the_cap
 over budget: drover-serve::sim saved_seeds_replay_first_and_hold_every_law
 over budget: drover-serve::suite local::results::a_rerun_after_an_out_of_disk_part_runs_that_part_again_and_reuses_the_green_ones
+over budget: drover-serve::suite local::checks::held::infra::an_infra_run_between_two_real_reds_at_one_gate_never_makes_the_issue_stuck
+over budget: drover-serve::sim the_incident_seed_answers_the_ignored_refusal_without_a_supersede_storm

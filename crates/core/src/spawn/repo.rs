@@ -52,6 +52,15 @@ pub(crate) fn clear_locks(
 
 pub(crate) const INSTRUCTIONS: &str = ".agents/instructions.md";
 
+pub(super) const OWN_REPO: [&str; 6] = [
+    ".drover/rules.md",
+    INSTRUCTIONS,
+    ".drover/verify.md",
+    ".drover/design.md",
+    ".drover/arch.toml",
+    super::dependencies::PATH,
+];
+
 fn legacy(r: &dyn Runner, f: &Fleet) -> Vec<&'static str> {
     let (dir, prefix) = f
         .forge_dir()

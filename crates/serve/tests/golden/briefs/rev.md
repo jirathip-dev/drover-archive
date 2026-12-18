@@ -6,6 +6,9 @@ You are the drover rev lane api-rev-12-r1 on api#12 (acme/api). Hard nos: never 
 
 AC: it {works} \ `ok`
 
+## Cross-repository changes
+Keep reusable producer capabilities and contracts upstream and app-specific behavior in the consumer. Link related issues with fleet and issue number. Coordinate other repos through their own lanes. Compare the pinned release and exact candidate SHA on disposable synthetic fixtures in an isolated job or an opted-in compat-<producer> pipeline run. Keep private results private. Commit no candidate overrides. Verify publication in every registry before updating exact pins and lockfiles together. Each repo keeps its own CI, review and landing gates; downstream compatibility checks never block upstream merges.
+
 ## Shared rules (rules/shared.md)
 
 - Subtract before you add: delete dead code, duplicate paths and needless options before writing new ones.

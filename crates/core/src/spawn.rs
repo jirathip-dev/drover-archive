@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod dependencies;
 mod lane;
 pub(crate) mod repo;
 pub(crate) use lane::progressed;
@@ -787,14 +788,6 @@ pub const OWN_FILES: &[&str] = &[
     ".verify.md",
 ];
 
-const OWN_REPO: [&str; 5] = [
-    ".drover/rules.md",
-    repo::INSTRUCTIONS,
-    ".drover/verify.md",
-    ".drover/design.md",
-    ".drover/arch.toml",
-];
-
 /// `OWN_FILES` and the harness files spawn copies in (`providers::LOCAL_FILES`).
 pub fn own_files() -> impl Iterator<Item = &'static str> {
     OWN_FILES.iter().chain(&providers::LOCAL_FILES).copied()
@@ -1084,7 +1077,7 @@ fn changed_note(r: &dyn Runner, wt: &str, int: &str) -> Option<String> {
         "git",
         &[
             &["-C", wt, "diff", &format!("origin/{int}...HEAD"), "--"][..],
-            &OWN_REPO,
+            &repo::OWN_REPO,
         ]
         .concat(),
     );
@@ -1461,6 +1454,7 @@ fn start(
             .filter(|e| e.is("decision", fleet, issue))
             .map(plain)
             .chain(int_note)
+            .chain(dependencies::guide(cfg, r, fleet, p.family))
             .chain(crate::design::approved(&events, (fleet, issue), (&p.role, p.family)))
             .chain((p.family == "rev").then(|| crate::guard::brief(&events, (fleet, issue))).flatten())
             .chain(note.clone())

@@ -205,3 +205,26 @@ Validation checks the registered worktree against the pushed head and runs
 the normal done and UI gates. Success queues CI and records a done turn
 with phase `validate`. Review, fix rounds and landing still run as usual.
 Other roles and GitHub fleets keep their existing turn commands.
+
+## Cross-repository guidance and dependencies (#3341)
+
+Every `impl` and `rev` lane brief carries a default `## Cross-repository changes`
+section: keep reusable producer capabilities upstream and app-specific behavior in
+the consumer, link related issues with fleet and issue number, coordinate other
+repos through their own lanes, compare the pinned release and exact candidate SHA
+on disposable synthetic fixtures in an isolated job or an opted-in
+`compat-<producer>` pipeline run (#3331), keep private results private, commit no
+candidate overrides, verify publication before updating exact pins and lockfiles
+together, and keep each repo's own CI, review and landing gates independent.
+
+A repo may declare an optional `.drover/dependencies.toml` on its integration
+branch (`[dependencies.<name>]` with `fleet`, `compatibility` and optional
+`ecosystem`). `drover spawn` reads declarations only from each configured fleet's
+integration ref (`refs/heads/<integration>` on a local forge, or
+`refs/remotes/origin/<integration>` in its local clone) and never executes the
+declared compatibility command. A consumer brief lists its declared producers and
+compatibility commands; a producer brief lists dependent fleets without exposing
+the consumer's private compatibility command. An invalid declaration warns only
+its own fleet's brief without failing spawn, and a PR modifying
+`.drover/dependencies.toml` is flagged to reviewers like other `.drover/` files.
+
