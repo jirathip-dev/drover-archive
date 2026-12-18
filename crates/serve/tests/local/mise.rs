@@ -79,7 +79,7 @@ fn a_part_killed_by_a_signal_is_an_infra_try_held_after_three_and_never_red() {
         let w = world(&format!("checks-signal{n}"), "");
         let fake = Fake::default();
         let r = Host::new(&fake);
-        let head = opened(&w, &r, (&format!("echo '{line}'"), 1));
+        let head = opened(&w, &r, (&format!("echo '{}'", line.replace('\'', r"'\''")), 1));
         assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
         for want in [
             "queued again, an infra try",

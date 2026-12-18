@@ -678,7 +678,9 @@ fn housekeeping_clean_removes_every_merged_lane_but_live_and_dirty_ones_and_aler
 #[test]
 fn setup_and_timer_write_the_update_and_housekeeping_jobs() {
     let c = ctx(&tmpdir("upd-jobs"), FLEET);
-    let r = Fake::default().reply("which", "/opt/bin/x\n");
+    let r = Fake::default()
+        .reply("which", "/opt/bin/x\n")
+        .reply("systemctl --user show", "ActiveState=inactive\n");
     let (code, out) = run(&c, &r, &["timer", "install", "--no-load"]);
     assert_eq!(code, 0, "{out}");
     assert!(
@@ -733,8 +735,17 @@ fn a_job_launchd_refuses_is_rebootstrapped_after_the_swap() {
     };
     let [clean_probe, clean_down, clean_up] = ctl("dev.drover.housekeep", "timer");
     let [serve_probe, serve_down, serve_up] = ctl("dev.drover.serve", "service");
+    let failed = "ActiveState=failed\nMainPID=0\nResult=exit-code\n";
+    let (spawn_failed, codesigning) = if mac {
+        (
+            "job state = spawn failed\n",
+            "last exit reason = OS_REASON_CODESIGNING\n",
+        )
+    } else {
+        (failed, failed)
+    };
     let r = Fake::default()
-        .reply(&clean_probe, "job state = spawn failed\n")
+        .reply(&clean_probe, spawn_failed)
         .reply(&clean_down, "")
         .reply(&clean_up, "")
         .reply(&serve_down, "")
@@ -743,7 +754,7 @@ fn a_job_launchd_refuses_is_rebootstrapped_after_the_swap() {
         replies: [r.replies, release(base(&c, &live), "main", SHA, &live).replies].concat(),
         ..Fake::default()
     }
-    .once(&serve_probe, 0, "last exit reason = OS_REASON_CODESIGNING\n")
+    .once(&serve_probe, 0, codesigning)
     .once_err(&serve_probe, 113, "Could not find service");
     let (code, out) = run(&c, &Disk(&r), &["self-update"]);
     assert_eq!(code, 0, "{out}");

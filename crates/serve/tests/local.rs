@@ -57,6 +57,21 @@ fn real(prog: &str, env: &[(String, String)], args: &[String], input: &str) -> a
     common::piped(&mut c, input)
 }
 
+fn parses_under_dash(script: &Path) {
+    let posix = ["/bin/dash", "/bin/sh"]
+        .into_iter()
+        .find(|s| Path::new(s).exists())
+        .unwrap();
+    let parsed = real(posix, &[], &["-n".into(), script.to_string_lossy().into()], "").unwrap();
+    assert_eq!(
+        parsed.code,
+        0,
+        "{} parses under {posix}, Linux's /bin/sh: {}",
+        script.display(),
+        parsed.stderr
+    );
+}
+
 fn gh_calls(r: &Fake) -> Vec<String> {
     let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
     r.calls.borrow().iter().filter(gh).cloned().collect()

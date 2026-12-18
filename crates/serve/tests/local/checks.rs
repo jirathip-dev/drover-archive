@@ -216,6 +216,7 @@ fn push(w: &World, (say, code): (&str, i32)) -> String {
     let mut p = std::fs::metadata(w.work.join("check.sh")).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
     std::fs::set_permissions(w.work.join("check.sh"), p).unwrap();
+    super::parses_under_dash(&w.work.join("check.sh"));
     g(&w.work, &["add", "."]);
     g(&w.work, &["commit", "-qm", &format!("check: {say}")]);
     g(&w.work, &["push", "-q", "origin", "issue-2300"]);
