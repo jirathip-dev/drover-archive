@@ -176,9 +176,18 @@ fn said_tail(
         .and_then(|t| t.str("on"));
     let held = today.starts_with(crate::waiting::HELD_UNTIL);
     let handoff = due == Some(table::Action::HandOff) && today.starts_with(crate::design::HANDOFF);
+    let failed = s
+        .filter(|_| due == Some(table::Action::HandOff))
+        .and_then(|s| crate::design::failed(events, s));
     let on = target.map(String::from).or(held.then(|| today.to_string()));
     if let Some(on) = on.filter(|_| due == Some(table::Action::AwaitTarget)) {
         w.what = format!("{}: {on}", w.what);
+    } else if let Some(why) = failed {
+        w.what = format!(
+            "{}: {} failed, retried each pass: {why}",
+            w.what,
+            crate::design::HANDOFF
+        );
     } else if handoff {
         w.what = format!("{}: {today}", w.what);
     } else if let Some(at) = (today.find(crate::heavy::HEAVY_SLOT))

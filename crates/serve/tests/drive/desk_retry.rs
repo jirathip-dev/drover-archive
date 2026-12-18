@@ -215,3 +215,25 @@ fn a_ready_row_card_answered_with_an_unknown_choice_logs_why_and_stays_decided()
         "{tried:?}"
     );
 }
+
+#[test]
+fn an_answer_the_row_card_cannot_apply_is_charged_with_its_reason_and_the_next_card_quotes_it() {
+    let ask = json!({"id": "q1", "kind": "owner", "row": READY, "options": ["retry", "park"],
+        "question": format!("{READY}: NOT_APPLIED earlier")});
+    let (mut c, head) = passed("ready-decided-quoted", ask, "maybe later");
+    let r = green(&head);
+    for _ in 0..6 {
+        drive(&c, &r);
+        c.now += 1800;
+    }
+    let all = read(&c.state).unwrap();
+    let tried: Vec<&Event> = all.iter().filter(|e| e.kind == "row-tried").collect();
+    assert!(!tried.is_empty());
+    for e in &tried {
+        assert_eq!(e.str("code"), Some("NOT_APPLIED"), "{tried:?}");
+        assert!(e.str("why").unwrap().contains("\"maybe later\""), "{tried:?}");
+    }
+    let card = all.iter().rfind(|e| e.kind == "needs-decision").unwrap();
+    assert_ne!(card.str("id"), Some("q1"), "{card:?}");
+    assert!(card.str("question").unwrap().contains("\"maybe later\""), "{card:?}");
+}

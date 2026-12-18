@@ -473,7 +473,7 @@ pub fn pending<'a>(ev: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let sp = s
         .lane
         .as_deref()
-        .filter(|_| s.state == "design")
+        .filter(|_| matches!(s.state.as_str(), "design" | "design-review"))
         .and_then(|l| last_spawn(ev, l))?;
     let (f, n) = (s.fleet.as_str(), s.issue);
     let t = ev
@@ -485,6 +485,7 @@ pub fn pending<'a>(ev: &'a [Event], s: &IssueState) -> Option<&'a Event> {
 }
 
 pub(crate) const HANDOFF: &str = "design hand-off";
+pub(crate) const HANDOFF_FAILED: &str = "HANDOFF_FAILED";
 
 /// A `drover waiting` row of `s` from its who, what, since and next command.
 pub type Row<'a> = dyn Fn(&'static str, &str, u64, Option<String>) -> crate::waiting::Waiting + 'a;
@@ -503,6 +504,13 @@ pub fn stage(all: &[Event], s: &IssueState, w: &Row) -> Option<crate::waiting::W
         Some(dirt) => w("none", &format!("{HANDOFF} held: dirty {dirt}"), s.last_ts, None),
         None => w("drive", &format!("{HANDOFF} of {sha:.7}"), s.last_ts, None),
     })
+}
+
+pub(crate) fn failed<'a>(all: &'a [Event], s: &IssueState) -> Option<&'a str> {
+    let t = pending(all, s)?;
+    let held =
+        |e: &&Event| e.is("row-held", &s.fleet, s.issue) && e.seq > t.seq && e.str("code") == Some(HANDOFF_FAILED);
+    all.iter().rfind(held)?.str("why")
 }
 
 fn log_held(

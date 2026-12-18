@@ -1,0 +1,5 @@
+code = "HANDOFF_FAILED"
+release = "at"
+limit = "escalate_minutes"
+then = "owner"
+say = "the design hand-off failed, retried each pass; `handoff-failed` alerts the owner at escalate_minutes: {why}"

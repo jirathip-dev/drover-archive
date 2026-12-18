@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::design::HANDOFF;
+use crate::design::{HANDOFF, HANDOFF_FAILED};
 use crate::events::{emit, working, Event, IssueState};
 use crate::runner::Runner;
 use crate::session::Session;
@@ -27,6 +27,12 @@ pub(super) fn handoffs<'a>(
                 "{} #{} design-review: hand-off failed, held: {why}",
                 s.fleet, s.issue
             )?;
+            super::table::did(
+                s,
+                crate::flow::table::Action::HandOff.name(),
+                Some(HANDOFF_FAILED),
+                Some(&why),
+            );
             handoff_failed(ctx, cfg, out, s, &why)?;
             unread.insert(s.issue, why);
         }

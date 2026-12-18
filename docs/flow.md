@@ -133,7 +133,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 |---|---|---|---|---|---|---|---|---|
 | `ask-open` | open | wait | owner | `ask_waiting_minutes` | remind | owner | design-review | waiting on the owner's answer |
 | `decided` | answered | apply-decision | drive | `act_minutes` |  |  | queued, design, needs-human | apply the answer |
-| `no-ask` | none | hand-off | drive | `act_minutes` |  |  |  | no review ask: raise it |
+| `no-ask` | none | hand-off | drive | `escalate_minutes` |  |  |  | no review ask: hand off for review, retried each pass |
 
 ### `design` (file `design`) · reads lane, host, ask, turn
 

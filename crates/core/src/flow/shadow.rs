@@ -154,10 +154,12 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value], r: &dyn crate:
             .unwrap_or_default();
         let cause = if why.is_empty() { "today's drive" } else { why };
         let starting = matches!(step.now, Now::Held(_)) || step.now.due().is_some_and(Action::starts) || step.backoff();
+        let acted = acts.iter().any(|a| a["issue"] == s.issue);
         let spent = match code.map(super::table::class) {
             _ if starting => None,
-            Some(c @ ("failed" | "final")) => Some((c, code.unwrap_or_default(), cause)),
-            _ if step.expired && ep.level == Level::Auto => Some(("failed", "TIMEOUT", "deadline passed")),
+            Some(c @ ("failed" | "final")) => Some((c, code.unwrap_or_default(), cause.to_string())),
+            _ if acted || step.now != Now::Wait => None,
+            _ if step.expired && ep.level == Level::Auto => Some(("failed", "TIMEOUT", waited(t, &step))),
             _ => None,
         };
         if let Some((outcome, code, why)) = spent {
@@ -181,6 +183,15 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value], r: &dyn crate:
         }
     }
     Ok(())
+}
+
+fn waited(t: &super::table::Table, step: &Step) -> String {
+    let rows = t.flows.iter().flat_map(|f| &f.files).flat_map(|f| &f.rows);
+    let clock = rows
+        .into_iter()
+        .find(|r| r.id == step.row)
+        .map_or("its deadline", |r| r.timeout.name());
+    format!("{clock} passed: {}", step.say)
 }
 
 fn ran(pass: &Pass, (s, ep): (&IssueState, &mut Episode), now: &mut Step, acts: &[Value]) -> Result<()> {

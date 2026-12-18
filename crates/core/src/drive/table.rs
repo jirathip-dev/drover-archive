@@ -52,11 +52,9 @@ struct Fx<'a> {
     action: &'static str,
 }
 
-impl Fx<'_> {
-    fn did(s: &IssueState, step: &str, code: Option<&'static str>, why: Option<&str>) {
-        let a = json!({"issue": s.issue, "step": step, "outcome": if code.is_some() { "waiting" } else { "ok" }, "code": code, "why": why});
-        super::ACTS.with_borrow_mut(|m| m.entry(s.fleet.clone()).or_default().push(a));
-    }
+pub(super) fn did(s: &IssueState, step: &str, code: Option<&'static str>, why: Option<&str>) {
+    let a = json!({"issue": s.issue, "step": step, "outcome": if code.is_some() { "waiting" } else { "ok" }, "code": code, "why": why});
+    super::ACTS.with_borrow_mut(|m| m.entry(s.fleet.clone()).or_default().push(a));
 }
 
 impl Effects for Fx<'_> {
@@ -110,7 +108,7 @@ impl Effects for Fx<'_> {
             s.issue,
             code.unwrap_or("sent")
         )?;
-        Self::did(s, self.action, code, None);
+        did(s, self.action, code, None);
         Ok(code)
     }
 
@@ -182,9 +180,9 @@ impl Effects for Fx<'_> {
     }
 
     fn apply(&mut self, it: &Item) -> Result<Option<&'static str>> {
-        let code = apply(self.pass, self.cfg, (self.r, self.out), self.events, it)?;
-        let why = code.map(|_| "the answer is no action of its row card: answer it again with one of its options");
-        Self::did(&it.s, self.action, code, why);
+        let why = apply(self.pass, self.cfg, (self.r, self.out), self.events, it)?;
+        let code = why.as_ref().map(|_| "NOT_APPLIED");
+        did(&it.s, self.action, code, why.as_deref());
         Ok(code)
     }
 }

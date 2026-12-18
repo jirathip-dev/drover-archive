@@ -327,6 +327,60 @@ fn a_design_handoff_that_keeps_timing_out_raises_one_alert_past_escalate_minutes
     );
 }
 
+struct Declined<'a>(&'a dyn Runner);
+impl Runner for Declined<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        if prog == "git" && args.iter().any(|a| a == "HEAD:refs/heads/issue-12") {
+            return Ok(Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: "pre-receive hook declined".into(),
+            });
+        }
+        self.0.run(prog, args)
+    }
+    fn sleep(&self, _: u64) {}
+}
+
+#[test]
+fn a_design_review_handoff_failing_for_forty_minutes_charges_no_timeout_names_its_error_and_alerts_at_escalate_minutes()
+{
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("design-review-handoff-held");
+    let (mut c, w, sh, r) = designing(&d);
+    let lane = kinds(&c, "spawn")[0].str("agent").unwrap().to_string();
+    push(&w, &[("docs/design/meter/1440.png", "png")]);
+    turn_done(&c, &r, "design");
+    sh.set(&lane, |t| t["reported"] = json!({"state": "done", "note": "end_turn"}));
+    drive(&c, &r);
+    assert_eq!(state(&c, 12), "design-review");
+    let e = Event::new(c.now, "sendmeter", Some(12), "ask-withdrawn", json!({"id": "q1"}));
+    drover::events::append(&c.state, &e).unwrap();
+    push(&w, &[("docs/design/meter/390.png", "png")]);
+    turn_done(&c, &r, "design");
+    let done = kinds(&c, "turn-end").pop().unwrap().ts;
+    for _ in 0..8 {
+        c.now += 300;
+        run(&c, &Declined(&r), &["drive"]);
+    }
+    let (_, waits) = run(&c, &Declined(&r), &["waiting", "sendmeter"]);
+    let tried = kinds(&c, "row-tried");
+    assert!(tried.iter().all(|e| e.str("code") != Some("TIMEOUT")), "{tried:?}");
+    assert_eq!(state(&c, 12), "design-review", "{waits}");
+    let cards = kinds(&c, "needs-decision");
+    assert!(cards.iter().all(|e| e.str("row").is_none()), "{cards:?}");
+    assert!(kinds(&c, "needs-human").is_empty(), "{waits}");
+    let held = kinds(&c, "row-held");
+    assert!(waits.contains("pre-receive hook declined"), "{waits} {held:?}");
+    let alerts = kinds(&c, "handoff-failed");
+    assert_eq!(alerts.len(), 1, "{waits}");
+    assert!(alerts[0].ts >= done + 1800, "{alerts:?}");
+    assert!(
+        alerts[0].str("error").unwrap().contains("pre-receive hook declined"),
+        "{alerts:?}"
+    );
+}
+
 fn ask_file_names(e: &Event) -> Vec<String> {
     (e.val("files").as_array().unwrap().iter())
         .filter_map(|f| Some(f.get("name")?.as_str()?.to_string()))

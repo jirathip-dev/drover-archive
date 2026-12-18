@@ -57,6 +57,9 @@ pub trait Effects {
     fn apply(&mut self, it: &Item) -> Result<Option<&'static str>>;
 }
 
+/// The actions a row makes due that today's drive runs, never `effect`: each logs its own outcome (`hand-off` its act, `deliver` and `remind` the answer's events, `clean` a `clean`).
+pub const TODAY: [Action; 4] = [Action::HandOff, Action::Deliver, Action::Remind, Action::Clean];
+
 fn rank(a: Option<Action>) -> u8 {
     match a {
         Some(Action::Record | Action::RecordMerge | Action::Merge | Action::Reconcile) => 0,
@@ -203,28 +206,34 @@ fn run(fx: &mut dyn Effects, s: &IssueState, step: &str, args: &[String]) -> Res
     fx.run(s, step, &args)
 }
 
-/// Applies the owner's or the thread's answer to issue `s`'s row card ([retry], [park], [one more round]), then marks its answers applied so the row moves on; an answer to any other ask applied itself when it was given.
+/// Applies the owner's or the thread's answer to issue `s`'s row card ([retry], [park], [one more round]), then marks its answers applied so the row moves on; an answer to any other ask applied itself when it was given. Why it did not apply, if it did not.
 pub fn apply(
     pass: &Pass,
     cfg: &crate::config::Config,
     (r, out): (&dyn crate::runner::Runner, &mut dyn std::io::Write),
     events: &[Event],
     it: &Item,
-) -> Result<Option<&'static str>> {
+) -> Result<Option<String>> {
     let s = &it.s;
     let d = last(events, s, "decision");
     let ask = d.and_then(|d| crate::events::ask_event(events, "needs-decision", &s.fleet, d.str("id")?));
-    if let Some((d, row)) = d.zip(ask.and_then(|a| a.str("row"))) {
+    let card = d.zip(ask.and_then(|a| a.str("row")));
+    if let Some((d, row)) = card {
         let (choice, by) = (d.str("choice").unwrap_or_default(), d.str("by").unwrap_or("owner"));
         if !super::escalate::settle(pass, cfg, r, out, s, (row, choice, by))? {
-            return Ok(Some("NOT_APPLIED"));
+            return Ok(Some(format!(
+                "the answer {choice:?} is no action of its row card {row}: answer it again with one of its options"
+            )));
         }
     }
     let ctx = pass.ctx();
-    for u in crate::undelivered(events, &s.fleet)
-        .into_iter()
+    let answers: Vec<&Event> = (crate::undelivered(events, &s.fleet).into_iter())
         .filter(|u| u.issue == Some(s.issue))
-    {
+        .collect();
+    if answers.is_empty() && card.is_none() {
+        return Ok(Some(format!("#{} has no undelivered answer to apply", s.issue)));
+    }
+    for u in answers {
         let e = Event::new(
             ctx.now,
             &s.fleet,
@@ -246,4 +255,120 @@ pub(crate) fn raise(
     code: Option<&str>,
 ) -> Result<super::episode::Level> {
     super::escalate::escalate(pass, cfg, r, (s, ep), step, code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow::{Deadline, Exit, Now};
+    use serde_json::json;
+
+    #[derive(Default)]
+    struct Seen(Vec<&'static str>);
+
+    impl Effects for Seen {
+        fn run(&mut self, _: &IssueState, _: &str, _: &[&str]) -> Result<Option<&'static str>> {
+            self.0.push("run");
+            Ok(None)
+        }
+        fn tell(&mut self, _: &IssueState, _: &str, _: &str) -> Result<Option<&'static str>> {
+            self.0.push("tell");
+            Ok(None)
+        }
+        fn nudge(&mut self, _: &IssueState, _: &str, _: &str) -> Result<Option<&'static str>> {
+            self.0.push("nudge");
+            Ok(None)
+        }
+        fn ci_fail(&mut self, _: &IssueState) -> Result<Option<&'static str>> {
+            self.0.push("ci_fail");
+            Ok(None)
+        }
+        fn unstick(&mut self, _: &IssueState) -> Result<Option<&'static str>> {
+            self.0.push("unstick");
+            Ok(None)
+        }
+        fn outside(&mut self, _: &IssueState) -> Result<Option<&'static str>> {
+            self.0.push("outside");
+            Ok(None)
+        }
+        fn await_target(&mut self, _: &IssueState) -> Result<Option<&'static str>> {
+            self.0.push("await_target");
+            Ok(None)
+        }
+        fn start(&mut self, _: &IssueState) -> Result<Option<&'static str>> {
+            self.0.push("start");
+            Ok(None)
+        }
+        fn apply(&mut self, _: &Item) -> Result<Option<&'static str>> {
+            self.0.push("apply");
+            Ok(None)
+        }
+    }
+
+    fn item(a: Action) -> Item {
+        let mut s = IssueState {
+            fleet: "f".into(),
+            issue: 1,
+            state: "review(1)".into(),
+            lane: Some("f-rev-1".into()),
+            check: Some("rev".into()),
+            ..IssueState::default()
+        };
+        s.lanes.insert("rev".into(), "f-rev-1".into());
+        let step = Step {
+            row: "issue/review/x".into(),
+            owner: crate::flow::table::Owner::Drive,
+            now: Now::Due(a),
+            tries: 1,
+            deadline: Deadline::Holder,
+            exit: Exit::Retry(a),
+            expired: false,
+            level: crate::flow::episode::Level::Auto,
+            say: String::new(),
+            backoff: false,
+        };
+        Item {
+            s,
+            step,
+            ep: Episode::default(),
+        }
+    }
+
+    #[test]
+    fn every_action_an_issue_row_makes_due_has_an_effect_or_is_todays() {
+        let events = [
+            Event::new(
+                1,
+                "f",
+                Some(1),
+                "spawn",
+                json!({"agent": "f-rev-1", "role": "rev", "worktree": "/w", "sha": "a"}),
+            ),
+            Event::new(
+                2,
+                "f",
+                Some(1),
+                "verdict-seen",
+                json!({"lane": "f:1:rev", "first": "PASS", "head": "a"}),
+            ),
+        ];
+        let t = crate::flow::table().unwrap();
+        let rows = t.flow("issue").unwrap().files.iter().flat_map(|f| &f.rows);
+        let due = rows.flat_map(|r| std::iter::once((r, r.act)).chain(r.then.iter().map(move |a| (r, *a))));
+        let mut silent = vec![];
+        for (r, a) in due.filter(|(_, a)| !matches!(a, Action::Wait | Action::RaiseCard)) {
+            let it = item(a);
+            let mut fx = Seen::default();
+            let spawned = spawn("f", &it, a).is_some();
+            let code = if spawned {
+                None
+            } else {
+                effect("f", &events, &it, a, &mut fx).unwrap()
+            };
+            if !spawned && fx.0.is_empty() && code.is_none() && !TODAY.contains(&a) {
+                silent.push(format!("{}: {}", r.id, a.name()));
+            }
+        }
+        assert_eq!(silent, Vec::<String>::new(), "no effect and not on TODAY");
+    }
 }

@@ -2,8 +2,12 @@
 
 Each pass decides every open issue from its row in the flow table (`docs/flow.md`). Where today's pass would take
 the same step, that code runs it; where they differ, the row's action runs (`flow::act`), in order: records and merges,
-then prompts, then the rest, then starts. The pass logs `row-entered`, `row-tried` (a failed try, or the row's deadline
-passed, its `why` the failing command's message), `row-held` and `row-escalated`. A failed try of a row's action is
+then prompts, then the rest, then starts. The pass logs `row-entered`, `row-tried` (a failed try, its `why` the failing command's
+message; #3323: `TIMEOUT` only when a waiting step, its own wait or its action already run, outlives its row's clock
+in a pass with no act for the issue, its `why` that clock and the row's line), `row-held` and `row-escalated`. A due
+action past its deadline that nothing attempted is not charged: it stays due. Today's drive runs `hand-off`,
+`deliver`, `remind` and `clean` (`flow::act::TODAY`); a failed design hand-off is its act `HANDOFF_FAILED`, held
+with its error and escalated only by `handoff-failed` at `escalate_minutes`. A failed try of a row's action is
 tried again only after `fast_secs`, doubling to `stall_minutes` (#3059). After three tries the issue's orchestrator
 thread gets one ask with [retry] and [park]; #3045: it stays the desk's at any round (unanswered after
 `escalate_minutes` the desk is reminded once), and the owner gets the card only when no desk can be reached. Once

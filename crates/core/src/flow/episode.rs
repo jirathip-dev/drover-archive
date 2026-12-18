@@ -134,6 +134,7 @@ impl Episode {
             Some("final") => *n = 3,
             Some("done") => {
                 let t = e.val("try").as_u64().and_then(|t| u8::try_from(t).ok());
+                *n = (*n).max(t.unwrap_or(1).saturating_sub(1));
                 self.ran.extend(t.map(|t| (row.clone(), t)));
             }
             _ => {}
