@@ -1,4 +1,4 @@
-use super::{append, exec, flaky_rerun, low_disk, skip, what, End, EVENT_LINES};
+use super::{append, base_slow, exec, flaky_rerun, low_disk, skip, what, End, EVENT_LINES};
 use crate::config::{Config, Fleet};
 use crate::pipelines::checkout::Checkout;
 use crate::pipelines::place::{self, Infra, Outcome, Ran, Where};
@@ -92,7 +92,10 @@ pub(super) fn step(
             (Where::Mini | Where::Fallback { .. }, Some(sign)) => Ok(Outcome::Infra(Infra::Slot(sign))),
             _ => match Checkout::host_refused(Path::new(&s.log_path)).or_else(|| low_disk(cfg, r)) {
                 Some(l) => Ok(Outcome::Infra(Infra::Checkout(l))),
-                None => flaky_rerun(ctx, cfg, r, out, f, (run, s, ran), &part)?,
+                None => match flaky_rerun(ctx, cfg, r, out, f, (run, s, ran), &part)? {
+                    Ok(Outcome::Red(ran)) => base_slow(ctx, cfg, out, (run, s), ran)?,
+                    o => o,
+                },
             },
         },
         o => o,

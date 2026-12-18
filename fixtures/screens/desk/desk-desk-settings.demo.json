@@ -637,6 +637,15 @@
               "value": ""
             },
             {
+              "doc": "a check part red only for tests over the per-test budget is green when each of them took at most this many percent more than at the merge base (`base-slow`, logged once per base); a test slower than that still reds it",
+              "keyboard": "number",
+              "label": "base_slow_noise_pct",
+              "name": "limits.base_slow_noise_pct",
+              "placeholder": "default 50",
+              "type": "text",
+              "value": ""
+            },
+            {
               "doc": "respawns a drive pass starts, each through admission (a fleet may set its own)",
               "keyboard": "number",
               "label": "respawn_per_pass",

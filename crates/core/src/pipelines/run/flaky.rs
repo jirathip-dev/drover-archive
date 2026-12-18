@@ -90,3 +90,45 @@ pub(super) fn flaky_prefix(
         String::new()
     }
 }
+
+pub(super) fn base_slow(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    (run, s): (&Run, &StepRun),
+    ran: Ran,
+) -> Result<Result<Outcome, String>> {
+    use crate::pipelines::slow::{self, Base};
+    let log = std::fs::read_to_string(&s.log_path).unwrap_or_default();
+    if !trust::gated(run) || run.base.is_empty() || !slow::over_only(&log) {
+        return Ok(Ok(Outcome::Red(ran)));
+    }
+    let Base::Ran(base) = slow::base(ctx, run, &s.name)? else {
+        return Ok(Ok(Outcome::Red(ran)));
+    };
+    let noise = cfg.limits.base_slow_noise_pct;
+    let judged = slow::judge(&log, base.as_deref().unwrap_or_default(), noise).unwrap_or_default();
+    let at = format!("{} at {:.7}", slow::JUDGED, run.base);
+    let line = match (&judged.base[..], &judged.slowed[..]) {
+        ([], _) if base.is_none() => format!("{at}: no times for {} there", s.name),
+        (b, []) => format!("{at}: {} within {noise}% of their times there", b.join(", ")),
+        (b, p) => format!(
+            "{at}: slowed by this change past {noise}% of their times there: {}{}",
+            p.join(", "),
+            if b.is_empty() {
+                String::new()
+            } else {
+                format!("; base-slow: {}", b.join(", "))
+            }
+        ),
+    };
+    append(Path::new(&s.log_path), &line)?;
+    crate::pipelines::alerts::base_slow(ctx, cfg, run, &s.name, &judged.base)?;
+    if judged.base.is_empty() || !judged.slowed.is_empty() {
+        return Ok(Ok(Outcome::Red(ran)));
+    }
+    writeln!(out, "{}: {line}", crate::pipelines::label(run))?;
+    Ok(Ok(Outcome::Green(
+        ran.passed(format!("base-slow: {}", judged.base.join(", "))),
+    )))
+}

@@ -59,6 +59,21 @@ pub fn held(ctx: &Ctx, cfg: &Config, run: &Run) -> Result<()> {
     )
 }
 
+/// Part `part` of `run` was over budget only for `tests` also slow at its merge base: `base-slow`, once per base and part.
+pub fn base_slow(ctx: &Ctx, cfg: &Config, run: &Run, part: &str, tests: &[String]) -> Result<()> {
+    let told = |e: &Event| e.str("sha") == Some(run.base.as_str()) && e.str("part") == Some(part);
+    if tests.is_empty() || since(&ctx.state, &["base-slow"], 0)?.iter().any(told) {
+        return Ok(());
+    }
+    let reason = format!(
+        "{part} over the per-test budget at {:.7} too: {}",
+        run.base,
+        tests.join(", ")
+    );
+    let d = json!({"sha": run.base, "part": part, "tests": tests, "reason": reason});
+    emit(&ctx.state, cfg, Event::new(ctx.now, &run.fleet, None, "base-slow", d))
+}
+
 /// A part ran on `place` again: `checks-up` ends its `checks-down` episode.
 pub fn up(ctx: &Ctx, cfg: &Config, place: &str) -> Result<()> {
     if !down_now(&since(&ctx.state, &["checks-up", "checks-down"], 0)?, place, None) {

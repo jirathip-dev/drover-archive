@@ -4,6 +4,8 @@ mod briefs;
 mod checks;
 #[path = "local/checks_flaky.rs"]
 mod checks_flaky;
+#[path = "local/checks_slow.rs"]
+mod checks_slow;
 use crate::common;
 #[path = "local/fast.rs"]
 mod fast;

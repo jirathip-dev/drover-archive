@@ -259,6 +259,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "the integration head red this long (since its first red head with no green head after it) is one `base-red-long` alert and owner card in the fleet's desk thread, naming the red parts, the PRs waiting as base red and a mutual base-red deadlock; 0: off",
     ),
     (
+        "base_slow_noise_pct",
+        "a check part red only for tests over the per-test budget is green when each of them took at most this many percent more than at the merge base (`base-slow`, logged once per base); a test slower than that still reds it",
+    ),
+    (
         "respawn_per_pass",
         "respawns a drive pass starts, each through admission (a fleet may set its own)",
     ),

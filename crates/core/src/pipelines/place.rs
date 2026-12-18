@@ -253,6 +253,9 @@ impl Ran {
     pub fn at(&self) -> &Where {
         &self.at
     }
+    pub(crate) fn passed(self, why: String) -> Ran {
+        Ran { code: 0, why, ..self }
+    }
 }
 
 /// Why a part has no result: never red, never a row; the run is tried again.

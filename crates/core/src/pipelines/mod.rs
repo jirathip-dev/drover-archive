@@ -12,6 +12,7 @@ pub mod release;
 pub mod results;
 pub mod run;
 pub mod runs;
+pub(crate) mod slow;
 pub mod spec;
 pub mod stats;
 pub mod tier;

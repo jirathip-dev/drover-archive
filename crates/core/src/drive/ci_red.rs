@@ -2,6 +2,8 @@ use super::{act, state_dir};
 use crate::config::Config;
 use crate::events::{emit, working, Event, IssueState, Json};
 use crate::gate::STUCK_CI;
+use crate::pipelines::runs;
+use crate::pipelines::spec::CHECK;
 use crate::runner::Runner;
 use crate::session::Session;
 use crate::waiting::{self, Waiting};
@@ -62,6 +64,60 @@ fn base_red(
     Ok(true)
 }
 
+fn base_slow(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    events: &[Event],
+    s: &IssueState,
+    head: &str,
+) -> Result<bool> {
+    use crate::pipelines::slow::{self, Base};
+    let (fleet, n) = (s.fleet.as_str(), s.issue);
+    if cfg.fleet(fleet)?.forge_dir().is_none() || head.is_empty() {
+        return Ok(false);
+    }
+    let Some(run) = runs::at(ctx, fleet, CHECK, head)?.filter(|r| !r.base.is_empty()) else {
+        return Ok(false);
+    };
+    let logs: Vec<String> = (runs::steps(ctx, run.id)?.iter())
+        .filter(|p| p.state == "failure")
+        .map(|p| std::fs::read_to_string(&p.log_path).unwrap_or_default())
+        .collect();
+    let asked = crate::events::of_kind(events, &["ci-rerun"]).into_iter().any(|e| {
+        e.fleet == fleet && e.issue == Some(n) && e.str("why") == Some("base-slow") && e.str("sha") == Some(head)
+    });
+    let open = !logs.is_empty() && logs.iter().all(|l| slow::over_only(l) && !slow::judged(l));
+    if !open || asked {
+        return Ok(false);
+    }
+    match slow::base(ctx, &run, "")? {
+        Base::Missing => {
+            crate::forge::checks::queue(ctx, fleet, &run.base)?;
+            writeln!(
+                out,
+                "{fleet} #{n} over budget at {head:.7}: checking {:.7} for its times",
+                run.base
+            )?;
+        }
+        Base::Running => {}
+        Base::Ran(_) => {
+            crate::forge::checks::rerun(ctx, fleet, head)?;
+            writeln!(
+                out,
+                "{fleet} #{n} ci-rerun at {head:.7}: over budget, judged against {:.7}",
+                run.base
+            )?;
+            let d = json!({"sha": head, "why": "base-slow", "base": run.base});
+            crate::events::append(
+                &ctx.state,
+                &Event::new(ctx.now, fleet, Some(n), "ci-rerun", d).passive(),
+            )?;
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn ci_red(
     ctx: &Ctx,
     cfg: &Config,
@@ -74,7 +130,7 @@ pub(super) fn ci_red(
     let (fleet, n, f) = (s.fleet.as_str(), s.issue.to_string(), cfg.fleet(&s.fleet)?);
     let pushed = pushed && s.state != "ready" && s.state != "bump";
     let head = pr.at("headRefOid").as_str().unwrap_or_default();
-    if gone.is_none() && base_red(ctx, cfg, r, out, events, s, pr)? {
+    if gone.is_none() && (base_red(ctx, cfg, r, out, events, s, pr)? || base_slow(ctx, cfg, out, events, s, head)?) {
         return Ok(());
     }
     let name = if head.is_empty() {

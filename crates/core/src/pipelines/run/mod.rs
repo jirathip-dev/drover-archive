@@ -22,7 +22,7 @@ pub(super) use approve::ask;
 use end::{failed, first_red, last_end, red_since, settled, skip, step_end, usage_only};
 pub(super) use end::{skipped, End};
 use exec::{exec, low_disk};
-use flaky::{flaky_prefix, flaky_rerun};
+use flaky::{base_slow, flaky_prefix, flaky_rerun};
 use secrets::{holds_secret, names_set, no_secrets, scrub, secrets, secrets_file};
 use step::{base_tree, changed_paths, no_host, reuse_chain, scope_skip, step, MetaCell, Part};
 
