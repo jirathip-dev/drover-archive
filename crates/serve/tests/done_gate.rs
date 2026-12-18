@@ -1447,3 +1447,53 @@ fn a_quiet_lane_refused_only_for_slotted_gate_timeouts_gets_no_card() {
         "a quiet lane refused only for slotted-gate timeouts gets no card"
     );
 }
+
+#[test]
+fn an_idle_lane_refused_again_only_for_slotted_gate_timeouts_is_told_to_retry_each_time_with_no_ask_or_card() {
+    let at = repo("done-slotted-timeout-retold");
+    let (c, sh) = lane(&at);
+    sh.lane("sendmeter-impl-12", "idle", &at.wt.to_string_lossy());
+    slow_clippy(&at, 124);
+    let r = fake(&at.head);
+    for round in 1..=3_u64 {
+        let tried = drover::Ctx {
+            now: c.now + round * 1000,
+            ..c.clone()
+        };
+        let (code, out) = run(&tried, &GitSh::new(&r), &["turn", "done"]);
+        assert_eq!(code, 3, "{out}");
+        let later = drover::Ctx {
+            now: tried.now + 200,
+            ..c.clone()
+        };
+        passes(&later, &GitSh::new(&r));
+        assert_eq!(
+            kinds(&c, "done-nudged").len(),
+            usize::try_from(round).unwrap(),
+            "each timeout-only refusal at the head gets its own retry nudge"
+        );
+    }
+    let told = sh.sent("sendmeter-impl-12");
+    let retries = told
+        .iter()
+        .filter(|t| t.contains("rust/clippy timed out after 600s") && t.contains("run `drover turn done` again"));
+    assert_eq!(retries.count(), 3, "{told:?}");
+    let fourth = drover::Ctx {
+        now: c.now + 4000,
+        ..c.clone()
+    };
+    assert_eq!(run(&fourth, &GitSh::new(&r), &["turn", "done"]).0, 3);
+    passes(
+        &drover::Ctx {
+            now: fourth.now + 200,
+            ..c.clone()
+        },
+        &GitSh::new(&r),
+    );
+    assert_eq!(kinds(&c, "done-nudged").len(), 3, "three retry nudges per head at most");
+    assert!(kinds(&c, "needs-human").is_empty(), "no card for timeouts");
+    assert!(
+        kinds(&c, "needs-decision").len() == 1,
+        "no lane ask beyond the seeded one"
+    );
+}

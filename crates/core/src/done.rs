@@ -440,19 +440,29 @@ pub(crate) fn ungated(
     let stall = cfg.limits.stall_minutes * 60;
     let live: Vec<_> = agents.iter().filter(|a| a.name == lane).collect();
     let progressed = || crate::spawn::progressed(ctx, stall, ev, &live, (fleet, n, lane)).is_some();
-    let only_retries = refused.is_empty() && ev.iter().rfind(at("done-retry")).is_some();
+    let last = |k: &'static str| ev.iter().rposition(|e| at(k)(&e));
+    let nudges = ev.iter().filter(at("done-nudged")).count();
+    let retry = last("done-retry").filter(|_| refused.is_empty() && nudges < 3);
+    let only_retries = retry.is_some();
     if refused.len() >= 3 || !only_retries && quiet.is_some_and(|q| ctx.now >= q + stall) && !progressed() {
         writeln!(out, "{fleet} #{n} needs-human: {why}")?;
         let d = json!({"code": "DONE_REFUSED", "reason": why, "agent": lane, "sha": head});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "needs-human", d))?;
         return Ok(true);
     }
-    if !idle || told.is_some() {
+    let retold = retry.zip(last("done-nudged")).is_some_and(|(r, t)| r > t);
+    if !idle || told.is_some() && !retold {
         return Ok(false);
     }
-    let text = format!(
-        "drover: {why}. No review starts until `drover turn done` passes at the pushed head: the PR body names it and has `## For humans`, the format and arch checks pass. Fix what it names, push, then `drover turn done` again."
-    );
+    let text = match retry.and_then(|i| ev.get(i)) {
+        Some(e) => format!(
+            "drover: `drover turn done` at {head:.7} could not run its gates:\n{}\nThe build cache keeps what that run compiled: run `drover turn done` again, not `drover turn blocked`.",
+            e.str("why").unwrap_or_default()
+        ),
+        None => format!(
+            "drover: {why}. No review starts until `drover turn done` passes at the pushed head: the PR body names it and has `## For humans`, the format and arch checks pass. Fix what it names, push, then `drover turn done` again."
+        ),
+    };
     let sent = crate::drive::tell(ctx, r, lane, &text).unwrap_or(false);
     writeln!(out, "{fleet} #{n} no passing turn done at {head:.7}: told")?;
     let d = json!({"agent": lane, "sha": head, "sent": sent});
