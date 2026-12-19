@@ -65,6 +65,9 @@ pub fn on_bump_fail(
 }
 
 pub(crate) fn advance(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+    if !state::open(&ctx.state, fleet)? {
+        return Ok(());
+    }
     let events = working(&ctx.state)?;
     let Some(rel) = state::active(&events, fleet) else {
         return Ok(());
@@ -98,6 +101,10 @@ pub(crate) fn advance(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Wri
             Ok(())
         }
         Phase::Promote | Phase::Tag => {
+            let lock = super::lock_key(fleet);
+            let Some(_held) = crate::drive::take(ctx, r, &lock, cfg.limits.release_wait_secs, fleet) else {
+                return Ok(());
+            };
             if let Err(e) = advance_from(ctx, cfg, r, out, fleet, &rel, None, "drover", false) {
                 writeln!(out, "{fleet} release {}: {e:#}", rel.tag)?;
             }
@@ -135,7 +142,11 @@ pub(crate) fn advance_from(
                 ..
             }
     ) {
-        merge_sha = promote_step(ctx, cfg, r, (fleet, rel), (&merge_sha, force_reason, by), is_local)?;
+        let at = (merge_sha.as_str(), force_reason, by);
+        let Some(promoted) = promote_step(ctx, cfg, r, (fleet, rel), at, (&dir, is_local))? else {
+            return Ok(());
+        };
+        merge_sha = promoted;
     }
 
     tag_step(ctx, cfg, r, (&dir, is_local), (fleet, rel), &merge_sha)?;
@@ -173,8 +184,27 @@ fn promote_step(
     r: &dyn Runner,
     (fleet, rel): (&str, &Release),
     (merge_sha, force_reason, by): (&str, Option<&str>, &str),
-    is_local: bool,
-) -> Result<String> {
+    (dir, is_local): (&Path, bool),
+) -> Result<Option<String>> {
+    if force_reason.is_none() {
+        if let Some(on) = promote::awaits(ctx, r, (fleet, cfg.fleet(fleet)?), merge_sha)? {
+            if rel.waits.as_deref() != Some(on.as_str()) {
+                emit(
+                    &ctx.state,
+                    cfg,
+                    Event::new(
+                        ctx.now,
+                        fleet,
+                        Some(rel.issue),
+                        "cut-waiting",
+                        json!({"tag": rel.tag, "on": on, "sha": merge_sha}),
+                    )
+                    .passive(),
+                )?;
+            }
+            return Ok(None);
+        }
+    }
     match promote::to_main(
         ctx,
         cfg,
@@ -204,7 +234,7 @@ fn promote_step(
                 )
                 .passive(),
             )?;
-            Ok(promoted.sha)
+            Ok(Some(promoted.sha))
         }
         Err(e) => {
             let (code, why) = if let Some(rf) = e.downcast_ref::<Refusal>() {
@@ -214,13 +244,18 @@ fn promote_step(
             } else {
                 ("MAIN_PROTECTED", format!("{e:#}"))
             };
-            let hint = if matches!(code, "PROMOTE_BLOCKED" | "PROMOTE_GUARD") {
+            let tag = match git::commit_at(r, dir, &format!("refs/tags/{}", rel.tag)) {
+                Ok(at) => format!("tag {} exists at {:.7}", rel.tag, at.as_str()),
+                Err(_) => "no tag created".to_string(),
+            };
+            let then = if matches!(code, "PROMOTE_BLOCKED" | "PROMOTE_GUARD") {
                 format!(
-                    "no tag created; rerun `drover release {fleet} resume` once green (or owner `drover release {fleet} resume --force --reason \"<why>\"`)"
+                    "rerun `drover release {fleet} resume` once green (or owner `drover release {fleet} resume --force --reason \"<why>\"`)"
                 )
             } else {
-                format!("no tag created; resolve and rerun `drover release {fleet} resume`")
+                format!("resolve and rerun `drover release {fleet} resume`")
             };
+            let hint = format!("{tag}; {then}");
             let reason = format!("{why}; {hint}");
             emit_cut_failed(ctx, cfg, fleet, rel, FailStep::Promote, code, &reason)?;
             gate::refused(code, reason)

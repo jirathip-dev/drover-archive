@@ -780,6 +780,10 @@ fn one(
         name,
         "PR reads, gates, steps",
     );
+    if KICK.get().is_none() {
+        let release = crate::cut::promote::advance(ctx, cfg, r, out, name);
+        res = res.or(failed(release, out, name, "release"));
+    }
     laps.lap("PR reads, gates, steps");
     mark("spawns");
     if !quiet {
@@ -1431,12 +1435,6 @@ fn post_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     failed(blocked::ext_closed(ctx, cfg, r, out, fleet), out, fleet, "blockers");
     if KICK.get().is_none() {
         failed(crate::land::watch(ctx, cfg, r, out, fleet), out, fleet, "land");
-        failed(
-            crate::cut::promote::advance(ctx, cfg, r, out, fleet),
-            out,
-            fleet,
-            "release",
-        );
     }
 }
 

@@ -16,6 +16,8 @@ pub struct Release {
     pub pr: u64,
     pub head_sha: String,
     pub merge_sha: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
     #[serde(flatten)]
     pub phase: Phase,
 }
@@ -115,12 +117,17 @@ fn started(e: &Event, fleet: &str) -> Option<Release> {
         pr,
         head_sha,
         merge_sha: None,
+        waits: None,
         phase: Phase::BumpPr,
     })
 }
 
 fn apply(r: &mut Release, e: &Event) {
+    if e.kind.starts_with("cut-") {
+        r.waits = None;
+    }
     match e.kind.as_str() {
+        "cut-waiting" => r.waits = e.str("on").map(String::from),
         "cut-resumed" => resumed(r, e),
         "merged" => {
             set_merge_sha(r, e, "merge_sha");
@@ -202,6 +209,11 @@ fn failed(r: &mut Release, e: &Event) {
 /// Active (non-terminal) release for `fleet`, if any.
 pub fn active(events: &[Event], fleet: &str) -> Option<Release> {
     fold(events, fleet).filter(Release::is_active)
+}
+
+pub(crate) fn open(state: &std::path::Path, fleet: &str) -> anyhow::Result<bool> {
+    let ends = crate::db::fleet_events(state, fleet, &["cut-started", "cut-done", "cut-aborted"])?;
+    Ok(ends.last().is_some_and(|e| e.kind == "cut-started"))
 }
 
 pub(crate) fn is_bump_issue(events: &[Event], fleet: &str, issue: u64) -> bool {

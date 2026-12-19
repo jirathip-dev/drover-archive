@@ -31,6 +31,11 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
   `PROMOTE_BLOCKED` with no sweep read at the head asks for that sweep itself and names its run, and
   `drover integration <fleet> sweep` asks it at once while a nightly fell back at the head or a release is halted
   `PROMOTE_BLOCKED`. `drover release <fleet> resume` continues once it is green.
+- A release cut whose guard reads the integration head's check (nightly gates, no daily part) waits for it
+  instead of halting (#3319): after the bump PR merges it queues the check at the merge commit on a local
+  forge, `drover release <fleet> status` shows `waits on: check at <sha>`, and drive promotes and tags once it
+  is green; only a red check halts `PROMOTE_BLOCKED`. A promote push that finds `main` already at the target
+  counts as done; `main` moved elsewhere mid-push halts `MAIN_MOVED`, never `PROMOTE_GUARD` (#3320).
   On a `nightly = "mirror:<name>"` fleet (#3187) a refusal on a nightly run that is not at the integration head
   says how many commits behind it is and dispatches the nightly at the head at once, once per head; a red run at
   the head itself dispatches nothing.

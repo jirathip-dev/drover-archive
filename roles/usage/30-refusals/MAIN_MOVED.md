@@ -1,0 +1,1 @@
+- MAIN_MOVED: promote (#3320): main moved during the promote push to a commit other than the target (another promote raced it); no tag was created; `drover release <fleet> resume` re-reads main: at the target it only tags and dispatches, behind it fast-forwards once, diverged it refuses `NOT_FAST_FORWARD`

@@ -322,6 +322,10 @@ fn refuse_main_integration(fleet: &str, f: &Fleet) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn lock_key(fleet: &str) -> String {
+    format!("release-{fleet}.lock")
+}
+
 fn take_release_lock(
     ctx: &Ctx,
     cfg: &Config,
@@ -332,7 +336,7 @@ fn take_release_lock(
     if dry_run {
         return Ok(None);
     }
-    let lock_key = format!("release-{fleet}.lock");
+    let lock_key = lock_key(fleet);
     let Some(held) = crate::drive::take(ctx, r, &lock_key, cfg.limits.release_wait_secs, fleet) else {
         return gate::refused(
             "RELEASE_IN_PROGRESS",
@@ -849,6 +853,9 @@ fn status_release(out: &mut dyn Write, fleet: &str, rel: &Release, target: &str)
     if let Some(sha) = &rel.merge_sha {
         writeln!(out, "  merge: {sha:.7}")?;
     }
+    if let (Phase::Promote, Some(on)) = (&rel.phase, &rel.waits) {
+        writeln!(out, "  waits on: {on}")?;
+    }
     if let Phase::Failed { step, code, reason } = &rel.phase {
         writeln!(out, "  failed at {}: {code}: {reason}", step.as_str())?;
         if code == "PR_CLOSED" {
@@ -949,7 +956,7 @@ fn resume(
     let Some(rel) = state::active(&events, fleet) else {
         return gate::refused("BAD_VALUE", format!("{fleet} has no active release to resume"));
     };
-    let lock = format!("release-{fleet}.lock");
+    let lock = lock_key(fleet);
     let code = match crate::drive::take(ctx, r, &lock, cfg.limits.release_wait_secs, fleet) {
         None => {
             let at = phase_word(&rel.phase);
@@ -1450,9 +1457,11 @@ fn wait_loop(
         let Some(rel) = state::fold(&events, fleet) else {
             return Ok(1);
         };
-        let on = (rel.phase == Phase::BumpPr)
-            .then(|| review_wait(ctx, (cfg, r), &events, (fleet, &rel)))
-            .flatten();
+        let on = match (&rel.phase, &rel.waits) {
+            (Phase::BumpPr, _) => review_wait(ctx, (cfg, r), &events, (fleet, &rel)),
+            (Phase::Promote, Some(w)) => Some(format!("release {fleet} {} waits on: {w}", rel.tag)),
+            _ => None,
+        };
         if on.is_some() && on != said {
             writeln!(out, "{}", on.as_deref().unwrap_or_default())?;
             said = on;
@@ -1485,6 +1494,9 @@ fn wait_loop(
                 phase_word(&rel.phase)
             )?;
             return Ok(124);
+        }
+        if rel.phase == Phase::Promote {
+            promote::advance(ctx, cfg, r, out, fleet)?;
         }
         r.sleep(cfg.limits.poll_millis.max(1000) / 1000);
     }

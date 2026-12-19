@@ -40,9 +40,24 @@ fn lane() -> Option<String> {
         .or_else(|| crate::config::env("FLEET_LANE").filter(|v| !v.is_empty()))
 }
 
+fn promotion_file() -> String {
+    format!("{}/promotion.toml", crate::pipelines::spec::DIR)
+}
+
+fn reads_head_check(r: &dyn Runner, f: &Fleet, dir: &Path, sha: &str) -> bool {
+    matches!(
+        f.nightly_target(),
+        crate::config::NightlyTarget::Local | crate::config::NightlyTarget::Runners(_)
+    ) && !git::has_path(r, dir, sha, &promotion_file())
+        && crate::gatekeeper::has_nightly_at(r, dir, sha)
+        && !crate::sweep::has_daily(r, f, dir, sha)
+}
+
 fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), dir: &Path, sha: &str) -> Result<()> {
-    let promo = format!("{}/promotion.toml", crate::pipelines::spec::DIR);
-    if git::has_path(r, dir, sha, &promo) {
+    if reads_head_check(r, f, dir, sha) {
+        return head_check(ctx, r, (fleet, f), sha);
+    }
+    if git::has_path(r, dir, sha, &promotion_file()) {
         return match crate::pipelines::runs::at(ctx, fleet, "promotion", sha)? {
             Some(run) if run.state == "success" => Ok(()),
             Some(run) => gate::refused(
@@ -80,9 +95,6 @@ fn guard(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, f): (&str, &Fleet), di
     }
     if !crate::gatekeeper::has_nightly_at(r, dir, sha) {
         return Ok(());
-    }
-    if !crate::sweep::has_daily(r, f, dir, sha) {
-        return head_check(ctx, r, (fleet, f), sha);
     }
     let at = |l: &[Event]| crate::sweep::standing(l, fleet);
     match crate::sweep::guard(ctx, cfg, r, (fleet, sha), &at)? {
@@ -205,6 +217,23 @@ pub fn blocked(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Option<S
     Some(format!("{}: {}", no.code, no.msg))
 }
 
+pub(crate) fn awaits(ctx: &Ctx, r: &dyn Runner, (fleet, f): (&str, &Fleet), sha: &str) -> Result<Option<String>> {
+    let (dir, prefix, is_local) = promote_dir(ctx, r, fleet, f)?;
+    let (target, main) = resolve(r, (fleet, f), &dir, prefix, Some(sha))?;
+    let sha = target.as_str();
+    if main == target || !reads_head_check(r, f, &dir, sha) {
+        return Ok(None);
+    }
+    match crate::land::suite(ctx, r, f, sha).0 {
+        "none" if is_local => {
+            crate::forge::checks::queue(ctx, fleet, sha)?;
+        }
+        "pending" => {}
+        _ => return Ok(None),
+    }
+    Ok(Some(format!("check at {sha:.7}")))
+}
+
 /// Options for advancing `main` to a target integration commit through promotion guards.
 #[derive(Clone, Copy)]
 pub struct PromoteOpts<'a> {
@@ -252,7 +281,32 @@ pub fn to_main(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, opts: Promo
     if reason.is_none() {
         guard(ctx, cfg, r, (fleet, f), &dir, target_sha.as_str())?;
     }
-    push(r, (&dir, is_local), target_sha.as_str(), reason.as_deref())?;
+    if let Err(e) = push(r, (&dir, is_local), target_sha.as_str(), reason.as_deref()) {
+        if !is_local {
+            crate::clone::fetch_branches(ctx, r, &dir)?;
+        }
+        let (_, now) = resolve(r, (fleet, f), &dir, prefix, Some(target_sha.as_str()))?;
+        if now == target_sha {
+            return Ok(Promoted {
+                prev_main: main_sha.into_string(),
+                sha: target_sha.into_string(),
+                already_at_sha: true,
+                forced: false,
+            });
+        }
+        if now != main_sha {
+            return gate::refused(
+                "MAIN_MOVED",
+                format!(
+                    "{fleet}: main moved from {:.7} to {:.7} while promoting it to {:.7}: {e:#}",
+                    main_sha.as_str(),
+                    now.as_str(),
+                    target_sha.as_str()
+                ),
+            );
+        }
+        return Err(e);
+    }
     let forced = reason.is_some();
     emit_promoted(
         ctx,

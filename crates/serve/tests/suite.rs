@@ -409,6 +409,8 @@ mod release_card;
 mod release_halt;
 #[path = "release_lock.rs"]
 mod release_lock;
+#[path = "release_promote.rs"]
+mod release_promote;
 #[path = "release_resume.rs"]
 mod release_resume;
 #[path = "remote_rules.rs"]

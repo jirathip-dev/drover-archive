@@ -502,6 +502,7 @@ fn plain_cut(ev: &Event, who: &str) -> Option<String> {
             s("prev_main"),
             s("merge_sha")
         ),
+        "cut-waiting" => format!("{who} release {} waits on: {}", s("tag"), s("on")),
         "cut-tagged" => format!("{who} release {} tagged at {:.7}", s("tag"), s("sha")),
         "cut-done" => format!("{who} release {} done", s("tag")),
         "cut-failed" => format!(
