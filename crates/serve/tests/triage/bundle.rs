@@ -474,3 +474,56 @@ fn the_api_board_and_desk_rows_carry_the_wave_beside_the_epic_and_link_both() {
     );
     assert_eq!(row["tap"], json!({"sheet": "/screens/issues/sendmeter/2304"}));
 }
+
+#[test]
+fn automated_bundling_preserves_drafts_reservations_prior_waves_and_design_items() {
+    let _env = super::env_lock();
+    let cfg = CONFIG.replacen(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nauto_bundle = true",
+        1,
+    );
+    let c = ctx(&tmpdir("automatic-guard"), &cfg);
+    let _sh = FakeShed::attached(&c);
+    let r = gh_fake()
+        .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-5 ", &"a".repeat(40))
+        .reply("gh api repos/jirathip-dev/sendmeter/branches/", "");
+    let sp = spec(&c);
+    ok(&c, &r, &["queue", "sendmeter", "add", "6", "--design"]);
+    ok(&c, &r, &["queue", "sendmeter", "add", "11", "--architect"]);
+    let items =
+        json!({"items":{"sendmeter#12":{"phase":"reserved","by":"desk","until":c.now+1000,"head":"","evidence":""}}});
+    append(
+        &c.state,
+        &Event::new(c.now, "all", None, "interactive", items).passive(),
+    )
+    .unwrap();
+    let wave = json!({"wave":13,"sources":[14,15]});
+    append(
+        &c.state,
+        &Event::new(c.now, "sendmeter", None, "triage-bundle", wave).passive(),
+    )
+    .unwrap();
+    set_env("DROVER_LANE", super::LANE);
+    let before = read(&c.state).unwrap().len();
+    for n in ["5", "6", "11", "12", "13", "14"] {
+        let (code, out) = run(
+            &c,
+            &r,
+            &[
+                "triage",
+                "bundle",
+                "sendmeter",
+                n,
+                "16",
+                "--title",
+                "Batch",
+                "--spec",
+                &sp,
+            ],
+        );
+        assert!(code == 3 && out.contains("PROTECTED"), "#{n} {code} {out}");
+    }
+    assert_eq!(before, read(&c.state).unwrap().len());
+    assert!(!r.called("gh issue create"));
+}

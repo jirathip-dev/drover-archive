@@ -93,6 +93,7 @@ pub mod protection;
 pub mod providers;
 pub mod queue;
 pub mod records;
+mod recovery;
 pub mod release;
 pub mod rename;
 pub mod report;
@@ -427,6 +428,11 @@ fn with_via(mut d: Value, via: Option<&str>) -> Value {
 
 /// `drover pause|resume <fleet>` (and the page's button, with `via`): `paused = true|false`.
 pub fn pause(ctx: &Ctx, out: &mut dyn Write, fleet: &str, paused: bool, via: Option<&str>) -> Result<()> {
+    let _lock = recovery::lock(ctx)?;
+    set_paused(ctx, out, fleet, paused, via)
+}
+
+fn set_paused(ctx: &Ctx, out: &mut dyn Write, fleet: &str, paused: bool, via: Option<&str>) -> Result<()> {
     let text = std::fs::read_to_string(&ctx.config)?;
     let cfg = Config::parse(&text)?;
     let word = if paused { "paused" } else { "resumed" };

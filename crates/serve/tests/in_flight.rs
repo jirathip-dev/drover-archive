@@ -89,7 +89,7 @@ fn at_the_cap_drive_starts_no_new_issue_and_every_view_says_so() {
     let c = setup("inflight-hold", "max_in_flight = 2", &["1", "2", "3"]);
     let out = drive(&c, &fake(NONE));
     assert!(
-        out.contains("sendmeter #3 start: REFUSED IN_FLIGHT_CAP: 2/2 PRs in flight in sendmeter (#1, #2)"),
+        out.contains("sendmeter #3 start: REFUSED IN_FLIGHT_CAP: 2/2 in-flight slots used in sendmeter (#1, #2)"),
         "{out}"
     );
     assert_eq!(
@@ -137,7 +137,7 @@ fn the_cap_defaults_to_8_and_0_turns_it_off() {
     let (code, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "9", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 8/8 PRs in flight in sendmeter (#1, #2, #3, #4, #5, #6, #7, #8)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 8/8 in-flight slots used in sendmeter (#1, #2, #3, #4, #5, #6, #7, #8)"),
         "{out}"
     );
     assert_eq!(state_of(&c, 9), "queued");
@@ -177,7 +177,7 @@ fn a_held_issue_with_an_open_pr_counts_and_force_overrides_the_refusal_logged() 
     let (code, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "6", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 2/2 PRs in flight in sendmeter (#1, #2)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 2/2 in-flight slots used in sendmeter (#1, #2)"),
         "{out}"
     );
     assert!(logged(&c, "override").is_empty());
@@ -250,7 +250,7 @@ fn a_pending_start_counts_in_status_and_refusal_alike_until_it_is_older_than_its
     let (code, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "2", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 2/2 PRs in flight in sendmeter (#3, 1 starting)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 2/2 in-flight slots used in sendmeter (#3, 1 starting)"),
         "{out}"
     );
 
@@ -273,7 +273,7 @@ fn a_restart_of_an_issue_holding_no_slot_is_refused_at_a_full_cap_and_force_logs
     let (code, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "2", "impl", "--supersede"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 PRs in flight in sendmeter (#1)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 in-flight slots used in sendmeter (#1)"),
         "{out}"
     );
     assert_eq!(state_of(&c, 2), "needs-human");

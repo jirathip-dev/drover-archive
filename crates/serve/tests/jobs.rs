@@ -927,3 +927,24 @@ fn a_job_check_past_its_limit_files_nothing_and_its_failure_names_the_limits_key
     let why = failed.str("why").unwrap_or_default();
     assert!(why.contains("gate_check_max_minutes (90 min)"), "{failed:?}");
 }
+
+#[test]
+fn recovery_defers_scheduled_jobs_without_consuming_the_timer() {
+    let c = ctx(&tmpdir("jobs-recovery"), &config(""));
+    let _sh = FakeShed::attached(&c);
+    let r = fake().reply(CHECK, "all clean\n");
+    let start = Event::new(
+        c.now,
+        "sendmeter",
+        None,
+        "recovery",
+        json!({"action":"start", "issues":[1]}),
+    );
+    append(&c.state, &start.passive()).unwrap();
+    tick(&c, NOW, &r);
+    assert!(!r.called(CHECK), "recovery should keep a due job due");
+    let stop = Event::new(c.now, "sendmeter", None, "recovery", json!({"action":"stop"}));
+    append(&c.state, &stop.passive()).unwrap();
+    tick(&c, NOW + 1, &r);
+    assert!(r.called(CHECK), "the job should still be due after recovery");
+}

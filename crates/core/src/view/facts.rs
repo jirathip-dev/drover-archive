@@ -1,6 +1,7 @@
 pub(crate) const FACTS: &[&str] = &[
     "queue",
     "interactive",
+    "recovery",
     "blocker-closed",
     "epic",
     "hot-files",

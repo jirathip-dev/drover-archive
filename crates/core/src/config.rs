@@ -431,6 +431,9 @@ pub struct Fleet {
     /// Let the daily triage lane run `drover triage bundle` (#2715); off, only orchestrators and the owner bundle.
     #[serde(default)]
     pub auto_bundle: bool,
+    /// Drain new work when multiple active issues repeatedly fail on distinct commits.
+    #[serde(default)]
+    pub auto_recovery: bool,
     /// `drover pause`: `next` offers nothing and impl/rev spawns refuse PAUSED.
     #[serde(default)]
     pub paused: bool,

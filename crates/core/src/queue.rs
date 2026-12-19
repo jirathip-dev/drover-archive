@@ -496,7 +496,10 @@ pub fn fleet_use(
         () if f.paused => format!("in flight paused ({})", hashes(&v)),
         () => format!("in flight {}/{cap}", v.len() + s.len()),
     });
-    let both: Vec<String> = flight.into_iter().chain(serial).collect();
+    let recovery = crate::recovery::batch(events, fleet)
+        .map(|ids| format!("recovery only {}", hashes(&ids)))
+        .or_else(|| crate::recovery::notice(ctx, events, st, f, fleet));
+    let both: Vec<String> = flight.into_iter().chain(serial).chain(recovery).collect();
     (!both.is_empty()).then(|| both.join(", "))
 }
 
@@ -575,7 +578,7 @@ pub fn dequeued(events: &[Event], fleet: &str, n: u64) -> bool {
 }
 
 /// Why queued `fleet` #`n`'s first start passes the in-flight cap: it is the open sweep cleanup issue, or an issue in flight waits on it or is blocked by it.
-pub fn past_cap(events: &[Event], st: &States, fleet: &str, n: u64) -> Option<String> {
+pub fn past_cap(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str, n: u64) -> Option<String> {
     if let Some(h) = crate::sweep::held(events, st, fleet).filter(|h| h.issue == Some(n)) {
         return Some(format!("the sweep's cleanup issue, {}", crate::sweep::hold_line(h)));
     }
@@ -589,13 +592,19 @@ pub fn past_cap(events: &[Event], st: &States, fleet: &str, n: u64) -> Option<St
     let waiter = st
         .range((fleet.to_string(), 0)..=(fleet.to_string(), u64::MAX))
         .map(|(_, s)| s)
-        .find(|s| s.issue != n && in_flight(&s.state) && (on(s) || blocked(s)))?;
+        .find(|s| {
+            s.issue != n
+                && ((in_flight(&s.state) && (on(s) || blocked(s)))
+                    || (s.state == "queued"
+                        && blocked(s)
+                        && crate::gh::cached_pr(ctx, fleet, s.issue).at("state") == "OPEN"))
+        })?;
     Some(format!("#{} in flight waits on it", waiter.issue))
 }
 
 /// The issues of `fleet` whose start takes no new in-flight slot: those in flight and the queued ones past the cap.
 pub fn takes_no_slot(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
-    let past = |n: &u64| past_cap(events, st, fleet, *n).is_some();
+    let past = |n: &u64| past_cap(ctx, events, st, fleet, *n).is_some();
     let queued = startable_at(events, fleet, ctx.now)
         .into_iter()
         .filter_map(|n| n.parse().ok());
@@ -678,8 +687,11 @@ pub fn flight(
     f: &Fleet,
     fleet: &str,
 ) -> Option<(Vec<u64>, Vec<u64>, usize)> {
-    let cap = f.in_flight_cap()?;
+    if !f.auto_recovery && f.in_flight_cap().is_none() {
+        return None;
+    }
     let v = flying(ctx, events, st, fleet);
+    let cap = crate::recovery::cap(f, st, fleet, &v)?;
     let starts = starting(ctx, events, fleet)
         .into_iter()
         .filter(|m| !v.contains(m))
@@ -731,6 +743,9 @@ pub fn next(events: &[Event], fleet: &str) -> (i32, String) {
 
 /// `next` evaluated at timestamp `now`.
 pub fn next_at(events: &[Event], fleet: &str, now: u64) -> (i32, String) {
+    if let Some(ids) = crate::recovery::batch(events, fleet) {
+        return (1, format!("{fleet}: new starts held for recovery of {}", hashes(&ids)));
+    }
     let reservations = crate::reservation::holds(events, now);
     let st = fold(events);
     let free: Vec<Item> = view(events, &st, fleet)
@@ -760,6 +775,9 @@ pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
 
 /// `startable` evaluated at timestamp `now`.
 pub fn startable_at(events: &[Event], fleet: &str, now: u64) -> Vec<String> {
+    if crate::recovery::batch(events, fleet).is_some() {
+        return Vec::new();
+    }
     let reservations = crate::reservation::holds(events, now);
     crate::events::with_states(events, |st| {
         let sweep = crate::sweep::held(events, st, fleet);
@@ -806,6 +824,9 @@ pub(crate) fn waiting_listed(events: &[Event], cfg: &crate::config::Config) -> V
 }
 
 fn quiet(events: &[Event], st: &States, fleet: &str, (n, ctx): (u64, &crate::Ctx)) -> Option<(String, String)> {
+    if !crate::recovery::includes(crate::recovery::batch(events, fleet).as_deref(), n) {
+        return Some(("recovery".into(), "held outside the recovery batch".into()));
+    }
     if let Some(h) = crate::reservation::holds(events, ctx.now).remove(&format!("{fleet}#{n}")) {
         return Some(("reserved".into(), h));
     }
@@ -880,7 +901,7 @@ fn cap_held(
     let (v, starts, cap) = f
         .filter(|_| free)
         .and_then(|f| flight_full(ctx, events, st, f, (fleet, n)))?;
-    if let Some(why) = past_cap(events, st, fleet, n) {
+    if let Some(why) = past_cap(ctx, events, st, fleet, n) {
         let say = crate::promise::Say::Starts(format!("past the in-flight cap ({why});")).line();
         return Some(("past the in-flight cap".into(), say));
     }

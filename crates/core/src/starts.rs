@@ -187,8 +187,11 @@ fn held(
 }
 
 fn rounds(ctx: &Ctx, cfg: &Config, ev: &[Event], st: &States, (fleet, weight): (&str, usize)) -> Vec<Candidate> {
-    let wants =
-        |s: &&IssueState| s.state == "impl" || ["fix", "review", "verify"].iter().any(|p| s.state.starts_with(p));
+    let scope = crate::recovery::batch(ev, fleet);
+    let wants = |s: &&IssueState| {
+        crate::recovery::includes(scope.as_deref(), s.issue)
+            && (s.state == "impl" || ["fix", "review", "verify"].iter().any(|p| s.state.starts_with(p)))
+    };
     let window = 3600 + cfg.limits.stall_minutes * 60;
     let room = |e: &Event| e.str("code").is_some_and(room) && ctx.now < e.ts + window;
     let waiting = |s: &IssueState| tried(ev, s.last_ts, (fleet, s.issue), false).filter(|e| room(e));
@@ -272,13 +275,13 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
                     .filter(|n| !flying.contains(n) && !is_me(g, *n));
                 let busy = flying.len() + starts.count();
                 used += busy;
-                if let Some(cap) = f.in_flight_cap() {
+                if let Some(cap) = crate::recovery::cap(f, st, g, &flying) {
                     s.flight_free.insert(g.clone(), cap.saturating_sub(busy));
                 }
                 s.flying.insert(g.clone(), flying);
                 let weight = f.weight.unwrap_or(1).max(1);
                 let firsts = firsts(ctx, (ev, st, live), (g, f), entered.get(g.as_str()));
-                let past = firsts.iter().filter(|c| queue::past_cap(ev, st, g, c.n).is_some());
+                let past = firsts.iter().filter(|c| queue::past_cap(ctx, ev, st, g, c.n).is_some());
                 s.past_cap.extend(past.map(|c| (g.clone(), c.n)));
                 s.candidates.extend(firsts);
                 let rounds = rounds(ctx, cfg, ev, st, (g, weight)).into_iter();
@@ -289,7 +292,7 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
                 .map(|cap| cap.saturating_sub(used));
             if let Some(me) = me {
                 place_me(ctx, cfg, &mut s, me);
-                if queue::past_cap(ev, st, me.0, me.1).is_some() {
+                if queue::past_cap(ctx, ev, st, me.0, me.1).is_some() {
                     s.past_cap.insert((me.0.into(), me.1));
                 }
             }
@@ -399,7 +402,7 @@ pub(crate) fn total_full(
         format!("; {k} start(s) in other fleets go first ({})", ahead.join(", "))
     });
     Some(format!(
-        "{}/{cap} PRs in flight across fleets ({}){}",
+        "{}/{cap} in-flight slots used across fleets ({}){}",
         prs.len() + starts,
         named(crate::queue::by_fleet(&prs), starts),
         go.unwrap_or_default()

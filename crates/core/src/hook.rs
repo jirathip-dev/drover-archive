@@ -1129,6 +1129,9 @@ fn release_verb(r: &[&str], p: &Policy) -> Option<String> {
 }
 
 fn owner_only_verb(r: &[&str]) -> Option<String> {
+    if r.first() == Some(&"recovery") && !matches!(r.get(1), Some(&"status" | &"plan")) {
+        return Some("REFUSED OWNER_ONLY: recovery control belongs to the owner".into());
+    }
     if r.first() == Some(&"interactive") {
         return Some("REFUSED OWNER_ONLY: interactive handoff is outside lane work".into());
     }

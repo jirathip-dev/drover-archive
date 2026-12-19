@@ -1,0 +1,1 @@
+- RECOVERY: the owner restricted the fleet to selected in-flight issues. Check `drover recovery status <fleet>`. New work waits until the owner stops recovery and resumes normally.

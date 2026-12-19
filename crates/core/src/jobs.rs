@@ -477,7 +477,11 @@ pub(crate) fn start(
 
 /// `tick`'s one step for every job: each due job of each fleet not paused runs; a failure logs `job-failed`.
 pub fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
+    let events = working(&ctx.state)?;
     for (fleet, f) in cfg.fleet.iter().filter(|f| !f.1.paused) {
+        if crate::recovery::batch(&events, fleet).is_some() {
+            continue;
+        }
         for (name, job) in &f.jobs {
             if job.every == 0 || !crate::timer::due(ctx, &format!("{name}-{fleet}"), job.every)? {
                 continue;

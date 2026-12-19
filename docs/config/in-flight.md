@@ -24,3 +24,33 @@ with a startable issue; unlisted fleets come after, each fleet's next start by i
 same rank (#2219, `schedule::plan`) hands out start slots and orders drive's fleet passes; a merged or closed PR holds
 no slot, even while its issue still reads `ready`. `drover status` and
 `waiting` show `in flight N/6` once.
+
+## Inspect and recover a full queue
+
+A slot can represent work without a PR, an open PR without a live lane, or a reserved start.
+Use `drover recovery plan example` to see which issues hold the slots, which lanes are live, the
+cached open PR numbers and heads, and the outstanding blockers. The example fleet name is
+`example`. Add `--json` to get the same report for an agent. Missing session information is
+unknown. The PR information comes from the local cache. Refresh it with `drover pr example 17`
+and verify the branch head before taking action. The report makes no queue changes.
+
+If queued PR #17 holds the last slot but needs #12 first, #12 can pass the cap just as it can
+for a running lane. Removing #17 from the queue removes this exception. The scheduler still
+checks pauses, reservations, dependency order, host admission and serial limits.
+
+To enable automatic recovery on one fleet, set `auto_recovery = true` in its existing
+`[fleet.example]` section. The default is off. This setting and `auto_bundle` are independent.
+
+- Two or more occupied issues in fix or review must each have consecutive FAIL verdicts on
+  at least two distinct commits. A repeated report for one commit counts once. A pass or a
+  form-only verdict breaks a streak.
+- Drover holds ordinary first starts while those issues drain. Existing slot holders, fixes,
+  reviews, sweep cleanup and qualifying dependencies keep their usual paths. No process is
+  cancelled, no admission limit is raised and no review is carried to a new commit.
+- `drover recovery status example` reports the current mode. The next admission decision
+  restores normal intake when fewer than two qualifying issues remain. Disable the option to
+  stop automatic throttling. Neither action resumes a paused fleet or clears an owner batch.
+
+The plan proposes issues with known open PR heads for inspection. Check that they share a
+cause before asking the owner to consolidate them. The plan never approves a wave. See
+[the recovery procedure](../lanes/drive.md#recover-a-congested-fleet) for manual batches.

@@ -1460,3 +1460,15 @@ fn a_lanes_shallow_fetch_pull_or_clone_is_refused() {
         assert_eq!(bash(cmd), None, "{cmd}");
     }
 }
+
+#[test]
+fn only_the_owner_can_start_or_stop_recovery() {
+    for cmd in ["drover recovery start tangelo 12", "drover recovery stop tangelo"] {
+        let input = json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd}});
+        assert_eq!(hook_in(None, "impl", &input), "");
+        for lane in ["tangelo:12:impl", "tangelo:12:rev", "tangelo:-:orchestrator"] {
+            let out = hook_in(Some(lane), "impl", &input);
+            assert!(out.contains("REFUSED OWNER_ONLY"), "{cmd} {lane}: {out}");
+        }
+    }
+}

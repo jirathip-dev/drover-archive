@@ -43,7 +43,12 @@ pub(super) fn pass(
 ) -> Result<std::sync::Arc<crate::events::Log>> {
     let ev = &working(&ctx.state)?;
     let log = Log::new(ev);
-    for s in ev.states.values().filter(|s| s.fleet == fleet && !s.done()) {
+    let scope = crate::recovery::batch(ev, fleet);
+    for s in ev
+        .states
+        .values()
+        .filter(|s| s.fleet == fleet && !s.done() && crate::recovery::includes(scope.as_deref(), s.issue))
+    {
         let on = log.blockers(fleet, s.issue);
         let pr = gh::cached_pr(ctx, fleet, s.issue);
         let open = pr.at("state") == "OPEN";
@@ -122,6 +127,25 @@ pub(super) fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn 
     }
     if let Some(at) = next {
         crate::clock::due(at, "blocker");
+    }
+    Ok(())
+}
+
+pub(super) fn report_stale_hold(ctx: &Ctx, cfg: &Config, ev: &[Event], s: &IssueState, on: &[u64]) -> Result<()> {
+    let fleet = s.fleet.as_str();
+    let merged = ev.iter().filter(|e| e.kind == "merged" && e.fleet == fleet);
+    let at = merged
+        .filter(|e| e.issue.is_some_and(|b| on.contains(&b)))
+        .map(|e| e.ts)
+        .max();
+    let outlived = ev
+        .iter()
+        .any(|e| e.kind == "drive-pass" && e.fleet == fleet && at.is_some_and(|t| e.ts > t));
+    let mut episode = ev.iter().rev().take_while(|e| !e.is("held", fleet, s.issue));
+    if outlived && !episode.any(|e| e.is("hold-stale", fleet, s.issue)) {
+        let d = json!({"on": on, "merged_at": at});
+        let e = Event::new(ctx.now, fleet, Some(s.issue), "hold-stale", d);
+        emit(&ctx.state, cfg, e)?;
     }
     Ok(())
 }

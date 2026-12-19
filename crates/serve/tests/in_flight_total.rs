@@ -67,7 +67,7 @@ fn a_full_total_refuses_a_first_start_in_another_fleet_naming_both_but_never_a_f
     let (code, out) = run(&c, &fake(), &["spawn", "b", "5", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 2/2 PRs in flight across fleets (a: #1, #2)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 2/2 in-flight slots used across fleets (a: #1, #2)"),
         "{out}"
     );
     assert_eq!(state_of(&c, "b", 5), "queued");
@@ -127,7 +127,7 @@ fn fleet_priority_gives_the_one_free_slot_to_the_listed_fleet_before_an_older_en
         ("queued".into(), "impl".into()),
         "{out}"
     );
-    assert!(out.contains("a #7 start: REFUSED IN_FLIGHT_CAP: 1/2 PRs in flight across fleets (c: #1); 1 start(s) in other fleets go first"), "{out}");
+    assert!(out.contains("a #7 start: REFUSED IN_FLIGHT_CAP: 1/2 in-flight slots used across fleets (c: #1); 1 start(s) in other fleets go first"), "{out}");
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn a_paused_fleets_prs_leave_the_total_until_it_resumes() {
     let (code, out) = run(&c, &fake(), &["spawn", "a", "6", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 3/2 PRs in flight across fleets (a: #5; b: #1, #2)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 3/2 in-flight slots used across fleets (a: #5; b: #1, #2)"),
         "{out}"
     );
     let waiting = run(&c, &fake(), &["waiting"]).1;
@@ -245,7 +245,7 @@ fn an_in_flight_cap_hold_reason_is_recomputed_on_the_next_pass() {
     let out = run(&c, &fake(), &["drive"]).1;
     let waiting = run(&c, &fake(), &["waiting"]).1;
     assert!(
-        waiting.contains("IN_FLIGHT_CAP (3/2 PRs in flight across fleets (a: #1, #2, #3)"),
+        waiting.contains("IN_FLIGHT_CAP (3/2 in-flight slots used across fleets (a: #1, #2, #3)"),
         "{out}\n{waiting}"
     );
 }
@@ -463,3 +463,6 @@ fn a_full_total_starts_an_adopted_open_pr_issue_but_holds_one_with_no_pr() {
     assert!(out.contains("b #6 start: REFUSED IN_FLIGHT_CAP"), "{out}");
     assert_eq!(state_of(&c, "b", 6), "queued");
 }
+
+#[path = "in_flight_total/recovery.rs"]
+mod recovery;

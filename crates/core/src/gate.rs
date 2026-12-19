@@ -1248,6 +1248,7 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         writeln!(out, "already merged → {} (PR #{})", s("merge_sha"), s("pr"))?;
         return Ok(());
     }
+    crate::recovery::check(&events, fleet, issue)?;
     let lock = crate::drive::job::merging(ctx, cfg, r, fleet, issue)?;
     if recover(ctx, cfg, r, out, f, &events, (fleet, issue))? {
         return Ok(());

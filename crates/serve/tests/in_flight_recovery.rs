@@ -126,7 +126,7 @@ fn a_merged_and_a_closed_issue_are_not_in_the_in_flight_cap_refusals_list() {
     let (code, out) = run(&c, &fake(), &["spawn", "q", "4", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 PRs in flight in q (#1);"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 in-flight slots used in q (#1);"),
         "{out}"
     );
 }
@@ -173,7 +173,7 @@ fn with_sweep_red_and_a_full_cap_status_waiting_and_spawn_all_name_sweep_red() {
     pr(&c, 1, "OPEN");
     queue(&c, &[50, 5]);
     let d = json!({"step": "start", "cmd": "drover spawn q 5 impl", "code": "IN_FLIGHT_CAP",
-        "result": "REFUSED IN_FLIGHT_CAP: 1/1 PRs in flight in q (#1)"});
+        "result": "REFUSED IN_FLIGHT_CAP: 1/1 in-flight slots used in q (#1)"});
     ev(&c, 5, "driven", d);
     sweep_red(&c, 50);
     drive(&c);
@@ -228,7 +228,7 @@ fn a_queue_blocker_of_an_in_flight_issue_with_an_open_pr_starts_at_a_full_cap() 
     let (code, out) = run(&c, &fake(), &["spawn", "q", "3", "impl"]);
     assert_eq!(code, 3, "the cap still holds others: {out}");
     assert!(
-        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 PRs in flight in q (#1)"),
+        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 in-flight slots used in q (#1)"),
         "{out}"
     );
     let (code, out) = run(&c, &fake(), &["spawn", "q", "2", "impl"]);
@@ -309,4 +309,86 @@ fn law_no_queue_state_strands_a_waited_on_issue_behind_a_cap_of_one() {
 #[test]
 fn law_no_queue_state_strands_a_waited_on_issue_behind_a_cap_of_two() {
     law_sweep(2, false);
+}
+
+fn adopted(c: &drover::Ctx, n: u64) {
+    ev(
+        c,
+        n,
+        "pr-adopted",
+        json!({"pr": 100 + n, "branch": format!("issue-{n}"), "by": "owner"}),
+    );
+}
+
+#[test]
+fn an_unstarted_queued_pr_must_not_hold_the_last_slot_against_its_prerequisite() {
+    let c = setup("queued-pr-blocker", 1);
+    queue(&c, &[1, 2, 3]);
+    adopted(&c, 1);
+    pr(&c, 1, "OPEN");
+    assert_eq!(run(&c, &fake(), &["queue", "q", "block", "1", "--on", "2"]).0, 0);
+    let (code, out) = run(&c, &fake(), &["spawn", "q", "3", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("IN_FLIGHT_CAP"), "{out}");
+    let (code, out) = run(&c, &fake(), &["spawn", "q", "2", "impl"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(passed(&c, 2).is_some_and(|r| r.contains("#1")), "{out}");
+}
+
+#[test]
+fn a_closed_or_absent_queued_pr_cannot_grant_a_cap_exception() {
+    let c = setup("no-pr-blocker", 1);
+    queue(&c, &[1, 2, 3]);
+    building(&c, &[3]);
+    adopted(&c, 1);
+    assert_eq!(run(&c, &fake(), &["queue", "q", "block", "1", "--on", "2"]).0, 0);
+    for state in ["", "CLOSED", "MERGED"] {
+        if !state.is_empty() {
+            pr(&c, 1, state);
+        }
+        let (code, out) = run(&c, &fake(), &["spawn", "q", "2", "impl"]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("IN_FLIGHT_CAP"), "{out}");
+    }
+}
+
+#[test]
+fn report_distinguishes_four_slots_two_lanes_three_prs_and_an_idle_draft_dependency() {
+    let c = setup("recovery-live-counts", 4);
+    queue(&c, &[1, 2, 3, 4, 5]);
+    building(&c, &[1, 2]);
+    adopted(&c, 3);
+    adopted(&c, 4);
+    for n in [1, 3, 4] {
+        pr(&c, n, "OPEN");
+    }
+    SHED.with(|s| {
+        for n in [1, 2] {
+            s.lane(&format!("q-impl-{n}"), "working", &format!("/w/issue-{n}"));
+        }
+    });
+    let (code, out) = run(&c, &fake(), &["queue", "q", "block", "4", "--on", "5"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&c, &fake(), &["recovery", "plan", "q", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["occupied"], 4, "{out}");
+    assert_eq!(report["live_lane_count"], 2, "{out}");
+    assert_eq!(report["open_pr_count"], 3, "{out}");
+    let slots = report["slots"].as_array().unwrap();
+    assert_eq!(slots.iter().filter(|s| s["pr"].is_number()).count(), 3);
+    assert_eq!(
+        slots
+            .iter()
+            .filter(|s| s["live_lanes"].as_array().is_some_and(|v| !v.is_empty()))
+            .count(),
+        2,
+        "{out}"
+    );
+    assert_eq!(slots[3]["blockers"], "#5");
+    let (_, text) = run(&c, &fake(), &["recovery", "plan", "q"]);
+    assert!(
+        text.contains("4/4 slots used") && text.contains("no live lane") && text.contains("blocked by #5"),
+        "{text}"
+    );
 }

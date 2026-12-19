@@ -1646,7 +1646,7 @@ pub(crate) fn lane_admit(
     if fam != "impl" || admitted {
         return Ok(());
     }
-    if let Some(past) = crate::queue::past_cap(events, &st, fleet, issue) {
+    if let Some(past) = crate::queue::past_cap(ctx, events, &st, fleet, issue) {
         let total = crate::queue::total(ctx, events, &lanes, cfg)
             .is_some_and(|(v, cap)| v.len() >= cap && !v.contains(&(fleet.to_string(), issue)));
         if full().is_none() && !total {
@@ -1662,7 +1662,7 @@ pub(crate) fn lane_admit(
     let why = if let Some((v, starting, cap)) = full() {
         let count = v.len() + starting;
         format!(
-            "{count}/{cap} PRs in flight in {fleet} ({})",
+            "{count}/{cap} in-flight slots used in {fleet} ({})",
             crate::starts::named(crate::queue::hashes(&v), starting)
         )
     } else if let Some(why) = crate::starts::total_full(ctx, cfg, (events, &lanes, &pending), (fleet, issue)) {

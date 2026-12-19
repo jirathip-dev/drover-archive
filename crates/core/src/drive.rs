@@ -1001,9 +1001,12 @@ fn save(
 
 fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: &[Session], fleet: &str) -> Result<()> {
     let ev = working(&ctx.state)?;
+    let scope = crate::recovery::batch(&ev, fleet);
     let found = stall::silent(ctx, cfg, &ev, agents, fleet);
     for (n, lane, a) in found.into_iter().filter(|x| {
-        KICK.get().is_none_or(|k| k == x.0) && !crate::accounts::lane_is_limited(ctx, cfg, Some(r), &ev, agents, &x.1)
+        crate::recovery::includes(scope.as_deref(), x.0)
+            && KICK.get().is_none_or(|k| k == x.0)
+            && !crate::accounts::lane_is_limited(ctx, cfg, Some(r), &ev, agents, &x.1)
     }) {
         match a {
             stall::Silent::Nudge(why) => stall::nudge(ctx, r, out, (fleet, n), &lane, &why)?,
@@ -1118,27 +1121,16 @@ fn pass(
 ) -> Result<()> {
     let (f, agents) = (cfg.fleet(fleet)?, sessions.running());
     let ev = blocked::pass(ctx, cfg, r, out, fleet, &agents)?;
+    let scope = crate::recovery::batch(&ev, fleet);
+    let selected = |s: &IssueState| s.fleet == fleet && crate::recovery::includes(scope.as_deref(), s.issue);
     let st = &ev.states;
-    for s in st.values().filter(|s| s.fleet == fleet && !s.done()) {
+    for s in st.values().filter(|s| selected(s) && !s.done()) {
         let on = crate::events::held_on(&ev, s);
         let open = |b: &u64| st.get(&(fleet.into(), *b)).is_none_or(|b| b.state != "merged");
         if on.is_empty() || on.iter().any(open) {
             continue;
         }
-        let merged = ev.iter().filter(|e| e.kind == "merged" && e.fleet == fleet);
-        let at = merged
-            .filter(|e| e.issue.is_some_and(|b| on.contains(&b)))
-            .map(|e| e.ts)
-            .max();
-        let outlived = ev
-            .iter()
-            .any(|e| e.kind == "drive-pass" && e.fleet == fleet && at.is_some_and(|t| e.ts > t));
-        let mut episode = ev.iter().rev().take_while(|e| !e.is("held", fleet, s.issue));
-        if outlived && !episode.any(|e| e.is("hold-stale", fleet, s.issue)) {
-            let d = json!({"on": on, "merged_at": at});
-            let e = Event::new(ctx.now, fleet, Some(s.issue), "hold-stale", d);
-            emit(&ctx.state, cfg, e)?;
-        }
+        blocked::report_stale_hold(ctx, cfg, &ev, s, &on)?;
         let Some((role, lane)) = s.active_lane() else {
             let e = Event::new(ctx.now, fleet, Some(s.issue), "released", json!({"on": on}));
             emit(&ctx.state, cfg, e)?;
@@ -1162,7 +1154,7 @@ fn pass(
         let e = Event::new(ctx.now, fleet, Some(s.issue), "released", d);
         woke.then(|| emit(&ctx.state, cfg, e)).transpose()?;
     }
-    let unread = design::handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
+    let unread = design::handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| selected(s)))?;
     crate::stall::refused(ctx, cfg, r, out, &working(&ctx.state)?, fleet)?;
     crate::respawn::pass(ctx, cfg, r, fleet)?;
     silent(ctx, cfg, r, out, &agents, fleet)?;
@@ -1170,13 +1162,13 @@ fn pass(
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
     let (events, _acting) = (working(&ctx.state)?, waiting::acting());
-    let mut waits = waiting::scan(ctx, cfg, seen, &events, &agents, true, Some(fleet));
+    let mut waits = waiting::scan_where(ctx, cfg, seen, (&events, &agents), true, selected);
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");
     failed(external(ctx, cfg, out, fleet), out, fleet, "outside changes");
     if handoff(ctx, cfg, r, out, fleet, (&events, &agents), &waits)? {
-        waits = waiting::scan(ctx, cfg, seen, &working(&ctx.state)?, &agents, false, Some(fleet));
+        waits = waiting::scan_where(ctx, cfg, seen, (&working(&ctx.state)?, &agents), false, selected);
         pass::stash(ctx, cfg, fleet, &mut waits);
     }
     pass::table(ctx, cfg, (r, seen), out, (fleet, &agents), (&mut waits, &unread))?;

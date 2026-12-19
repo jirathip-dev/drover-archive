@@ -63,6 +63,7 @@ local = "~/Projects/web"
 integration = "staging"
 # ask_thread = "t6"   # #541: lane asks go to this orchestrator thread first (default: the repo's most recently active one)
 # auto_bundle = true   # let the daily triage lane bundle related open issues into one wave (#2715); default off
+# auto_recovery = true # hold ordinary first starts during repeated failures, then drain automatically (default off)
 # batch_max = 4   # #1787: one merge stacks up to this many ready PRs, gates them once and lands each by its own pinned merge; unset or 1 = one at a time (docs/config/batch.md)
 # build_dirs = ["ios/build"]   # freed with target, node_modules, .next and dist when a lane finishes or over budget
 # check_on = "macos"   # #2454: a local forge's check and pipeline steps run through `runners run --tag macos` (the Air) instead of the main host, which runs a part only when runners sends it back (no free machine, a runners error); unset = the main host, as before; #2523: a list `["macos", "linux"]` sends each part to the first tag with a free machine

@@ -92,6 +92,10 @@ fn drafts(ev: &[Event], now: u64) -> BTreeMap<String, Draft> {
         .collect()
 }
 
+pub(crate) fn pending(ev: &[Event], now: u64, fleet: &str, n: u64) -> bool {
+    drafts(ev, now).contains_key(&format!("{fleet}#{n}"))
+}
+
 pub(crate) fn holds(ev: &[Event], now: u64) -> BTreeMap<String, String> {
     drafts(ev, now)
         .into_iter()
@@ -164,6 +168,7 @@ pub(crate) fn admit(
     n: u64,
     dry_run: bool,
 ) -> Result<Option<File>> {
+    crate::recovery::check(&events::working(&ctx.state)?, fleet, n)?;
     if n == 0 || cfg.fleet(fleet)?.forge_dir().is_none() {
         return Ok(None);
     }

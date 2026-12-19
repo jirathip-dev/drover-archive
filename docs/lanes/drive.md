@@ -82,3 +82,43 @@ on different hosts run at once, and a busy lock refuses `SPAWN_PENDING` at once.
 
 A fix lane may push back on a finding in its report with file:line proof; that is not a fix,
 and the next (fresh) reviewer decides.
+
+## Recover a congested fleet
+
+Pause the affected fleet and read `drover waiting <fleet>`. Pick existing in-flight
+issues whose fixes, reviews or merges can make progress. A cold queue item,
+including an unstarted outside draft, cannot enter a recovery batch.
+
+```sh
+drover pause example
+drover recovery start example 17 24
+drover recovery status example
+drover waiting example
+drover recovery stop example
+```
+
+Only the owner can start or stop recovery. Start records the issue list before
+resuming the paused fleet. Normal review, host limits, CI, dependency holds
+and merge checks still apply. Other queued items keep their order, including
+items added later. Scheduled jobs wait. A direct spawn, update, adoption or
+merge outside the batch is refused even with a force flag. Work already running
+can finish. This command does not cancel processes or rewrite a branch.
+
+If a shared fix landed on integration, ask the registered lane to bring it into
+an older PR. For a free lane use `drover spawn example 17 impl --update`.
+Check whether its PR body names the new commit. On the local forge,
+`drover forge-link example pr 30` returns the body under `pr.body` for PR 30.
+Run the affected tests on the pushed commit and let the lane refresh its evidence
+and validate. An earlier review or a passing rehearsal cannot approve that commit.
+
+Stop pauses the fleet before clearing its recovery list. A plain pause and
+resume preserves the list. After an interrupted transition, read recovery
+status and stop the active batch to return to a paused fleet. A later
+`drover resume example` allows ordinary starts again. Interactive reservations,
+other fleets and blocked work retain their own rules throughout.
+
+For a read-only view before selecting work, run `drover recovery plan example --json`.
+The [automatic recovery policy](../config/in-flight.md#inspect-and-recover-a-full-queue)
+drains repeated failures without a manual pause. A manual batch remains scoped until the
+owner stops it. The [wave procedure](../config/bundle.md#consolidating-work-already-in-progress)
+covers saved drafts and owner approval.

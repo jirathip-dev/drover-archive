@@ -30,6 +30,8 @@ pub(crate) struct Cli {
 enum Cmd {
     #[command(about = "Reserve queued local issues or submit a draft for owner handoff")]
     Interactive(crate::reservation::Args),
+    #[command(subcommand, about = "Inspect queue pressure or resume only selected in-flight work")]
+    Recovery(crate::recovery::Action),
     #[command(about = "Local issue or PR JSON with private board links and optional patch")]
     ForgeLink {
         fleet: String,
@@ -1367,18 +1369,11 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             let wanted = wanted.into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
             set(ctx, r, out, &fleet, &role, wanted, None)?;
         }
+        Cmd::Recovery(a) => crate::recovery::command(ctx, r, out, &a)?,
         Cmd::Pause { fleet } => pause(ctx, out, &fleet, true, None)?,
         Cmd::Resume { fleet } => pause(ctx, out, &fleet, false, None)?,
         Cmd::Baseline { fleet, sha } => crate::baseline::set(ctx, r, out, &fleet, sha.as_deref())?,
-        Cmd::Next { fleet } => {
-            if Config::load(&ctx.config).is_ok_and(|c| c.fleet.get(&fleet).is_some_and(|f| f.paused)) {
-                writeln!(out, "{fleet}: paused")?;
-                return Ok(1);
-            }
-            let (code, line) = queue::next_at(&crate::view::open(&ctx.state)?.1, &fleet, ctx.now);
-            writeln!(out, "{line}")?;
-            return Ok(code);
-        }
+        Cmd::Next { fleet } => return print_next(ctx, out, &fleet),
         Cmd::Spend { days, json } => crate::spend::show(ctx, &Config::load(&ctx.config)?, r, (days, json), out)?,
         Cmd::Top { json } => {
             let t = crate::top::top(ctx, &Config::load(&ctx.config)?, r)?;
@@ -1974,4 +1969,29 @@ fn places(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> queue::P
 #[expect(clippy::print_stderr, reason = "#809: the CLI's one stderr writer")]
 pub fn write_stderr(a: std::fmt::Arguments) {
     eprint!("{a}");
+}
+
+fn print_next(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<i32> {
+    let cfg = Config::load(&ctx.config).ok();
+    let f = cfg.as_ref().and_then(|c| c.fleet.get(fleet));
+    if f.is_some_and(|f| f.paused) {
+        writeln!(out, "{fleet}: paused")?;
+        return Ok(1);
+    }
+    let (_live, log) = crate::view::open(&ctx.state)?;
+    if let Some(why) = f.and_then(|f| crate::recovery::notice(ctx, &log, &log.states, f, fleet)) {
+        let free = queue::takes_no_slot(ctx, &log, &log.states, fleet);
+        let next = queue::startable_at(&log, fleet, ctx.now)
+            .into_iter()
+            .find(|n| n.parse().is_ok_and(|m| free.contains(&m)));
+        if let Some(n) = next {
+            writeln!(out, "{n}")?;
+            return Ok(0);
+        }
+        writeln!(out, "{fleet}: {why}")?;
+        return Ok(1);
+    }
+    let (code, line) = queue::next_at(&log, fleet, ctx.now);
+    writeln!(out, "{line}")?;
+    Ok(code)
 }

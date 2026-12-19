@@ -1214,7 +1214,10 @@ fn free_in_flight_slots_go_to_the_first_queued_issues_while_their_kicks_run_slow
     let kicked = |r: &Fake| (1..=6).map(|n| launched(r, n)).collect::<Vec<_>>();
     assert_eq!(kicked(&r), [1, 1, 1, 0, 0, 0], "{d}");
     let why = act(&d, 4)["why"].as_str().unwrap_or_default().to_string();
-    assert!(why.starts_with("3/3 PRs in flight in sendmeter (3 starting)"), "{d}");
+    assert!(
+        why.starts_with("3/3 in-flight slots used in sendmeter (3 starting)"),
+        "{d}"
+    );
     let later = drover::Ctx {
         now: c.now + 400,
         ..c.clone()

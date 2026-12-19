@@ -111,10 +111,12 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>) -> Result<P
         clocks: vec![],
     };
     let events = crate::events::working(&ctx.state)?;
+    let scope = crate::recovery::batch(&events, fleet);
     let open: Vec<_> = events
         .states
         .values()
         .filter(|s| s.fleet == fleet && !s.done() && only.is_none_or(|n| n == s.issue))
+        .filter(|s| crate::recovery::includes(scope.as_deref(), s.issue))
         .filter(|s| !crate::drive::blocked::holding(&events, s))
         .cloned()
         .collect();

@@ -38,7 +38,8 @@ fn sources(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Ask) -> Result<(Vec<Sour
     let (fleet, f) = (a.fleet, cfg.fleet(a.fleet)?);
     let ns = distinct(a)?;
     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
-    if lane.split(':').nth(2) == Some("triage") && !f.auto_bundle {
+    let automatic = lane.split(':').nth(2) == Some("triage");
+    if automatic && !f.auto_bundle {
         let why = format!("{fleet} has `auto_bundle` off: only an orchestrator or the owner bundles its issues");
         return refused("TRIAGE_VERBS", why);
     }
@@ -49,6 +50,9 @@ fn sources(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Ask) -> Result<(Vec<Sour
         return refused("EPIC_PARENT", why);
     }
     let q = crate::queue::view(&events, &st, fleet);
+    if automatic {
+        automatic_sources(ctx, r, f, a, &events, &q)?;
+    }
     let mut out = vec![];
     for &n in &ns {
         let i = f.tracker(ctx, r).view(&n.to_string(), "title,body,labels,state")?;
@@ -81,6 +85,54 @@ fn sources(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Ask) -> Result<(Vec<Sour
         crate::epic::check(&events, &st, fleet, e, &crate::epic::Op::Add { issues: vec![] })?;
     }
     Ok((out, epic))
+}
+
+fn automatic_sources(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &crate::config::Fleet,
+    a: &Ask,
+    log: &crate::events::Log,
+    q: &[Item],
+) -> Result<()> {
+    let fleet = a.fleet;
+    if a.force || a.issues.len() > 5 {
+        return refused("BAD_VALUE", "automatic bundles take 2 to 5 issues without --force");
+    }
+    let waves = crate::events::since(&ctx.state, &["triage-bundle"], 0)?;
+    let branches = f
+        .forge_dir()
+        .map(|dir| crate::forge::git::refs_peeled(r, &dir))
+        .transpose()?;
+    for &n in a.issues {
+        let st = log.states.get(&(fleet.to_string(), n));
+        let started = st.is_some_and(|s| s.state != "queued" || s.branch.is_some() || !s.lanes.is_empty());
+        let marked = q.iter().any(|i| i.issue == n && (i.design || i.architect));
+        let has_draft = || -> Result<bool> {
+            let branch = format!("issue-{n}");
+            if let Some(refs) = &branches {
+                let key = format!("refs/heads/{branch}");
+                return Ok(refs.iter().any(|(name, _)| name == &key));
+            }
+            match f.forge(ctx, r).branch_head(&branch) {
+                Ok(sha) => Ok(!sha.is_empty()),
+                Err(e) if e.to_string().contains("HTTP 404") => Ok(false),
+                Err(e) => Err(e),
+            }
+        };
+        if started
+            || marked
+            || link(&waves, &log.states, fleet, n).is_some()
+            || crate::reservation::pending(log, ctx.now, fleet, n)
+            || has_draft()?
+        {
+            return refused(
+                "PROTECTED",
+                format!("{fleet}#{n} has a draft, prior work, a wave or an owner review step"),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn distinct(a: &Ask) -> Result<Vec<u64>> {

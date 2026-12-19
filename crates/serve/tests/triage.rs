@@ -434,6 +434,7 @@ fn a_triage_lane_bundles_only_with_auto_bundle_on() {
     let _sh = FakeShed::attached(&c);
     let open = |t: &str| json!({"title": t, "body": "", "labels": [], "state": "OPEN"}).to_string();
     let r = fake()
+        .reply("gh api repos/jirathip-dev/sendmeter/branches/", "")
         .reply("gh issue view 30 ", &open("Thirty"))
         .reply("gh issue view 31 ", &open("Thirty-one"));
     let spec = c.worktrees.join("wave.md");

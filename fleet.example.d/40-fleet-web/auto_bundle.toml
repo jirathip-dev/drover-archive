@@ -1,1 +1,2 @@
 # auto_bundle = true   # let the daily triage lane bundle related open issues into one wave (#2715); default off
+# auto_recovery = true # hold ordinary first starts during repeated failures, then drain automatically (default off)
